@@ -6,14 +6,19 @@ use App\Http\Controllers\Controller;
 use App\Mcp\Support\McpRole;
 use App\Mcp\Support\McpUrl;
 use App\Models\McpConnection;
+use App\Models\User;
+use App\Services\ListingDrafts\DraftOwner;
+use App\Services\ListingDrafts\DraftReader;
 use App\Services\McpOAuth\McpConnections;
 use App\Services\McpOAuth\OAuthAuthorizations;
 use App\Services\McpOAuth\OAuthClients;
 use App\Services\McpOAuth\OAuthError;
 use App\Services\McpOAuth\OAuthSwitch;
 use App\Support\Impersonation;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * What the website needs to connect a person's Claude to their account:
@@ -36,7 +41,7 @@ class ConnectController extends Controller
 
         // Every agent's dashboard asks this on every load. While signing in is off there is nothing to look up.
         if (! OAuthSwitch::enabled()) {
-            return response()->json(['mode' => OAuthSwitch::mode(), 'available' => false, 'role' => null, 'address' => McpUrl::server(), 'connect_link' => $link, 'providers' => $this->providers(null), 'connections' => []]);
+            return response()->json(['mode' => OAuthSwitch::mode(), 'available' => false, 'role' => null, 'address' => McpUrl::server(), 'connect_link' => $link, 'providers' => $this->providers(null), 'connections' => [], 'drafts' => $this->drafts($user)]);
         }
 
         $role = McpRole::of($user);
@@ -48,6 +53,7 @@ class ConnectController extends Controller
             'address' => McpUrl::server(),
             'connect_link' => $link,
             'providers' => $this->providers($role),
+            'drafts' => $this->drafts($user),
             'connections' => McpConnection::query()
                 ->where('user_id', $user->id)
                 ->active()
@@ -56,6 +62,29 @@ class ConnectController extends Controller
                 ->map(fn (McpConnection $connection): array => $this->present($connection))
                 ->values(),
         ]);
+    }
+
+    /**
+     * Prepared listings, for the website's menu and lists: whether Claude may prepare them for this person, and how
+     * many are waiting for them (one that is waiting stays theirs to finish when the switch is turned off). Asked on
+     * every dashboard load, so it never fails the answer: before the migration has run there is nothing to count (and
+     * nothing to report: that is every load), and any other failure is reported.
+     *
+     * @return array{available: bool, open: int}
+     */
+    private function drafts(User $user): array
+    {
+        try {
+            $role = McpRole::of($user);
+
+            return ['available' => $role !== null && DraftOwner::mayPrepare($user, $role), 'open' => DraftReader::count($user)];
+        } catch (QueryException $e) {
+            if (Schema::hasTable('listing_drafts')) {
+                report($e);
+            }
+
+            return ['available' => false, 'open' => 0];
+        }
     }
 
     /** GET /api/mcp/connect/requests/{handle}: who is asking, and which account would be connected. */

@@ -40,6 +40,20 @@ final class McpUrl
     }
 
     /**
+     * The page on the website that opens a prepared listing in the create form (the same site as the consent
+     * page, so a local setup that points one at its own website points both).
+     */
+    public static function draft(string $publicId): string
+    {
+        $parts = parse_url(self::consent());
+        $site = is_array($parts) && isset($parts['scheme'], $parts['host'])
+            ? $parts['scheme'].'://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '')
+            : 'https://filipinohomes.com';
+
+        return $site.'/connect/listing?draft='.rawurlencode($publicId);
+    }
+
+    /**
      * The addresses of the server that a connection may have been made for: the current one, and any former
      * address still listed (config fhmcp.former_urls). A listed one keeps working while people move over.
      *

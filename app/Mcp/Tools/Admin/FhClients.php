@@ -5,7 +5,7 @@ namespace App\Mcp\Tools\Admin;
 use App\Mcp\Policies\AdminPolicy;
 use App\Mcp\Policies\McpPolicy;
 use App\Mcp\Support\McpActor;
-use App\Mcp\Tools\FhTool;
+use App\Mcp\Tools\ReportTool;
 use App\Services\User\ClientInsightsService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Server\Attributes\Description;
@@ -22,7 +22,7 @@ use Laravel\Mcp\Server\Attributes\Title;
 #[Name('fh_clients')]
 #[Title('Filipino Homes: client journey and repeat inquiries')]
 #[Description('How far Filipino Homes clients go, from the admin Client Insights page: the client journey (anonymous visitors → signed up → saved a listing → inquired → inquired more than once) for the last 30 days, 90 days, 12 months and all time; whether signed-up clients inquired at all; how many inquired more than once and how many inquiries each client sent (1, 2–3, 4–9, 10–19, 20+); and what a missed reply costs (whether clients whose first inquiry got a reply, or not, inquired again or came back). Counts and percentages only. Read-only.')]
-final class FhClients extends FhTool
+final class FhClients extends ReportTool
 {
     protected function policy(): McpPolicy
     {

@@ -4,7 +4,7 @@ namespace App\Mcp\Tools\Kinds;
 
 use App\Mcp\Support\Asks;
 use App\Mcp\Support\McpActor;
-use App\Mcp\Tools\FhTool;
+use App\Mcp\Tools\ReportTool;
 use App\Services\FhOne\MetricService;
 use App\Services\Reports\Executive\MetricRegistry;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -15,7 +15,7 @@ use InvalidArgumentException;
  * exactly what FH One's API gives (MetricService), with this person's policy
  * deciding which numbers and filters are open and what is forced on.
  */
-abstract class MetricTool extends FhTool
+abstract class MetricTool extends ReportTool
 {
     /** @return array<string, mixed> */
     public function schema(JsonSchema $schema): array

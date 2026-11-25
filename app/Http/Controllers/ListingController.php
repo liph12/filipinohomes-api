@@ -2783,6 +2783,12 @@ class ListingController extends Controller
             'category_id' => 'sometimes|integer|exists:categories,id',
         ]);
 
+        // Its address, code, click count, featured flag and property are not an agent's to set: the listing's
+        // own form leaves them alone, and an admin has the rest.
+        if (! $request->user()->isAdmin() && array_intersect(['slug', 'code', 'clicks', 'is_featured', 'property_id'], array_keys($validated)) !== []) {
+            abort(403, 'Only an admin can change those fields.');
+        }
+
         $actor = $request->user()?->name ?? 'Someone';
         $listing->auditSource = 'quick_edit';
         $listing->auditDescription = sprintf('%s edited %s', $actor, $listing->name);

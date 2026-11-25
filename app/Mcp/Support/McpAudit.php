@@ -30,7 +30,8 @@ final class McpAudit
                 'tool' => Str::limit($tool, 80, ''),
                 'arguments' => self::compact($arguments),
                 'outcome' => $outcome,
-                'error' => $error === null ? null : Str::limit($error, 300, ''),
+                // Scrubbed like the arguments, and before it is cut, so a number cut in half is not missed.
+                'error' => $error === null ? null : Str::limit((string) McpOutput::clean($error), 300, ''),
                 'duration_ms' => $milliseconds,
                 'bytes' => $bytes,
                 'ip' => request()->ip(),

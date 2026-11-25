@@ -4,7 +4,7 @@ namespace App\Mcp\Tools\Kinds;
 
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpRole;
-use App\Mcp\Tools\FhTool;
+use App\Mcp\Tools\ReportTool;
 use App\Services\FhOne\MetricCatalog;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 
@@ -13,7 +13,7 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
  * and splits it takes: where a question starts. Only what the policy allows is
  * listed, so an agent is never told about a number they cannot ask for.
  */
-abstract class MetricsCatalogTool extends FhTool
+abstract class MetricsCatalogTool extends ReportTool
 {
     /** @return array<string, mixed> */
     public function schema(JsonSchema $schema): array

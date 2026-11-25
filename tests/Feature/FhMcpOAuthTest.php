@@ -3,11 +3,13 @@
 namespace Tests\Feature;
 
 use App\Mcp\Support\McpKeys;
+use App\Models\ListingDraft;
 use App\Models\McpConnection;
 use App\Models\McpOauthRequest;
 use App\Models\McpOauthToken;
 use App\Models\User;
 use App\Services\ExpoPushService;
+use App\Services\ListingDrafts\DraftSwitch;
 use App\Services\McpOAuth\OAuthSwitch;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
@@ -22,6 +24,7 @@ use Laravel\Sanctum\PersonalAccessToken;
 use Mockery\MockInterface;
 use RuntimeException;
 use Tests\Concerns\CreatesExecutiveReportTables;
+use Tests\Concerns\CreatesListingDraftTables;
 use Tests\TestCase;
 
 /**
@@ -35,6 +38,7 @@ use Tests\TestCase;
 class FhMcpOAuthTest extends TestCase
 {
     use CreatesExecutiveReportTables;
+    use CreatesListingDraftTables;
 
     private const API = 'https://api.example.test';
 
@@ -1329,5 +1333,34 @@ class FhMcpOAuthTest extends TestCase
 
         $this->assertSame(1, McpConnection::query()->active()->count());
         $this->refresh($live['refresh_token'])->assertOk();
+    }
+
+    public function test_a_prepared_listing_saved_through_a_signed_in_claude_is_kept_against_that_connection(): void
+    {
+        // The keys' and the sign-in tables are made above; the drafts' own are made here.
+        $this->createListingDraftTables(false);
+        $this->seedListingWords();
+        DraftSwitch::set(DraftSwitch::ON);
+
+        $access = $this->connect($this->id['u1'])['tokens']['access_token'];
+        $this->assertContains('save_listing_draft', $this->toolsFor($access));
+
+        $answer = $this->mcp('tools/call', $access, ['name' => 'save_listing_draft', 'arguments' => (object) [
+            'title' => 'For Sale: a townhouse in Lahug, Cebu City', 'category' => 'For Sale', 'barangay' => 'Lahug', 'city' => 'Cebu City',
+        ]])->assertOk();
+        $this->assertFalse((bool) $answer->json('result.isError'), (string) $answer->json('result.content.0.text'));
+
+        $connection = McpConnection::query()->firstOrFail();
+        $draft = ListingDraft::query()->firstOrFail();
+
+        $this->assertSame('connection', $draft->source);
+        $this->assertSame($connection->id, (int) $draft->mcp_connection_id);
+        $this->assertNull($draft->mcp_key_id);
+        $this->assertSame($this->id['u1'], (int) $draft->user_id);
+        $this->assertSame($connection->id, (int) DB::table('mcp_calls')->orderByDesc('id')->value('mcp_connection_id'));
+
+        // The same connection stops being offered them the moment the switch is turned down.
+        DraftSwitch::set(DraftSwitch::OFF);
+        $this->assertNotContains('save_listing_draft', $this->toolsFor($access));
     }
 }

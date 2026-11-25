@@ -543,8 +543,8 @@ class ChatGptSignInTest extends TestCase
         $this->as($this->id['u1']);
         $status = $this->getJson('/api/mcp/connect/status')->assertOk();
 
-        // What the deployed website reads is as it was (Claude's, the master's); the AIs are added beside it.
-        $this->assertSame(['mode', 'available', 'role', 'address', 'connect_link', 'providers', 'connections'], array_keys($status->json()));
+        // What the deployed website reads is as it was (Claude's, the master's); the AIs and the prepared-listings status are added beside it.
+        $this->assertSame(['mode', 'available', 'role', 'address', 'connect_link', 'providers', 'drafts', 'connections'], array_keys($status->json()));
         $this->assertSame('on', $status->json('mode'));
         $this->assertTrue($status->json('available'));
         $this->assertSame(self::SERVER, $status->json('address'));

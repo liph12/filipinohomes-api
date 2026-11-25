@@ -12,7 +12,9 @@ use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpKeys;
 use App\Mcp\Support\McpOutput;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Tools\Drafts\SaveListingDraft;
 use App\Mcp\Tools\FhTool;
+use App\Mcp\Tools\McpTool;
 use App\Models\McpKey;
 use App\Models\User;
 use App\Services\Audience\AiVisibilityService;
@@ -858,7 +860,10 @@ class FhMcpTest extends TestCase
         $this->assertNotEmpty($writes, 'the audit is written');
 
         foreach ($writes as $sql) {
-            $this->assertMatchesRegularExpression('/\b(mcp_calls|mcp_keys)\b/', $sql, 'a call wrote somewhere it should not: '.$sql);
+            // The table a statement writes to, read from where the statement says it does (not from any place its
+            // text happens to name one), and nothing but a plain write to a table is a write a call may make.
+            $this->assertSame(1, preg_match('/^\s*(?:insert(?:\s+or\s+\w+)?\s+into|update(?:\s+or\s+\w+)?|delete\s+from|replace\s+into)\s+[`"\[]?(\w+)/i', $sql, $target), 'a call ran a statement that is not a plain write to one table: '.$sql);
+            $this->assertContains($target[1], ['mcp_calls', 'mcp_keys'], 'a call wrote somewhere it should not: '.$sql);
         }
 
         $this->assertSame($before, $this->rows());
@@ -868,8 +873,7 @@ class FhMcpTest extends TestCase
     {
         // The only MCP code that may write is the audit trail and the key store. Everything else is read-only code.
         $writers = ['McpAudit.php', 'McpKeys.php'];
-        $forbidden = '/(DB::|->save\(|->update\(|->delete\(|->insert|->create\(|->forceDelete|->truncate|->upsert|->increment|->decrement|Schema::|Artisan::|Process::|Http::|Mail::|Notification::|Storage::|Queue::|dispatch\(|shell_exec|\bexec\(|\bsystem\(|passthru|proc_open|popen|file_put_contents|unlink\(|eval\(|->raw\(|selectRaw|whereRaw|unprepared|statement\()/';
-
+        $forbidden = '/(DB::|->save\(|->saveQuietly|->update\(|->updateQuietly|->delete\(|->insert|->create\(|->forceDelete|->forceFill|->fill\(|->touch\(|->(?:firstOrCreate|createOrFirst|updateOrCreate|updateOrInsert|createMany|saveMany|forceCreate)\(|->truncate|->upsert|->increment|->decrement|->restore\(|->sync\(|->attach\(|->detach\(|->associate\(|->push\(|::(?:create|forceCreate|insert|insertOrIgnore|update|upsert|destroy|truncate|firstOrCreate|updateOrCreate|updateOrInsert)\(|Cache::(?:put|forever|add|increment|decrement|flush|set|many|putMany)|Schema::|Artisan::|Process::|Http::|Mail::|Notification::|Storage::|Queue::|Event::|Bus::|dispatch\(|\b(?:event|mail|fopen|fwrite|fputs|file_get_contents|curl_[a-z_]+)\(|shell_exec|\bexec\(|\bsystem\(|passthru|proc_open|popen|file_put_contents|unlink\(|eval\(|->raw\(|selectRaw|whereRaw|unprepared|statement\()/';
         $scanned = 0;
 
         foreach ((new Finder)->files()->in(app_path('Mcp'))->name('*.php') as $file) {
@@ -897,15 +901,22 @@ class FhMcpTest extends TestCase
         $this->assertGreaterThan(15, $scanned);
     }
 
-    public function test_the_server_lists_only_tools_built_on_the_read_only_base_and_the_three_policies(): void
+    public function test_the_server_lists_only_tools_built_on_the_tool_base_and_all_but_one_on_the_read_only_base(): void
     {
         $tools = (new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'];
 
-        $this->assertCount(21, $tools);
+        $this->assertCount(23, $tools);
 
         foreach ($tools as $class) {
-            $this->assertTrue(is_subclass_of($class, FhTool::class), "{$class} does not extend FhTool, so it would not be read-only by construction");
+            $this->assertTrue(is_subclass_of($class, McpTool::class), "{$class} does not run through McpTool, so it would skip the checks every tool gets");
+
+            // A tool that writes is a decision somebody made on purpose, and is named here. See FhMcpListingDraftsTest.
+            if ($class !== SaveListingDraft::class) {
+                $this->assertTrue(is_subclass_of($class, FhTool::class), "{$class} does not extend FhTool, so it would not be read-only by construction");
+            }
         }
+
+        $this->assertFalse(is_subclass_of(SaveListingDraft::class, FhTool::class), 'the one tool that saves is not built on the read-only base');
 
         $this->assertSame(McpRole::Admin, (new AdminPolicy)->role());
         $this->assertSame(McpRole::Agent, (new AgentPolicy)->role());
@@ -986,6 +997,29 @@ class FhMcpTest extends TestCase
             $this->assertNotSame('', $answer['text']);
             $this->assertStringNotContainsString('Exception', $answer['text']);
             $this->assertStringNotContainsString('/app/', $answer['text'], 'no file paths');
+        }
+    }
+
+    public function test_a_database_error_is_reported_and_never_shown_to_the_caller_or_the_audit(): void
+    {
+        // fh_traffic reads `visits`. Without it the query fails, and that error's own message holds the statement.
+        Schema::drop('visits');
+
+        $answer = $this->tool('fh_traffic', [], $this->adminKey);
+
+        $this->assertTrue($answer['is_error']);
+        $this->assertStringContainsString('Something went wrong on our side', $answer['text']);
+
+        foreach (['SQL', 'SELECT', 'visits', 'sqlite'] as $inside) {
+            $this->assertStringNotContainsStringIgnoringCase($inside, $answer['text']);
+        }
+
+        $row = DB::table('mcp_calls')->orderByDesc('id')->first();
+
+        $this->assertSame('error', $row->outcome);
+
+        foreach (['SQLSTATE', 'visits', 'select'] as $inside) {
+            $this->assertStringNotContainsStringIgnoringCase($inside, (string) $row->error);
         }
     }
 

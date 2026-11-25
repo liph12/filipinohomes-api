@@ -566,6 +566,12 @@ Route::middleware('strip.tags')->group(function () {
             // Connecting a person's Claude to their account: whether they can, the page that asks them to
             // confirm (the answer to Claude's sign-in request), and the connections they hold. docs/mcp.md.
             // Never a 401 for a sign-in that is wrong: the website signs a person out on one.
+            // The listings Claude prepared for this person, to finish in the create form (docs/mcp.md, "Prepared
+            // listings"). Never a 401 for one that is missing or over: the website signs a person out on one.
+            Route::get('/listing-drafts', [\App\Http\Controllers\ListingDraftController::class, 'index']);
+            Route::get('/listing-drafts/{id}', [\App\Http\Controllers\ListingDraftController::class, 'show'])->where('id', '[A-Za-z]{32}');
+            Route::delete('/listing-drafts/{id}', [\App\Http\Controllers\ListingDraftController::class, 'destroy'])->where('id', '[A-Za-z]{32}');
+
             Route::prefix('mcp/connect')->group(function () {
                 Route::get('/status', [\App\Http\Controllers\Mcp\ConnectController::class, 'status']);
                 Route::get('/requests/{handle}', [\App\Http\Controllers\Mcp\ConnectController::class, 'describe'])->where('handle', '[A-Za-z0-9]{43}');
@@ -605,8 +611,13 @@ Route::middleware('strip.tags')->group(function () {
             // Reading teams and who is on them is open to a signed-in agent; changing either is admin-only (below).
             Route::apiResource('teams', TeamController::class)->only(['index', 'show']);
             Route::apiResource('team-agents', TeamAgentController::class)->only(['index', 'show']);
-            Route::apiResource('property_attributes', PropertyAttributesController::class);
-            Route::apiResource('properties', PropertyController::class);
+            // Reading is open to a signed-in agent; writing a property's attributes is the listing form's own job
+            // (POST /full-listing), and here an admin's.
+            Route::apiResource('property_attributes', PropertyAttributesController::class)->only(['index', 'show']);
+            Route::post('/property_attributes', [PropertyAttributesController::class, 'store'])->middleware(RoleMiddleware::class.':admin');
+            // Every property, with its ATS file and remarks, private listings' included: nothing in the website calls it,
+            // and reading all of them is an admin's.
+            Route::apiResource('properties', PropertyController::class)->only(['index', 'show'])->middleware(RoleMiddleware::class.':admin');
             Route::apiResource('listings', ListingController::class)->only(['store', 'update', 'destroy']);
             Route::post('/listings/{id}/restore', [ListingController::class, 'restore']);
             // Manually input photos for a removed (photo-migration soft-deleted)
@@ -769,9 +780,10 @@ Route::middleware('strip.tags')->group(function () {
             Route::get('/favorites', [FavoriteController::class, 'index']);
             Route::post('/admin/maintenance-toggle', [MaintenanceController::class, 'toggle']);
             // Bank / Pag-IBIG rates behind the For Assume computation. Editable
-            // here because the Pag-IBIG promo rate expires 31 Dec 2026.
-            Route::get('/admin/assume-settings', [AssumeSettingsController::class, 'show']);
-            Route::put('/admin/assume-settings', [AssumeSettingsController::class, 'update']);
+            // here because the Pag-IBIG promo rate expires 31 Dec 2026. Admin only:
+            // they are the site's own rates, every For Assume estimate uses them.
+            Route::get('/admin/assume-settings', [AssumeSettingsController::class, 'show'])->middleware(RoleMiddleware::class.':admin');
+            Route::put('/admin/assume-settings', [AssumeSettingsController::class, 'update'])->middleware(RoleMiddleware::class.':admin');
             Route::post('/page/agents', [PageBuilderController::class, 'store']);
             Route::patch('/page/agents/{id}', [PageBuilderController::class, 'update']);
             Route::delete('/page/agents/{id}', [PageBuilderController::class, 'destroy']);
@@ -1208,6 +1220,10 @@ Route::middleware('strip.tags')->group(function () {
                 Route::get('/admin/mcp-keys/people', [\App\Http\Controllers\Admin\McpKeyController::class, 'people']);
                 Route::delete('/admin/mcp-keys/{id}', [\App\Http\Controllers\Admin\McpKeyController::class, 'destroy'])->whereNumber('id');
                 Route::get('/admin/mcp-calls', [\App\Http\Controllers\Admin\McpKeyController::class, 'calls']);
+
+                // The switch that lets Claude prepare listings, and how much it is used; docs/mcp.md ("Prepared listings").
+                Route::get('/admin/mcp-drafts', [\App\Http\Controllers\Admin\McpDraftSwitchController::class, 'show']);
+                Route::put('/admin/mcp-drafts', [\App\Http\Controllers\Admin\McpDraftSwitchController::class, 'update'])->middleware('throttle:20,1,mcp-drafts-switch');
 
                 // People's Claude connections and the switch that lets them be made; docs/mcp.md ("Sign-in").
                 Route::get('/admin/mcp-oauth', [\App\Http\Controllers\Admin\McpConnectionController::class, 'show']);

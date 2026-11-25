@@ -6,7 +6,7 @@ use App\Mcp\Policies\AdminPolicy;
 use App\Mcp\Policies\McpPolicy;
 use App\Mcp\Support\Asks;
 use App\Mcp\Support\McpActor;
-use App\Mcp\Tools\FhTool;
+use App\Mcp\Tools\ReportTool;
 use App\Services\Audience\AiVisibilityService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Carbon;
@@ -25,7 +25,7 @@ use Laravel\Mcp\Server\Attributes\Title;
 #[Name('fh_ai_visibility')]
 #[Title('Filipino Homes: AI assistant visibility')]
 #[Description('How AI assistants (ChatGPT, Perplexity, Claude, Gemini, Copilot...) see and send people to the website, for some days (the last 30 by default): views (an assistant opened a page to answer someone), crawls (an AI search index read a page) and clicks (a person arrived from an assistant), per assistant and for the top pages, and optionally per day. The same numbers as the admin AI Visibility page. Read-only.')]
-final class FhAiVisibility extends FhTool
+final class FhAiVisibility extends ReportTool
 {
     protected function policy(): McpPolicy
     {

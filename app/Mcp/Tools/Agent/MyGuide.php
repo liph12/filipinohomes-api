@@ -7,7 +7,6 @@ use App\Mcp\Policies\McpPolicy;
 use App\Mcp\Support\McpRole;
 use App\Mcp\Tools\Kinds\GuideTool;
 use App\Models\User;
-use Laravel\Mcp\Request;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Attributes\Title;
@@ -23,11 +22,8 @@ final class MyGuide extends GuideTool
     }
 
     /** A team leader is an agent too, but has team_guide, which already covers their own numbers: one guide each. */
-    public function shouldRegister(Request $request): bool
+    protected function open(User $user, McpRole $role): bool
     {
-        $user = $request->user();
-
-        return parent::shouldRegister($request)
-            && ! ($user instanceof User && McpRole::of($user) === McpRole::TeamLeader);
+        return parent::open($user, $role) && $role !== McpRole::TeamLeader;
     }
 }

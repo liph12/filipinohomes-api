@@ -105,14 +105,19 @@ class ListingService
         return null;
     }
 
-    public function createListing(array $data, Agent $agent): Listing
+    /**
+     * @param  \Closure(Listing): void|null  $within  run inside the same transaction, once the listing exists: if it
+     *                                                 throws, the listing is not made (used to note which prepared
+     *                                                 listing it was made from, so the two commit together)
+     */
+    public function createListing(array $data, Agent $agent, ?\Closure $within = null): Listing
     {
         $this->validatePropertySubtype(
             $data['property_subtype_id'],
             $data['property_type_id']
         );
 
-        $listing = DB::transaction(function () use ($data, $agent) {
+        $listing = DB::transaction(function () use ($data, $agent, $within) {
 
             $propertyAttribute = $this->createPropertyAttribute($data);
 
@@ -146,6 +151,10 @@ class ListingService
             }
 
             $this->syncAssumeDetail($listing, $data);
+
+            if ($within !== null) {
+                $within($listing);
+            }
 
             return $listing;
         });

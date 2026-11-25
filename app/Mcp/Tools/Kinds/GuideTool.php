@@ -4,7 +4,7 @@ namespace App\Mcp\Tools\Kinds;
 
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpRole;
-use App\Mcp\Tools\FhTool;
+use App\Mcp\Tools\ReportTool;
 use App\Services\FhOne\BreakdownService;
 use App\Services\Reports\Executive\MetricRegistry;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -17,7 +17,7 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
  * written here. An admin's guide also has the tools that are not catalog numbers (traffic, AI
  * visibility, the client journey).
  */
-abstract class GuideTool extends FhTool
+abstract class GuideTool extends ReportTool
 {
     /**
      * The catalog's numbers by topic, in the order shown: [title, id prefixes, examples per audience].

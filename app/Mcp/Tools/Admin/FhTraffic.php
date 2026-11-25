@@ -6,7 +6,7 @@ use App\Mcp\Policies\AdminPolicy;
 use App\Mcp\Policies\McpPolicy;
 use App\Mcp\Support\Asks;
 use App\Mcp\Support\McpActor;
-use App\Mcp\Tools\FhTool;
+use App\Mcp\Tools\ReportTool;
 use App\Services\Audience\AudienceGeographyService;
 use App\Services\Audience\EngagementOverviewService;
 use App\Services\Audience\SourceBreakdownService;
@@ -29,7 +29,7 @@ use Laravel\Mcp\Server\Attributes\Title;
 #[Name('fh_traffic')]
 #[Title('Filipino Homes: website traffic by source')]
 #[Description('Website visitors and where they came from (traffic source / acquisition channel: google, facebook, instagram, tiktok, youtube, direct, referral, chatgpt, gemini...) for some days (the last 30 by default): people and visits per source, new and returning clients each source brought, the sites behind "referral", optionally visitors by country, region and city, and optionally the day-by-day trend. The same numbers as the admin Audience Insights page. Agents\' and admins\' own browsing is not counted. Read-only.')]
-final class FhTraffic extends FhTool
+final class FhTraffic extends ReportTool
 {
     /** How many referral sites to give; the page shows up to 50, Claude rarely needs more than this. */
     private const REFERRERS = 20;

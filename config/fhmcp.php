@@ -5,9 +5,10 @@
 | FH's MCP server (Claude reading FH's numbers): /mcp/filipinohomes
 |--------------------------------------------------------------------------
 |
-| See docs/mcp.md. Read-only by construction: the tools only read, and
-| nothing here can be turned up to make them write. These are the dials
-| that are safe to turn.
+| See docs/mcp.md. Read-only by construction, apart from one tool that
+| saves a prepared listing only its owner can see (the drafts below, off
+| until someone turns them on): nothing here can be turned up to make the
+| other tools write. These are the dials that are safe to turn.
 |
 */
 
@@ -68,6 +69,22 @@ return [
     'max_keys' => 3,
     'default_days' => 30,
     'max_days' => 90,
+
+    // Prepared listings: what Claude reads from a photo is saved for the agent to finish on the website
+    // (docs/mcp.md). The switch is in the database (System Settings > AI access: off, admins or on);
+    // this is what it is until someone sets it.
+    'drafts_mode' => env('FH_MCP_DRAFTS', 'off'),
+    'drafts' => [
+        // The most one person may have open, and may start in a day.
+        'open_max' => 20,
+        'new_per_day' => 20,
+        // How often one may be revised, and how many saves one person may make in a minute.
+        'revisions_max' => 30,
+        'saves_per_minute' => 10,
+        // How long one stays open after its last save, and how long a finished or dropped one is kept.
+        'days' => 14,
+        'keep_days' => 90,
+    ],
 
     // The most a tool hands back at once (bytes of JSON), and the most records on a page.
     // Over it, the tool says to narrow the question instead of sending a wall of text.

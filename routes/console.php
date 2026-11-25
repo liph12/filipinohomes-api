@@ -235,6 +235,13 @@ Schedule::command('fhmcp:prune')
     ->timezone('Asia/Manila')
     ->withoutOverlapping(10);
 
+// Prepared listings that were not finished in time are expired (the agent's list stops showing them), and
+// dead ones are deleted after a while. Only what is already over is touched.
+Schedule::command('fhmcp:prune-drafts')
+    ->dailyAt('03:20')
+    ->timezone('Asia/Manila')
+    ->withoutOverlapping(10);
+
 // Keep this last, so it covers every entry above. On ECS (LOG_SCHEDULE_OUTPUT, see
 // config/logging.php) each command's output and stderr log lines go to the scheduler
 // container's log instead of /dev/null. Unset, nothing changes.

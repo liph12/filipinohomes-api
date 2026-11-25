@@ -6,8 +6,14 @@ use App\Http\Requests\StoreListingRequest;
 use App\Http\Requests\UpdateListingRequest;
 use App\Mail\AtsStatusUpdatedMailer;
 use App\Models\Listing;
+use App\Models\ListingDraft;
 use App\Services\Agent\AgentCachePurger;
 use App\Services\Listing\ListingService;
+use App\Services\ListingDrafts\DraftClaimLost;
+use App\Services\ListingDrafts\DraftReader;
+use App\Services\ListingDrafts\DraftWriter;
+use App\Services\TeamLeadershipService;
+use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event;
@@ -24,16 +30,45 @@ class FullListingController extends Controller
     }
     public function store(StoreListingRequest $request): JsonResponse
     {
+        // A prepared listing Claude made for this agent (docs/mcp.md, "Prepared listings") turns into a
+        // listing once. draft_id is not one of the request's rules, so it is not part of what is created;
+        // an unknown, expired or someone else's id is not a reason to refuse the listing.
+        $claim = null;
+        $draftId = $request->input('draft_id');
+
+        if (is_string($draftId) && $draftId !== '') {
+            $held = DraftWriter::claim($request->user(), $draftId);
+
+            // Already made into a listing, or another request is making one right now.
+            if ($held['state'] === 'published' || $held['state'] === 'busy') {
+                return $this->draftAnswer($held['draft']);
+            }
+
+            $claim = $held['state'] === 'claimed' ? $held : null;
+        }
+
+        $created = false;
+
         try {
+            // The prepared listing is marked as made inside the transaction that makes the listing, so the two
+            // commit together or not at all: there is never a listing without its prepared one being used up,
+            // and never a second listing made from the same one.
             $listing = $this->listingService->createListing(
-                $request->validated(),
-                $request->user()->agent
+                $this->allowedFields($request, $request->validated()),
+                $request->user()->agent,
+                $claim === null ? null : fn (Listing $made) => DraftWriter::published($claim['draft'], $claim['token'], $made->id),
             );
+
+            $created = true;
 
             return response()->json([
                 'message' => 'Listing created successfully',
                  'data' => $listing->toArray(),
             ], 201);
+
+        } catch (DraftClaimLost $e) {
+            // Another request took the prepared listing over while this one was working: nothing was made here.
+            return $this->draftAnswer(DraftReader::find($request->user(), (string) $draftId));
 
         } catch (\InvalidArgumentException $e) {
             return response()->json([
@@ -45,10 +80,31 @@ class FullListingController extends Controller
                 'message' => 'Failed to create listing',
                 'error' => config('app.debug') ? $e->getMessage() : 'An error occurred'
             ], 500);
+        } finally {
+            // Not made: the prepared listing is the agent's again, to try another time.
+            if ($claim !== null && ! $created) {
+                DraftWriter::release($claim['draft'], $claim['token']);
+            }
         }
     }
-    public function show(Listing $listing): JsonResponse
+
+    /** What to tell the website about a prepared listing that is not this request's to make a listing from. */
+    private function draftAnswer(?ListingDraft $draft): JsonResponse
     {
+        if ($draft?->status === ListingDraft::PUBLISHED) {
+            return response()->json([
+                'message' => 'This prepared listing was already made into a listing.',
+                'code' => 'draft_published',
+                'listing_id' => $draft->listing_id,
+            ], 409);
+        }
+
+        return response()->json(['message' => 'This prepared listing is being made into a listing right now.', 'code' => 'draft_busy'], 409);
+    }
+    public function show(Request $request, Listing $listing): JsonResponse
+    {
+        $this->authorizeRead($request->user(), $listing);
+
         // Load relations needed to resolve address hierarchy + AI context
         // (category, project, amenities — the audit modal's AI prompts use
         // these for richer title/description generation).
@@ -111,7 +167,7 @@ class FullListingController extends Controller
                 return response()->json(['message' => 'You do not own this listing.'], 403);
             }
 
-            $payload = $request->validated();
+            $payload = $this->allowedFields($request, $request->validated());
 
             // Only admins may update ATS status; reject agents attempting to change it
             if (array_key_exists('ats_status', $payload) && ($user->role->name ?? null) !== 'admin') {
@@ -353,5 +409,43 @@ class FullListingController extends Controller
                 'error'      => $e->getMessage(),
             ]);
         }
+    }
+    /**
+     * Whose listing this form's data may be read for: the agent it belongs to, an admin, and a team leader for
+     * the agents they lead. Anyone else signed in is turned away (it holds private details: the ATS file, a
+     * private listing's own fields).
+     */
+    private function authorizeRead($user, Listing $listing): void
+    {
+        if ($user->role?->name === 'admin') {
+            return;
+        }
+
+        if ($user->agent !== null && (int) $listing->agent_id === (int) $user->agent->id) {
+            return;
+        }
+
+        if (in_array((int) $listing->agent_id, app(TeamLeadershipService::class)->getLedAgentIds($user->id), true)) {
+            return;
+        }
+
+        abort(403, 'You do not have access to this listing.');
+    }
+
+    /**
+     * What a person may set through the listing form. Featuring a listing is an admin's call, so it is not part
+     * of what anyone else can send.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function allowedFields(Request $request, array $data): array
+    {
+        // Set by an admin: the featured star, and the auditor's remark on the ATS.
+        if (! $request->user()->isAdmin()) {
+            unset($data['is_featured'], $data['ats_remarks']);
+        }
+
+        return $data;
     }
 }

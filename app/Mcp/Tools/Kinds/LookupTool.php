@@ -3,7 +3,7 @@
 namespace App\Mcp\Tools\Kinds;
 
 use App\Mcp\Support\McpActor;
-use App\Mcp\Tools\FhTool;
+use App\Mcp\Tools\ReportTool;
 use App\Services\FhOne\LookupService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Validation\Rule;
@@ -13,7 +13,7 @@ use Illuminate\Validation\Rule;
  * open to this person are the policy's: an agent can look up places, projects
  * and property types, not teams.
  */
-abstract class LookupTool extends FhTool
+abstract class LookupTool extends ReportTool
 {
     /** @return array<string, mixed> */
     public function schema(JsonSchema $schema): array

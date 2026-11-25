@@ -4,7 +4,7 @@ namespace App\Mcp\Tools\Kinds;
 
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpTeams;
-use App\Mcp\Tools\FhTool;
+use App\Mcp\Tools\ReportTool;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use InvalidArgumentException;
 
@@ -13,7 +13,7 @@ use InvalidArgumentException;
  * other team tools take as agent_id). Names and ids only, never contact
  * details. Only a team leader has a policy that shows it.
  */
-abstract class RosterTool extends FhTool
+abstract class RosterTool extends ReportTool
 {
     /** @return array<string, mixed> */
     public function schema(JsonSchema $schema): array
