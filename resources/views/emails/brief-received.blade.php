@@ -111,6 +111,38 @@
                                 @endif
                                 @endforeach
 
+                                {{-- PHOTOS (a seller's property) --}}
+                                @if (!empty($photos))
+                                <tr>
+                                    <td align="left" valign="top" style="background-color:#ffffff;padding:0 40px 18px;">
+                                        <div style="font-size:11px;line-height:18px;font-family:Helvetica,Arial,sans-serif;color:#667085;letter-spacing:0.06em;text-transform:uppercase;font-weight:700;margin-bottom:8px;">
+                                            Photos ({{ count($photos) }})
+                                        </div>
+                                        <table border="0" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
+                                            <tbody>
+                                                <tr>
+                                                @foreach ($photos as $i => $photo)
+                                                    <td valign="top" style="padding:0 8px 8px 0;">
+                                                        <a href="{{ $photo['url'] }}" target="_blank" style="display:block;text-decoration:none;">
+                                                            <img src="{{ $photo['url'] }}" width="128" height="96" alt="Photo {{ $i + 1 }}"
+                                                                style="display:block;width:128px;height:96px;object-fit:cover;border-radius:10px;border:1px solid #d6dee8;" />
+                                                        </a>
+                                                    </td>
+                                                    @if (($i + 1) % 4 === 0 && $i + 1 < count($photos))
+                                                </tr>
+                                                <tr>
+                                                    @endif
+                                                @endforeach
+                                                </tr>
+                                            </tbody>
+                                        </table>
+                                        <span style="display:block;margin-top:4px;font-size:12px;line-height:18px;font-family:Helvetica,Arial,sans-serif;color:#667085;">
+                                            Tap a photo to open it full size.
+                                        </span>
+                                    </td>
+                                </tr>
+                                @endif
+
                                 {{-- BUTTONS --}}
                                 <tr>
                                     <td align="center" valign="top" style="background-color:#ffffff;padding:10px 40px 36px;">

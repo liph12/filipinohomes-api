@@ -427,6 +427,76 @@ final class Briefs
         return Str::lower(Str::random(8));
     }
 
+    // ── Photos ──────────────────────────────────────────────────────────
+
+    /** How many property photos a seller can send with one brief. */
+    public const MAX_PHOTOS = 8;
+
+    /** The S3 folder a link's photos live in, with the leading slash the other uploads use. */
+    public static function photoDir(BriefLink $link): string
+    {
+        return '/filipinohomes-new/briefs/'.$link->code;
+    }
+
+    /**
+     * Proof that a key came from our uploader: the client sends it back with
+     * the brief, so the store never asks S3 and a brief can't point at a key
+     * it didn't upload.
+     */
+    public static function signPhoto(string $key): string
+    {
+        return hash_hmac('sha256', $key, (string) config('app.key'));
+    }
+
+    /** The public URL of a stored photo key. */
+    public static function photoUrl(string $key): string
+    {
+        return rtrim((string) config('filesystems.disks.s3.url'), '/').'/'.ltrim($key, '/');
+    }
+
+    /**
+     * The stored keys as the site and the email show them.
+     *
+     * @return list<array{key: string, url: string}>
+     */
+    public static function photoUrls(?array $keys): array
+    {
+        return array_values(array_map(
+            fn (string $k) => ['key' => $k, 'url' => self::photoUrl($k)],
+            array_values(array_filter($keys ?? [], 'is_string')),
+        ));
+    }
+
+    /**
+     * The photo keys a seller's brief may keep: each uploaded through THIS
+     * link (its key sits in the link's folder) and signed by us, at most
+     * MAX_PHOTOS, in the order sent, no repeats. Null when any is not ours.
+     */
+    public static function parsePhotos(BriefLink $link, mixed $raw): ?array
+    {
+        if ($raw === null || $raw === []) {
+            return [];
+        }
+        if (! is_array($raw) || count($raw) > self::MAX_PHOTOS) {
+            return null;
+        }
+        $dir = self::photoDir($link).'/';
+        $keys = [];
+        foreach ($raw as $item) {
+            $key = is_array($item) ? ($item['key'] ?? null) : null;
+            $sig = is_array($item) ? ($item['sig'] ?? null) : null;
+            if (! is_string($key) || ! is_string($sig)
+                || ! str_starts_with($key, $dir)
+                || ! preg_match('#^[a-z0-9/-]+\.webp$#', $key)
+                || ! hash_equals(self::signPhoto($key), $sig)) {
+                return null;
+            }
+            $keys[$key] = true;
+        }
+
+        return array_keys($keys);
+    }
+
     /** The site, for links in the agent's email. */
     public static function siteUrl(): string
     {

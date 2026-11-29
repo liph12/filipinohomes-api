@@ -221,11 +221,15 @@ Route::middleware('strip.tags')->group(function () {
             Route::get('/locations/geo', \App\Http\Controllers\LocationGeoController::class);
 
             // Buyers & Sellers Link: a client's brief (no login; honeypot in the
-            // controller, five per IP per ten minutes here) and the city search
-            // the brief's area picker uses.
+            // controller, five per IP per ten minutes here), a seller's property
+            // photos sent ahead of it (up to eight a brief, so forty covers a
+            // few retries), and the city search the brief's area picker uses.
             Route::post('/brief-links/{code}/briefs', [BriefLinkController::class, 'store'])
                 ->where('code', '[a-z0-9]{8}')
                 ->middleware('throttle:5,10');
+            Route::post('/brief-links/{code}/photos', [BriefLinkController::class, 'uploadPhoto'])
+                ->where('code', '[a-z0-9]{8}')
+                ->middleware('throttle:40,10');
             Route::get('/cities/search', [CityController::class, 'search']);
             Route::get('/search-by-location', [ListingController::class, 'listingsByLocation']);
             Route::get('/group-by-location', [ListingController::class, 'listingsByLocationAll']);

@@ -11,8 +11,13 @@ use App\Models\User;
 use App\Support\Briefs;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Intervention\Image\Drivers\Gd\Driver;
+use Intervention\Image\ImageManager;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -92,6 +97,7 @@ class BriefLinkTest extends TestCase
             $t->string('budget', 20)->nullable();
             $t->text('message')->nullable();
             $t->json('profile');
+            $t->json('photos')->nullable();
             $t->string('ip_address', 64)->nullable();
             $t->string('user_agent', 512)->nullable();
             $t->timestamps();
@@ -163,6 +169,35 @@ class BriefLinkTest extends TestCase
                 'hacker' => 'drop table',
             ],
         ], $over);
+    }
+
+    private function sellerPayload(array $over = []): array
+    {
+        return array_replace_recursive([
+            'kind' => 'seller',
+            'name' => 'Maria Santos',
+            'phone_code' => '+63',
+            'phone' => '09181234567',
+            'email' => 'maria@example.test',
+            'profile' => [
+                'relation' => 'owner',
+                'property_type' => 'house_lot',
+                'area' => 'cebu',
+                'city' => 'Liloan, Cebu',
+                'bedrooms' => '3',
+                'completion' => 'ready',
+                'sell_timeline' => 'asap',
+            ],
+        ], $over);
+    }
+
+    /** A seller's photo through the public uploader; the key, url and signature it hands back. */
+    private function uploadPhoto(BriefLink $link, string $name = 'house.jpg', int $width = 2400): array
+    {
+        return $this->guest()->withHeader('Accept', 'application/json')
+            ->post("/api/brief-links/{$link->code}/photos", ['photo' => UploadedFile::fake()->image($name, $width, (int) ($width * 2 / 3))])
+            ->assertCreated()
+            ->json('data');
     }
 
     // ── definitions ───────────────────────────────────────────────────────
@@ -379,6 +414,104 @@ class BriefLinkTest extends TestCase
     }
 
     // ── reading briefs ────────────────────────────────────────────────────
+
+    // ── a seller's photos ─────────────────────────────────────────────────
+
+    public function test_a_seller_can_send_photos_of_the_property(): void
+    {
+        Storage::fake('s3');
+        config(['filesystems.disks.s3.url' => 'https://cdn.example.test']);
+        $link = $this->link($this->agent);
+
+        $one = $this->uploadPhoto($link);
+        $two = $this->uploadPhoto($link, 'kitchen.png', 900);
+        $this->assertStringStartsWith("/filipinohomes-new/briefs/{$link->code}/", $one['key']);
+        $this->assertStringEndsWith('.webp', $one['key']);
+        $this->assertSame('https://cdn.example.test'.$one['key'], $one['url']);
+        $this->assertSame(64, strlen($one['sig']));
+        Storage::disk('s3')->assertExists(ltrim($one['key'], '/'));
+        // Re-encoded and bounded: a 2400px upload is stored no wider than 1600, a small one is never upscaled.
+        $read = fn (array $p) => (new ImageManager(new Driver))->read(Storage::disk('s3')->get(ltrim($p['key'], '/')));
+        $this->assertSame(1600, $read($one)->width());
+        $this->assertSame(900, $read($two)->width());
+
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload([
+            'photos' => [
+                ['key' => $two['key'], 'sig' => $two['sig']],
+                ['key' => $one['key'], 'sig' => $one['sig']],
+                ['key' => $one['key'], 'sig' => $one['sig']], // sent twice, kept once
+            ],
+        ]))->assertCreated();
+
+        $brief = ClientBrief::firstOrFail();
+        $this->assertSame([$two['key'], $one['key']], $brief->photos, 'in the order the seller put them');
+
+        $this->as($this->agentUser)->getJson('/api/agent/briefs?kind=seller')
+            ->assertOk()
+            ->assertJsonCount(2, 'data.0.photos')
+            ->assertJsonPath('data.0.photos.0.url', $two['url'])
+            ->assertJsonPath('data.0.photos.1.key', $one['key']);
+
+        $html = (new BriefReceivedMailer($brief, $link))->render();
+        $this->assertStringContainsString('Photos (2)', $html);
+        $this->assertStringContainsString($one['url'], $html);
+        $this->assertStringContainsString($two['url'], $html);
+    }
+
+    public function test_a_brief_keeps_only_photos_our_uploader_signed_for_its_link(): void
+    {
+        $this->withoutMiddleware(ThrottleRequests::class); // six briefs here, the route allows five
+        Storage::fake('s3');
+        $link = $this->link($this->agent);
+        $other = $this->link($this->otherAgent);
+        $mine = $this->uploadPhoto($link);
+        $theirs = $this->uploadPhoto($other);
+        $refused = 'One of your photos did not upload properly. Please remove it and add it again.';
+
+        // Another link's photo, correctly signed, is still not this link's.
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['photos' => [['key' => $theirs['key'], 'sig' => $theirs['sig']]]]))
+            ->assertUnprocessable()->assertJsonPath('message', $refused);
+        // A forged signature.
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['photos' => [['key' => $mine['key'], 'sig' => str_repeat('0', 64)]]]))
+            ->assertUnprocessable()->assertJsonPath('message', $refused);
+        // A key that was never uploaded, under the right folder.
+        $forged = "/filipinohomes-new/briefs/{$link->code}/made-up.webp";
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['photos' => [['key' => $forged, 'sig' => hash_hmac('sha256', $forged, 'not-the-app-key')]]]))
+            ->assertUnprocessable()->assertJsonPath('message', $refused);
+        // More than eight.
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['photos' => array_fill(0, 9, ['key' => $mine['key'], 'sig' => $mine['sig']])]))
+            ->assertUnprocessable()->assertJsonPath('message', $refused);
+        $this->assertSame(0, ClientBrief::count());
+
+        // No photos is fine, and a buyer's brief never carries any whatever it sends.
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload())->assertCreated();
+        $this->assertNull(ClientBrief::latest('id')->firstOrFail()->photos);
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->buyerPayload(['photos' => [['key' => $mine['key'], 'sig' => $mine['sig']]]]))->assertCreated();
+        $this->assertNull(ClientBrief::latest('id')->firstOrFail()->photos);
+        $this->as($this->agentUser)->getJson('/api/agent/briefs')->assertOk()->assertJsonPath('data.0.photos', []);
+    }
+
+    public function test_a_photo_upload_needs_a_real_image_and_a_live_link(): void
+    {
+        Storage::fake('s3');
+        $link = $this->link($this->agent);
+        $post = fn (BriefLink $l, UploadedFile $f) => $this->guest()->withHeader('Accept', 'application/json')->post("/api/brief-links/{$l->code}/photos", ['photo' => $f]);
+
+        $post($link, UploadedFile::fake()->create('deed.pdf', 100, 'application/pdf'))
+            ->assertUnprocessable()->assertJsonPath('message', 'Please choose a photo (JPG, PNG or WebP).');
+        $post($link, UploadedFile::fake()->createWithContent('house.jpg', 'not really a jpeg'))
+            ->assertUnprocessable();
+        $this->guest()->withHeader('Accept', 'application/json')->post("/api/brief-links/{$link->code}/photos", [])
+            ->assertUnprocessable()->assertJsonPath('message', 'Please choose a photo (JPG, PNG or WebP).');
+
+        $link->update(['is_active' => false]);
+        $post($link, UploadedFile::fake()->image('house.jpg'))->assertNotFound();
+        $post($this->link($this->otherAgent, ['slug' => 'ghost', 'code' => 'ghost123']), UploadedFile::fake()->image('house.jpg'))->assertCreated();
+        $this->otherAgent->update(['status' => 'resigned']);
+        $post(BriefLink::where('code', 'ghost123')->firstOrFail(), UploadedFile::fake()->image('house.jpg'))->assertNotFound();
+
+        $this->assertCount(1, Storage::disk('s3')->allFiles(), 'only the live link\'s upload landed');
+    }
 
     public function test_an_agent_reads_only_their_own_briefs_and_an_admin_reads_all(): void
     {

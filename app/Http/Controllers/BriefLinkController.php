@@ -14,6 +14,10 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Intervention\Image\Drivers\Gd\Driver;
+use Intervention\Image\ImageManager;
 
 /**
  * Buyers & Sellers Link. Every agent, and every admin, has one permanent link
@@ -23,6 +27,7 @@ use Illuminate\Support\Facades\Mail;
  *
  *   GET  /briefs/questions            the brief definitions (public, no token)
  *   GET  /brief-links/{slug}          the link and its owner (public, no token)
+ *   POST /brief-links/{code}/photos   one property photo for a seller's brief (guest token, throttled)
  *   POST /brief-links/{code}/briefs   a client's brief (guest token, throttled)
  *   POST /agent/brief-link            the signed-in user's link, created on first use
  *   GET  /agent/briefs                the signed-in user's own briefs
@@ -69,6 +74,8 @@ class BriefLinkController extends Controller
             'budget' => 'nullable|string|max:20',
             'message' => 'nullable|string|max:2000',
             'profile' => 'nullable|array',
+            'photos' => 'nullable|array',
+            'photos.*' => 'array',
             'website' => 'nullable|string', // honeypot: people never see it, bots fill it
         ], [
             'phone.regex' => 'Please enter a valid mobile number.',
@@ -94,16 +101,26 @@ class BriefLinkController extends Controller
         }
 
         $budget = null;
+        $photos = null;
         if ($kind === 'buyer') {
             $budget = (string) ($data['budget'] ?? '');
             if (! in_array($budget, array_column(config('briefs.budget'), 0), true)) {
                 return response()->json(['message' => 'Please choose your budget.'], 422);
             }
-        } elseif (empty($profile['area']) && empty($profile['city'])) {
-            return response()->json(['message' => 'Please tell us where the property is.'], 422);
+        } else {
+            if (empty($profile['area']) && empty($profile['city'])) {
+                return response()->json(['message' => 'Please tell us where the property is.'], 422);
+            }
+            // Only photos our uploader stored for this link, see uploadPhoto().
+            $photos = Briefs::parsePhotos($link, $data['photos'] ?? null);
+            if ($photos === null) {
+                return response()->json(['message' => 'One of your photos did not upload properly. Please remove it and add it again.'], 422);
+            }
         }
 
-        $brief = ClientBrief::create([
+        // `photos` only when there are some: a brief without them never names
+        // the column, so briefs keep landing while that migration is pending.
+        $brief = ClientBrief::create(array_filter([
             'brief_link_id' => $link->id,
             'user_id' => $link->user_id ?? $link->agent?->user_id,
             'agent_id' => $link->agent_id,
@@ -116,13 +133,57 @@ class BriefLinkController extends Controller
             'budget' => $budget,
             'message' => isset($data['message']) && trim($data['message']) !== '' ? trim($data['message']) : null,
             'profile' => $profile,
+            'photos' => $photos ?: null,
             'ip_address' => $request->ip(),
             'user_agent' => mb_substr((string) $request->userAgent(), 0, 512),
-        ]);
+        ], fn ($v, $k) => $k !== 'photos' || $v !== null, ARRAY_FILTER_USE_BOTH));
 
         $this->notifyOwner($brief, $link);
 
         return response()->json(['ok' => true, 'id' => $brief->id], 201);
+    }
+
+    /**
+     * One property photo for a seller's brief, sent before the brief itself.
+     * Decoded and re-encoded (so only real images land), bounded to 1600px,
+     * stored under the link's folder on S3, and handed back with a signature
+     * the brief carries so store() can trust the key without asking S3.
+     */
+    public function uploadPhoto(Request $request, string $code): JsonResponse
+    {
+        $request->validate([
+            'photo' => 'required|image|mimes:jpeg,jpg,png,webp|max:15360',
+        ], [
+            'photo.required' => 'Please choose a photo (JPG, PNG or WebP).',
+            'photo.image' => 'Please choose a photo (JPG, PNG or WebP).',
+            'photo.mimes' => 'Please choose a photo (JPG, PNG or WebP).',
+            'photo.max' => 'That photo is over 15MB. Please choose a smaller one.',
+        ]);
+
+        $link = BriefLink::where('code', $code)->with(['agent.user', 'user.role'])->first();
+        if (! $link || ! $link->is_active || ! Briefs::ownerFace($link->agent, $link->user)) {
+            return response()->json(['message' => 'This link is no longer active.'], 404);
+        }
+
+        $key = Briefs::photoDir($link).'/'.Str::uuid().'.webp';
+        try {
+            $image = (new ImageManager(new Driver))
+                ->read($request->file('photo')->getRealPath())
+                ->scaleDown(width: 1600, height: 1600);
+            if (! Storage::disk('s3')->put($key, (string) $image->toWebp(82), 'public')) {
+                throw new \RuntimeException('S3 put returned false');
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Brief photo upload failed', ['link' => $link->id, 'error' => $e->getMessage()]);
+
+            return response()->json(['message' => 'That photo could not be read. Please try another one.'], 422);
+        }
+
+        return response()->json(['data' => [
+            'key' => $key,
+            'url' => Briefs::photoUrl($key),
+            'sig' => Briefs::signPhoto($key),
+        ]], 201);
     }
 
     /**

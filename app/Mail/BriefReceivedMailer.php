@@ -16,8 +16,8 @@ use Illuminate\Queue\SerializesModels;
 /**
  * To the link's owner (an agent or an admin), one per brief sent through
  * their Buyers & Sellers Link: who the client is, every answer in the
- * client's four steps, and buttons to open it on the dashboard or reply on
- * WhatsApp / Viber.
+ * client's four steps, a seller's property photos, and buttons to open it
+ * on the dashboard or reply on WhatsApp / Viber.
  */
 class BriefReceivedMailer extends Mailable
 {
@@ -55,6 +55,7 @@ class BriefReceivedMailer extends Mailable
                 'clientName' => $brief->name,
                 'clientFirst' => explode(' ', trim($brief->name))[0] ?: $brief->name,
                 'sections' => Briefs::sections($brief),
+                'photos' => Briefs::photoUrls($brief->photos),
                 'gradeLabel' => $grade ? config("briefs.grade.labels.$grade.label") : null,
                 'gradeWhy' => $grade ? config("briefs.grade.labels.$grade.why") : null,
                 'dashboardUrl' => $site.Briefs::dashboardPath($this->link->user)."?view={$view}&brief={$brief->id}",
