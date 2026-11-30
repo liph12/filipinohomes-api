@@ -222,14 +222,17 @@ Route::middleware('strip.tags')->group(function () {
 
             // Buyers & Sellers Link: a client's brief (no login; honeypot in the
             // controller, five per IP per ten minutes here), a seller's property
-            // photos sent ahead of it (up to eight a brief, so forty covers a
-            // few retries), and the city search the brief's area picker uses.
+            // photos sent ahead of it (up to ten a brief, so forty covers a few
+            // retries), and the city search the brief's area picker uses. The
+            // throttle names matter: without one, every throttled route shares
+            // one counter per IP, and ten photo uploads would use up the brief's
+            // five sends before the owner ever pressed Send.
             Route::post('/brief-links/{code}/briefs', [BriefLinkController::class, 'store'])
                 ->where('code', '[a-z0-9]{8}')
-                ->middleware('throttle:5,10');
+                ->middleware('throttle:5,10,briefs');
             Route::post('/brief-links/{code}/photos', [BriefLinkController::class, 'uploadPhoto'])
                 ->where('code', '[a-z0-9]{8}')
-                ->middleware('throttle:40,10');
+                ->middleware('throttle:40,10,brief-photos');
             Route::get('/cities/search', [CityController::class, 'search']);
             Route::get('/search-by-location', [ListingController::class, 'listingsByLocation']);
             Route::get('/group-by-location', [ListingController::class, 'listingsByLocationAll']);

@@ -484,6 +484,11 @@ class BriefLinkTest extends TestCase
 
         $one = $this->uploadPhoto($link);
         $two = $this->uploadPhoto($link, 'kitchen.png', 900);
+        // Six more: an owner who sends ten photos must still be able to send the
+        // brief, so the uploads and the briefs count on separate throttles.
+        for ($i = 0; $i < 6; $i++) {
+            $this->uploadPhoto($link, "room{$i}.jpg", 800);
+        }
         $this->assertStringStartsWith("/filipinohomes-new/briefs/{$link->code}/", $one['key']);
         $this->assertStringEndsWith('.webp', $one['key']);
         $this->assertSame('https://cdn.example.test'.$one['key'], $one['url']);
