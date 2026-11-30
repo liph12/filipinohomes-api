@@ -104,6 +104,16 @@ class BriefLinkTest extends TestCase
             $t->string('user_agent', 512)->nullable();
             $t->timestamps();
         });
+        Schema::create('cities', function (Blueprint $t) {
+            $t->id();
+            $t->string('name');
+            $t->unsignedBigInteger('province_id')->nullable();
+        });
+        Schema::create('barangays', function (Blueprint $t) {
+            $t->id();
+            $t->string('name');
+            $t->unsignedBigInteger('city_id');
+        });
         Schema::create('listings', function (Blueprint $t) {
             $t->id();
             $t->foreignId('agent_id')->nullable();
@@ -424,6 +434,46 @@ class BriefLinkTest extends TestCase
 
     // ── reading briefs ────────────────────────────────────────────────────
 
+    // ── exactly where the property is ─────────────────────────────────────
+
+    public function test_a_seller_can_say_exactly_where_the_property_is(): void
+    {
+        $link = $this->link($this->agent);
+        DB::table('cities')->insert([['id' => 10, 'name' => 'Cebu City', 'province_id' => 1], ['id' => 11, 'name' => 'Mandaue City', 'province_id' => 1]]);
+        DB::table('barangays')->insert([['id' => 100, 'name' => 'Busay', 'city_id' => 10], ['id' => 200, 'name' => 'Tipolo', 'city_id' => 11]]);
+
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['profile' => [
+            'city' => 'Cebu City, Cebu', 'city_id' => '10', 'barangay_id' => '100', 'barangay' => 'Busay',
+            'street' => '  Lot 12 Block 3,  Mango Avenue ', 'geo_lat' => '10.3157', 'geo_lng' => '123.8854', 'parking' => '2',
+            'features' => ['garden', 'garage'], // garage left the list; it is dropped quietly
+        ]]))->assertCreated();
+        $brief = ClientBrief::firstOrFail();
+        $p = $brief->profile;
+        $this->assertSame(['10', '100', 'Busay', 'Lot 12 Block 3,  Mango Avenue', '10.315700', '123.885400', '2', ['garden']],
+            [$p['city_id'], $p['barangay_id'], $p['barangay'], $p['street'], $p['geo_lat'], $p['geo_lng'], $p['parking'], $p['features']]);
+
+        $html = (new BriefReceivedMailer($brief, $link))->render();
+        foreach (['Busay', 'Lot 12 Block 3,  Mango Avenue', 'maps.google.com/?q=10.315700,123.885400', 'Parking', '>2<'] as $needle) {
+            $this->assertStringContainsString($needle, $html, "email shows: $needle");
+        }
+        $this->assertStringNotContainsString('garage', $html);
+
+        // An unknown city, a barangay from another city and a pin abroad are dropped; the names stay.
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['name' => 'Second Seller', 'profile' => [
+            'city_id' => '99', 'barangay_id' => '200', 'barangay' => 'Tipolo', 'street' => 'Somewhere', 'geo_lat' => '25.03', 'geo_lng' => '121.56',
+        ]]))->assertCreated();
+        $p = ClientBrief::where('name', 'Second Seller')->firstOrFail()->profile;
+        foreach (['city_id', 'barangay_id', 'geo_lat', 'geo_lng'] as $gone) {
+            $this->assertArrayNotHasKey($gone, $p, "$gone was not ours");
+        }
+        $this->assertSame(['Tipolo', 'Somewhere'], [$p['barangay'], $p['street']]);
+        // A barangay of a known city, but the wrong one, goes too.
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['name' => 'Third Seller', 'profile' => ['city_id' => '10', 'barangay_id' => '200']]))->assertCreated();
+        $p = ClientBrief::where('name', 'Third Seller')->firstOrFail()->profile;
+        $this->assertSame('10', $p['city_id']);
+        $this->assertArrayNotHasKey('barangay_id', $p);
+    }
+
     // ── a seller's photos ─────────────────────────────────────────────────
 
     public function test_a_seller_can_send_photos_of_the_property(): void
@@ -487,8 +537,8 @@ class BriefLinkTest extends TestCase
         $forged = "/filipinohomes-new/briefs/{$link->code}/made-up.webp";
         $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['photos' => [['key' => $forged, 'sig' => hash_hmac('sha256', $forged, 'not-the-app-key')]]]))
             ->assertUnprocessable()->assertJsonPath('message', $refused);
-        // More than eight.
-        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['photos' => array_fill(0, 9, ['key' => $mine['key'], 'sig' => $mine['sig']])]))
+        // More than the cap.
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['photos' => array_fill(0, Briefs::MAX_PHOTOS + 1, ['key' => $mine['key'], 'sig' => $mine['sig']])]))
             ->assertUnprocessable()->assertJsonPath('message', $refused);
         $this->assertSame(0, ClientBrief::count());
 

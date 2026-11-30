@@ -96,6 +96,9 @@ class BriefLinkController extends Controller
 
         $kind = $data['kind'];
         $profile = Briefs::parseProfile($kind, $data['profile'] ?? null);
+        if ($kind === 'seller') {
+            $profile = Briefs::cleanLocation($profile);
+        }
         foreach (config("briefs.$kind.required") as $key) {
             if (empty($profile[$key])) {
                 return response()->json(['message' => 'Please answer "'.config("briefs.$kind.questions.$key.label").'".'], 422);

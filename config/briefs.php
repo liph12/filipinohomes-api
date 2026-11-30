@@ -239,7 +239,7 @@ return [
     'seller' => [
         'steps' => [
             ['id' => 'details', 'title' => 'Your details', 'keys' => ['relation', 'residence']],
-            ['id' => 'property', 'title' => 'The property', 'keys' => ['property_type', 'area', 'bedrooms', 'bathrooms', 'furnishing', 'features']],
+            ['id' => 'property', 'title' => 'The property', 'keys' => ['property_type', 'area', 'bedrooms', 'bathrooms', 'parking', 'furnishing', 'features']],
             ['id' => 'status', 'title' => 'Status & price', 'keys' => ['completion', 'ownership', 'paid_percent', 'turnover', 'occupancy', 'tenancy_ends', 'valuation', 'title']],
             ['id' => 'plans', 'title' => 'Your plans', 'keys' => ['sell_timeline', 'reason', 'listed', 'also_rent']],
         ],
@@ -278,6 +278,13 @@ return [
                 'options' => [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5_plus', '5+']],
                 'show_when' => ['key' => 'property_type', 'not_in' => ['lot']],
             ],
+            'parking' => [
+                'label' => 'Parking slots',
+                'short' => 'Parking',
+                'multi' => false,
+                'options' => [['none', 'None'], ['1', '1'], ['2', '2'], ['3_plus', '3 or more']],
+                'show_when' => ['key' => 'property_type', 'not_in' => ['lot']],
+            ],
             'furnishing' => [
                 'label' => 'Is it furnished?',
                 'short' => 'Furnishing',
@@ -296,7 +303,6 @@ return [
                     ['pool', 'Pool and amenities'],
                     ['balcony', 'Balcony'],
                     ['garden', 'Garden'],
-                    ['garage', 'Garage or parking'],
                     ['maid_room', "Maid's room"],
                     ['high_floor', 'High floor'],
                     ['view', 'Sea or mountain view'],
@@ -401,6 +407,16 @@ return [
             'lot_area_sqm' => ['max' => 7, 'digits' => true],
             'floor_area_sqm' => ['max' => 7, 'digits' => true],
             'asking_price' => ['max' => 12, 'digits' => true],
+            // Exactly where it is, so the agent's listing starts with the
+            // address, the barangay and the pin: ids from the site's own city
+            // and barangay lists, a street line, and a map pin the API checks
+            // sits in the Philippines (see Briefs::cleanLocation).
+            'street' => ['max' => 160],
+            'barangay' => ['max' => 120],
+            'city_id' => ['max' => 12, 'digits' => true],
+            'barangay_id' => ['max' => 12, 'digits' => true],
+            'geo_lat' => ['max' => 20],
+            'geo_lng' => ['max' => 20],
         ],
     ],
 ];

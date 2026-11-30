@@ -3,7 +3,9 @@
 namespace App\Support;
 
 use App\Models\Agent;
+use App\Models\Barangay;
 use App\Models\BriefLink;
+use App\Models\City;
 use App\Models\ClientBrief;
 use App\Models\User;
 use Illuminate\Support\Str;
@@ -121,6 +123,46 @@ final class Briefs
         return $out;
     }
 
+    /**
+     * A seller's location answers, kept only when they hold up: the city and
+     * barangay ids must exist (and the barangay sit in that city), and the
+     * pin must be a coordinate inside the Philippines; anything else is
+     * dropped, the names and the street stay.
+     */
+    public static function cleanLocation(array $profile): array
+    {
+        $cityId = (int) ($profile['city_id'] ?? 0);
+        if ($cityId > 0 && ! City::whereKey($cityId)->exists()) {
+            $cityId = 0;
+        }
+        if ($cityId <= 0) {
+            unset($profile['city_id'], $profile['barangay_id']);
+        }
+        $brgyId = (int) ($profile['barangay_id'] ?? 0);
+        if ($brgyId > 0 && ! Barangay::whereKey($brgyId)->where('city_id', $cityId)->exists()) {
+            unset($profile['barangay_id']);
+        }
+        $lat = isset($profile['geo_lat']) && is_numeric($profile['geo_lat']) ? (float) $profile['geo_lat'] : null;
+        $lng = isset($profile['geo_lng']) && is_numeric($profile['geo_lng']) ? (float) $profile['geo_lng'] : null;
+        if ($lat === null || $lng === null || $lat < 4.4 || $lat > 21.3 || $lng < 116.5 || $lng > 126.8) {
+            unset($profile['geo_lat'], $profile['geo_lng']);
+        } else {
+            $profile['geo_lat'] = number_format($lat, 6, '.', '');
+            $profile['geo_lng'] = number_format($lng, 6, '.', '');
+        }
+
+        return $profile;
+    }
+
+    /** A Google Maps link to a seller's pin, or null without one. */
+    public static function mapUrl(array $profile): ?string
+    {
+        $lat = $profile['geo_lat'] ?? null;
+        $lng = $profile['geo_lng'] ?? null;
+
+        return is_string($lat) && is_string($lng) && $lat !== '' && $lng !== '' ? "https://maps.google.com/?q={$lat},{$lng}" : null;
+    }
+
     /** Whether a question's `show_when` rule holds for the answers parsed so far. */
     public static function applies(?array $rule, array $answers): bool
     {
@@ -151,9 +193,14 @@ final class Briefs
         foreach ($q['options'] as [$k, $l]) {
             $names[$k] = $l;
         }
-        $one = fn ($v) => $names[$v] ?? (string) $v;
+        // An option that has since left the list is simply not shown.
+        if (is_array($value)) {
+            $known = array_values(array_filter(array_map(fn ($v) => $names[$v] ?? null, $value)));
 
-        return is_array($value) ? implode(', ', array_map($one, $value)) : $one($value);
+            return $known === [] ? null : implode(', ', $known);
+        }
+
+        return $names[$value] ?? null;
     }
 
     public static function budgetLabel(?string $budget): ?string
@@ -228,7 +275,10 @@ final class Briefs
                 }
                 $rows[] = $row($q['short'], $value);
                 if ($kind === 'seller' && $key === 'area') {
+                    $rows[] = $row('Barangay', $txt('barangay'));
+                    $rows[] = $row('Street', $txt('street'));
                     $rows[] = $row('Subdivision / building', $txt('building'));
+                    $rows[] = $row('Map', self::mapUrl($p));
                 }
                 if ($kind === 'seller' && $key === 'furnishing') {
                     $rows[] = $row('Lot area', $txt('lot_area_sqm') !== '' ? number_format((int) $txt('lot_area_sqm')).' sqm' : null);
@@ -429,8 +479,8 @@ final class Briefs
 
     // ── Photos ──────────────────────────────────────────────────────────
 
-    /** How many property photos a seller can send with one brief. */
-    public const MAX_PHOTOS = 8;
+    /** How many property photos a seller can send with one brief (a listing needs five). */
+    public const MAX_PHOTOS = 10;
 
     /** The S3 folder a link's photos live in, with the leading slash the other uploads use. */
     public static function photoDir(BriefLink $link): string
