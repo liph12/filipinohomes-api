@@ -786,6 +786,7 @@ Route::middleware('strip.tags')->group(function () {
             // and the briefs sent through it; admins read every agent's.
             Route::post('/agent/brief-link', [BriefLinkController::class, 'myLink']);
             Route::get('/agent/briefs', [BriefLinkController::class, 'myBriefs']);
+            Route::post('/agent/briefs/{brief}/listing', [BriefLinkController::class, 'attachListing'])->whereNumber('brief');
             Route::get('/admin/briefs', [BriefLinkController::class, 'adminBriefs']);
 
             // Convention gallery READS + face search — agents too: the FH

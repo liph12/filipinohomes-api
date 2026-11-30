@@ -7,6 +7,7 @@ use App\Mail\BriefReceivedMailer;
 use App\Models\Agent;
 use App\Models\BriefLink;
 use App\Models\ClientBrief;
+use App\Models\Listing;
 use App\Models\User;
 use App\Support\Briefs;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -31,6 +32,7 @@ use Intervention\Image\ImageManager;
  *   POST /brief-links/{code}/briefs   a client's brief (guest token, throttled)
  *   POST /agent/brief-link            the signed-in user's link, created on first use
  *   GET  /agent/briefs                the signed-in user's own briefs
+ *   POST /agent/briefs/{brief}/listing the listing the agent made from a seller's brief
  *   GET  /admin/briefs                everyone's briefs with their owner, admins only
  */
 class BriefLinkController extends Controller
@@ -247,6 +249,34 @@ class BriefLinkController extends Controller
             ->get();
 
         return ClientBriefResource::collection($rows);
+    }
+
+    /**
+     * The agent made a listing from a seller's brief: remember which, so the
+     * dashboard can say "Listed" and open it. The brief must be theirs, a
+     * seller's, and the listing one of their own.
+     */
+    public function attachListing(Request $request, ClientBrief $brief): JsonResponse
+    {
+        $user = $request->user();
+        $agent = $this->agentOf($request);
+        $mine = $brief->user_id === $user->id || ($agent && $brief->agent_id === $agent->id);
+        if (! $mine) {
+            return response()->json(['message' => 'Brief not found.'], 404);
+        }
+        if ($brief->kind !== 'seller') {
+            return response()->json(['message' => "Only a seller's brief can become a listing."], 422);
+        }
+
+        $data = $request->validate(['listing_id' => 'required|integer']);
+        $listing = $agent ? Listing::whereKey($data['listing_id'])->where('agent_id', $agent->id)->first() : null;
+        if (! $listing) {
+            return response()->json(['message' => 'That listing is not yours.'], 422);
+        }
+
+        $brief->update(['listing_id' => $listing->id]);
+
+        return response()->json(['data' => ['id' => $brief->id, 'listing_id' => $listing->id]]);
     }
 
     /** Everyone's briefs with the owner each came through, admins only. */

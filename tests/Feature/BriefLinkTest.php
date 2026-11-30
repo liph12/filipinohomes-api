@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Middleware\ThrottleRequests;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -98,9 +99,17 @@ class BriefLinkTest extends TestCase
             $t->text('message')->nullable();
             $t->json('profile');
             $t->json('photos')->nullable();
+            $t->foreignId('listing_id')->nullable();
             $t->string('ip_address', 64)->nullable();
             $t->string('user_agent', 512)->nullable();
             $t->timestamps();
+        });
+        Schema::create('listings', function (Blueprint $t) {
+            $t->id();
+            $t->foreignId('agent_id')->nullable();
+            $t->string('name')->nullable();
+            $t->timestamps();
+            $t->softDeletes();
         });
 
         Model::unguard();
@@ -511,6 +520,39 @@ class BriefLinkTest extends TestCase
         $post(BriefLink::where('code', 'ghost123')->firstOrFail(), UploadedFile::fake()->image('house.jpg'))->assertNotFound();
 
         $this->assertCount(1, Storage::disk('s3')->allFiles(), 'only the live link\'s upload landed');
+    }
+
+    // ── a seller's brief becomes a listing ────────────────────────────────
+
+    public function test_an_agent_records_the_listing_they_made_from_a_sellers_brief(): void
+    {
+        $link = $this->link($this->agent);
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload())->assertCreated();
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->buyerPayload())->assertCreated();
+        $seller = ClientBrief::where('kind', 'seller')->firstOrFail();
+        $buyer = ClientBrief::where('kind', 'buyer')->firstOrFail();
+        $mine = DB::table('listings')->insertGetId(['agent_id' => $this->agent->id, 'name' => 'Mine', 'created_at' => now(), 'updated_at' => now()]);
+        $theirs = DB::table('listings')->insertGetId(['agent_id' => $this->otherAgent->id, 'name' => 'Theirs', 'created_at' => now(), 'updated_at' => now()]);
+
+        $this->as($this->agentUser)->getJson('/api/agent/briefs?kind=seller')->assertOk()->assertJsonPath('data.0.listing_id', null);
+
+        // Not theirs: another agent's listing, a buyer's brief, someone else's brief.
+        $this->as($this->agentUser)->postJson("/api/agent/briefs/{$seller->id}/listing", ['listing_id' => $theirs])
+            ->assertUnprocessable()->assertJsonPath('message', 'That listing is not yours.');
+        $this->as($this->agentUser)->postJson("/api/agent/briefs/{$buyer->id}/listing", ['listing_id' => $mine])
+            ->assertUnprocessable()->assertJsonPath('message', "Only a seller's brief can become a listing.");
+        $this->as($this->otherAgentUser)->postJson("/api/agent/briefs/{$seller->id}/listing", ['listing_id' => $theirs])
+            ->assertNotFound();
+        $this->as($this->agentUser)->postJson("/api/agent/briefs/{$seller->id}/listing", ['listing_id' => 999999])
+            ->assertUnprocessable();
+        $this->assertNull($seller->fresh()->listing_id);
+
+        $this->as($this->agentUser)->postJson("/api/agent/briefs/{$seller->id}/listing", ['listing_id' => $mine])
+            ->assertOk()->assertJsonPath('data.listing_id', $mine);
+        $this->assertSame($mine, $seller->fresh()->listing_id);
+        $this->as($this->agentUser)->getJson('/api/agent/briefs?kind=seller')->assertOk()->assertJsonPath('data.0.listing_id', $mine);
+        // The admin's list carries it too.
+        $this->as($this->admin)->getJson('/api/admin/briefs?kind=seller')->assertOk()->assertJsonPath('data.0.listing_id', $mine);
     }
 
     public function test_an_agent_reads_only_their_own_briefs_and_an_admin_reads_all(): void

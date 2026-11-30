@@ -26,6 +26,8 @@ class ClientBriefResource extends JsonResource
             'profile' => $this->profile ?? (object) [],
             // Sellers: the property photos they sent, in order, as public URLs.
             'photos' => Briefs::photoUrls($this->photos),
+            // Sellers: the listing the agent made from this brief, once there is one.
+            'listing_id' => $this->listing_id,
             // Buyers only: who to call first, from the answers.
             'grade' => $this->kind === 'buyer' ? Briefs::grade($this->budget, $this->profile ?? []) : null,
             'created_at' => $this->created_at,
