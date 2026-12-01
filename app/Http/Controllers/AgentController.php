@@ -17,6 +17,7 @@ use App\Services\Agent\AgentStatusEffects;
 use App\Services\AuditMailService;
 use Carbon\Carbon;
 use App\Services\Listing\PartnerFeedService;
+use App\Services\TeamLeadershipService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -414,10 +415,42 @@ class AgentController extends Controller
         }
     }
 
+    /**
+     * An agent's numbers and activity (sign-in history with addresses, the clients who wrote to them) are for
+     * the people who look after that agent: an admin, a secretary for their office region, a team leader for a
+     * member of a team they lead, and the agent themself. Anyone else who is signed in is turned away (403).
+     */
+    private function guardAgentRecords(Request $request, Agent $agent): void
+    {
+        $viewer = $request->user();
+
+        abort_if($viewer === null, 401);
+
+        if ($viewer->isAdmin()) {
+            return;
+        }
+
+        if ($viewer->isSecretary()) {
+            $this->guardSecretaryRegion($request, $agent);
+
+            return;
+        }
+
+        if ($agent->user_id !== null && (int) $agent->user_id === (int) $viewer->id) {
+            return;
+        }
+
+        if (in_array((int) $agent->id, app(TeamLeadershipService::class)->getLedAgentIds((int) $viewer->id), true)) {
+            return;
+        }
+
+        abort(403);
+    }
+
     public function statistics(Request $request, $id)
     {
         $agent = Agent::with('user')->withCount('listings')->findOrFail($id);
-        $this->guardSecretaryRegion($request, $agent);
+        $this->guardAgentRecords($request, $agent);
         $user = $agent->user;
 
         $activeListings = $agent->listings()
@@ -597,7 +630,7 @@ class AgentController extends Controller
     public function activity(Request $request, $id)
     {
         $agent = Agent::with('user')->findOrFail($id);
-        $this->guardSecretaryRegion($request, $agent);
+        $this->guardAgentRecords($request, $agent);
         $userId = $agent->user_id;
 
         $type = $request->query('type');

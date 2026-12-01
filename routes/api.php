@@ -257,8 +257,6 @@ Route::middleware('strip.tags')->group(function () {
             // "online-ids" as the {id} param.
             Route::get('agents/online-ids', [AgentController::class, 'onlineAgentIds']);
             Route::get('agents/deleted', [AgentController::class, 'deletedAgents'])->middleware(['auth:sanctum', 'agent.active']);
-            Route::get('agents/{id}/statistics', [AgentController::class, 'statistics']);
-            Route::get('agents/{id}/activity', [AgentController::class, 'activity']);
             Route::get('agents/{id}', [AgentController::class, 'show']);
 
             Route::get('/resolve-properties-keywords', [ListingController::class, 'resolveByKeywordsAndSlug']);
@@ -682,6 +680,10 @@ Route::middleware('strip.tags')->group(function () {
             Route::post('/user/email-change/confirm', [EmailChangeController::class, 'confirmUserEmail']);
             Route::post('/agent/lr-email-change/initiate', [EmailChangeController::class, 'initiateLrEmail']);
             Route::post('/agent/lr-email-change/confirm', [EmailChangeController::class, 'confirmLrEmail']);
+            // An agent's numbers and activity (sign-in history, the clients who wrote to them): signed in, and
+            // only for the people who look after that agent (the controller says who).
+            Route::get('agents/{id}/statistics', [AgentController::class, 'statistics']);
+            Route::get('agents/{id}/activity', [AgentController::class, 'activity']);
             Route::patch('agents/{id}/status', [AgentController::class, 'updateStatus']);
             Route::delete('agents/{id}', [AgentController::class, 'destroy']);
             Route::post('agents/{id}/restore', [AgentController::class, 'restore']);
