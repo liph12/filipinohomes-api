@@ -28,6 +28,8 @@ class ClientBriefResource extends JsonResource
             'photos' => Briefs::photoUrls($this->photos),
             // Sellers: the listing the agent made from this brief, once there is one.
             'listing_id' => $this->listing_id,
+            // Whether it came through the signed-in user's own link: an admin can act on those.
+            'is_mine' => $request->user() !== null && (int) ($this->user_id ?? $this->agent?->user_id ?? 0) === (int) $request->user()->id,
             // Buyers only: who to call first, from the answers.
             'grade' => $this->kind === 'buyer' ? Briefs::grade($this->budget, $this->profile ?? []) : null,
             'created_at' => $this->created_at,

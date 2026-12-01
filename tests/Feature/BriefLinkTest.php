@@ -629,8 +629,9 @@ class BriefLinkTest extends TestCase
             ->assertOk()->assertJsonPath('data.listing_id', $mine);
         $this->assertSame($mine, $seller->fresh()->listing_id);
         $this->as($this->agentUser)->getJson('/api/agent/briefs?kind=seller')->assertOk()->assertJsonPath('data.0.listing_id', $mine);
-        // The admin's list carries it too.
-        $this->as($this->admin)->getJson('/api/admin/briefs?kind=seller')->assertOk()->assertJsonPath('data.0.listing_id', $mine);
+        // The admin's list carries it too, and says whose leads are the admin's own.
+        $this->as($this->admin)->getJson('/api/admin/briefs?kind=seller')->assertOk()->assertJsonPath('data.0.listing_id', $mine)->assertJsonPath('data.0.is_mine', false);
+        $this->as($this->agentUser)->getJson('/api/agent/briefs?kind=seller')->assertOk()->assertJsonPath('data.0.is_mine', true);
     }
 
     public function test_an_agent_reads_only_their_own_briefs_and_an_admin_reads_all(): void
