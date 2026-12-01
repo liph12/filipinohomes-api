@@ -479,8 +479,10 @@ final class Briefs
 
     // ── Photos ──────────────────────────────────────────────────────────
 
-    /** How many property photos a seller can send with one brief (a listing needs five). */
+    /** How many property photos a seller can send with one brief, and how many they must: a listing needs five. */
     public const MAX_PHOTOS = 10;
+
+    public const MIN_PHOTOS = 5;
 
     /** The S3 folder a link's photos live in, with the leading slash the other uploads use. */
     public static function photoDir(BriefLink $link): string

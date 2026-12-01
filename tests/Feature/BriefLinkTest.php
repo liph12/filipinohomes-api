@@ -219,6 +219,18 @@ class BriefLinkTest extends TestCase
             ->json('data');
     }
 
+    /** Five photos through the uploader, the least a seller's brief must carry (fake the s3 disk first). */
+    private function photosFor(BriefLink $link, int $n = Briefs::MIN_PHOTOS): array
+    {
+        $out = [];
+        for ($i = 0; $i < $n; $i++) {
+            $p = $this->uploadPhoto($link, "photo{$i}.jpg", 800);
+            $out[] = ['key' => $p['key'], 'sig' => $p['sig']];
+        }
+
+        return $out;
+    }
+
     // ── definitions ───────────────────────────────────────────────────────
 
     public function test_the_definitions_are_public_and_carry_both_briefs(): void
@@ -377,6 +389,7 @@ class BriefLinkTest extends TestCase
 
     public function test_a_seller_brief_keeps_only_the_questions_that_apply(): void
     {
+        Storage::fake('s3');
         $link = $this->link($this->agent);
 
         $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", [
@@ -385,6 +398,7 @@ class BriefLinkTest extends TestCase
             'phone_code' => '+63',
             'phone' => '09181234567',
             'email' => 'maria@example.test',
+            'photos' => $this->photosFor($link),
             'profile' => [
                 'relation' => 'owner',
                 'property_type' => 'lot',
@@ -438,11 +452,12 @@ class BriefLinkTest extends TestCase
 
     public function test_a_seller_can_say_exactly_where_the_property_is(): void
     {
+        Storage::fake('s3');
         $link = $this->link($this->agent);
         DB::table('cities')->insert([['id' => 10, 'name' => 'Cebu City', 'province_id' => 1], ['id' => 11, 'name' => 'Mandaue City', 'province_id' => 1]]);
         DB::table('barangays')->insert([['id' => 100, 'name' => 'Busay', 'city_id' => 10], ['id' => 200, 'name' => 'Tipolo', 'city_id' => 11]]);
 
-        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['profile' => [
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['photos' => $this->photosFor($link), 'profile' => [
             'city' => 'Cebu City, Cebu', 'city_id' => '10', 'barangay_id' => '100', 'barangay' => 'Busay',
             'street' => '  Lot 12 Block 3,  Mango Avenue ', 'geo_lat' => '10.3157', 'geo_lng' => '123.8854', 'parking' => '2',
             'features' => ['garden', 'garage'], // garage left the list; it is dropped quietly
@@ -459,7 +474,7 @@ class BriefLinkTest extends TestCase
         $this->assertStringNotContainsString('garage', $html);
 
         // An unknown city, a barangay from another city and a pin abroad are dropped; the names stay.
-        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['name' => 'Second Seller', 'profile' => [
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['name' => 'Second Seller', 'photos' => $this->photosFor($link), 'profile' => [
             'city_id' => '99', 'barangay_id' => '200', 'barangay' => 'Tipolo', 'street' => 'Somewhere', 'geo_lat' => '25.03', 'geo_lng' => '121.56',
         ]]))->assertCreated();
         $p = ClientBrief::where('name', 'Second Seller')->firstOrFail()->profile;
@@ -468,7 +483,7 @@ class BriefLinkTest extends TestCase
         }
         $this->assertSame(['Tipolo', 'Somewhere'], [$p['barangay'], $p['street']]);
         // A barangay of a known city, but the wrong one, goes too.
-        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['name' => 'Third Seller', 'profile' => ['city_id' => '10', 'barangay_id' => '200']]))->assertCreated();
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['name' => 'Third Seller', 'photos' => $this->photosFor($link), 'profile' => ['city_id' => '10', 'barangay_id' => '200']]))->assertCreated();
         $p = ClientBrief::where('name', 'Third Seller')->firstOrFail()->profile;
         $this->assertSame('10', $p['city_id']);
         $this->assertArrayNotHasKey('barangay_id', $p);
@@ -486,8 +501,9 @@ class BriefLinkTest extends TestCase
         $two = $this->uploadPhoto($link, 'kitchen.png', 900);
         // Six more: an owner who sends ten photos must still be able to send the
         // brief, so the uploads and the briefs count on separate throttles.
+        $more = [];
         for ($i = 0; $i < 6; $i++) {
-            $this->uploadPhoto($link, "room{$i}.jpg", 800);
+            $more[] = $this->uploadPhoto($link, "room{$i}.jpg", 800);
         }
         $this->assertStringStartsWith("/filipinohomes-new/briefs/{$link->code}/", $one['key']);
         $this->assertStringEndsWith('.webp', $one['key']);
@@ -504,20 +520,21 @@ class BriefLinkTest extends TestCase
                 ['key' => $two['key'], 'sig' => $two['sig']],
                 ['key' => $one['key'], 'sig' => $one['sig']],
                 ['key' => $one['key'], 'sig' => $one['sig']], // sent twice, kept once
+                ...array_map(fn ($p) => ['key' => $p['key'], 'sig' => $p['sig']], array_slice($more, 0, 3)),
             ],
         ]))->assertCreated();
 
         $brief = ClientBrief::firstOrFail();
-        $this->assertSame([$two['key'], $one['key']], $brief->photos, 'in the order the seller put them');
+        $this->assertSame([$two['key'], $one['key'], $more[0]['key'], $more[1]['key'], $more[2]['key']], $brief->photos, 'in the order the seller put them');
 
         $this->as($this->agentUser)->getJson('/api/agent/briefs?kind=seller')
             ->assertOk()
-            ->assertJsonCount(2, 'data.0.photos')
+            ->assertJsonCount(5, 'data.0.photos')
             ->assertJsonPath('data.0.photos.0.url', $two['url'])
             ->assertJsonPath('data.0.photos.1.key', $one['key']);
 
         $html = (new BriefReceivedMailer($brief, $link))->render();
-        $this->assertStringContainsString('Photos (2)', $html);
+        $this->assertStringContainsString('Photos (5)', $html);
         $this->assertStringContainsString($one['url'], $html);
         $this->assertStringContainsString($two['url'], $html);
     }
@@ -547,9 +564,14 @@ class BriefLinkTest extends TestCase
             ->assertUnprocessable()->assertJsonPath('message', $refused);
         $this->assertSame(0, ClientBrief::count());
 
-        // No photos is fine, and a buyer's brief never carries any whatever it sends.
-        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload())->assertCreated();
-        $this->assertNull(ClientBrief::latest('id')->firstOrFail()->photos);
+        // Fewer than five is refused and five go through; a buyer's brief never carries any whatever it sends.
+        $tooFew = 'Please add at least '.Briefs::MIN_PHOTOS.' photos of the property.';
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload())
+            ->assertUnprocessable()->assertJsonPath('message', $tooFew);
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['photos' => [['key' => $mine['key'], 'sig' => $mine['sig']]]]))
+            ->assertUnprocessable()->assertJsonPath('message', $tooFew);
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['photos' => $this->photosFor($link)]))->assertCreated();
+        $this->assertCount(Briefs::MIN_PHOTOS, ClientBrief::latest('id')->firstOrFail()->photos);
         $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->buyerPayload(['photos' => [['key' => $mine['key'], 'sig' => $mine['sig']]]]))->assertCreated();
         $this->assertNull(ClientBrief::latest('id')->firstOrFail()->photos);
         $this->as($this->agentUser)->getJson('/api/agent/briefs')->assertOk()->assertJsonPath('data.0.photos', []);
@@ -581,8 +603,9 @@ class BriefLinkTest extends TestCase
 
     public function test_an_agent_records_the_listing_they_made_from_a_sellers_brief(): void
     {
+        Storage::fake('s3');
         $link = $this->link($this->agent);
-        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload())->assertCreated();
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['photos' => $this->photosFor($link)]))->assertCreated();
         $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->buyerPayload())->assertCreated();
         $seller = ClientBrief::where('kind', 'seller')->firstOrFail();
         $buyer = ClientBrief::where('kind', 'buyer')->firstOrFail();

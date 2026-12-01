@@ -116,10 +116,14 @@ class BriefLinkController extends Controller
             if (empty($profile['area']) && empty($profile['city'])) {
                 return response()->json(['message' => 'Please tell us where the property is.'], 422);
             }
-            // Only photos our uploader stored for this link, see uploadPhoto().
+            // Only photos our uploader stored for this link, see uploadPhoto(), and
+            // at least five of them: that is what a listing needs.
             $photos = Briefs::parsePhotos($link, $data['photos'] ?? null);
             if ($photos === null) {
                 return response()->json(['message' => 'One of your photos did not upload properly. Please remove it and add it again.'], 422);
+            }
+            if (count($photos) < Briefs::MIN_PHOTOS) {
+                return response()->json(['message' => 'Please add at least '.Briefs::MIN_PHOTOS.' photos of the property.'], 422);
             }
         }
 
