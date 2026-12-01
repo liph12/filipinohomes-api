@@ -470,9 +470,9 @@ class FhMcpOAuthTest extends TestCase
             ->assertJsonPath('allowed', true)
             ->assertJsonPath('press_and_hold', false);
 
-        // An admin's connection opens the whole company's reports: that one takes a press and hold.
+        // An admin's connection opens the whole company's reports, and is confirmed with the same plain button.
         $this->as($this->id['admin']);
-        $this->getJson('/api/mcp/connect/requests/'.$handle)->assertOk()->assertJsonPath('account.role', 'admin')->assertJsonPath('press_and_hold', true);
+        $this->getJson('/api/mcp/connect/requests/'.$handle)->assertOk()->assertJsonPath('account.role', 'admin')->assertJsonPath('press_and_hold', false);
     }
 
     public function test_the_consent_endpoints_never_answer_401_for_a_sign_in_that_is_wrong(): void
@@ -914,10 +914,10 @@ class FhMcpOAuthTest extends TestCase
         $this->getJson('/api/mcp/connect/requests/'.$handle)->assertOk()->assertJsonPath('client.kind', 'loopback')->assertJsonPath('reason', 'admins_only');
         $this->postJson('/api/mcp/connect/requests/'.$handle.'/approve', ['account_id' => $this->id['u1']])->assertStatus(403);
 
-        // An admin may, on any port, and it takes a press and hold.
+        // An admin may, on any port, and confirms it with the same plain button.
         $handle = $this->handleOf($loopback(61234)->assertStatus(302));
         $this->as($this->id['admin']);
-        $this->getJson('/api/mcp/connect/requests/'.$handle)->assertOk()->assertJsonPath('press_and_hold', true)->assertJsonPath('allowed', true);
+        $this->getJson('/api/mcp/connect/requests/'.$handle)->assertOk()->assertJsonPath('press_and_hold', false)->assertJsonPath('allowed', true);
         $back = $this->parts($this->approve($handle, $this->id['admin']));
 
         $access = (string) $this->token([

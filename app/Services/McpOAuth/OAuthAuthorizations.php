@@ -126,8 +126,9 @@ final class OAuthAuthorizations
             'account' => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email, 'role' => $role?->value],
             'allowed' => $why === null,
             'reason' => $why,
-            // An admin's connection opens the whole company's reports, and a loopback one is a program on a computer.
-            'press_and_hold' => $role === McpRole::Admin || OAuthClients::kind($request->client_id) === OAuthClients::KIND_LOOPBACK,
+            // Everyone confirms with a normal button now. The key stays so the answer keeps its shape for a website
+            // that has not been updated (it asks for a hold only when this is true).
+            'press_and_hold' => false,
             'expires_at' => $request->expires_at->toIso8601String(),
         ];
     }

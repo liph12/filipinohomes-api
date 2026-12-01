@@ -97,7 +97,7 @@ Instead of an admin making a key and handing it over, an admin, a team leader or
 **What the person does**
 
 1. In the portal (**Claude** in the menu) they press **Connect to Claude**. That opens Claude's own "Add custom connector" dialog with Filipino Homes and our address filled in. Claude asks them to confirm it and to press **Connect**: those two clicks are Claude's, and FH cannot skip them.
-2. Claude sends their browser to the API (`/oauth/authorize`), which checks the request and sends it on to the page on the website (`FH_MCP_CONSENT_URL`, `/connect/claude`). They sign in to FH if they are not already, confirm which account it is (or choose "use another account") and press **Authorize**. An admin's, and a program on a computer's (Claude Code), take a press and hold.
+2. Claude sends their browser to the API (`/oauth/authorize`), which checks the request and sends it on to the page on the website (`FH_MCP_CONSENT_URL`, `/connect/claude`). They sign in to FH if they are not already, confirm which account it is (or choose "use another account") and press **Authorize**, a plain button for everyone (admins and Claude Code included).
 3. Back in Claude they are connected. A bell notification says so, and the portal lists their connections, each with **Disconnect**. Admins see them all on System Settings > AI access (the **Connections** tab) and can end one, or all.
 
 **How it works**
@@ -145,7 +145,7 @@ People connect ChatGPT from the same portal page as Claude (**AI Connections** i
 1. In ChatGPT (on chatgpt.com, in a browser) open **Plugins**, select **Add**, then **Add custom MCP server**.
 2. Name it Filipino Homes and paste the address the page shows (it must be exactly that address: it is the `resource` ChatGPT sends, and the API refuses any other).
 3. Set authentication to **OAuth**, then **Create**.
-4. ChatGPT opens FH's page: sign in, confirm the account and press **Authorize** (an admin's takes a press and hold).
+4. ChatGPT opens FH's page: sign in, confirm the account and press **Authorize**.
 
 What to know before opening it:
 

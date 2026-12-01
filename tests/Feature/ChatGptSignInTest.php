@@ -459,10 +459,10 @@ class ChatGptSignInTest extends TestCase
         $this->assertSame('Connecting ChatGPT is not open to your account yet.', $refused->json('error_description'));
         $this->assertSame(0, McpConnection::query()->count());
 
-        // An admin may, and is asked to hold the button as every admin is.
+        // An admin may, and confirms with the same plain button as everyone.
         $this->as($this->id['admin']);
         $handle = $this->handleOf($this->authorize($this->verifier())->assertStatus(302));
-        $this->getJson('/api/mcp/connect/requests/'.$handle)->assertOk()->assertJsonPath('allowed', true)->assertJsonPath('press_and_hold', true);
+        $this->getJson('/api/mcp/connect/requests/'.$handle)->assertOk()->assertJsonPath('allowed', true)->assertJsonPath('press_and_hold', false);
     }
 
     public function test_a_chatgpt_connection_is_paused_when_its_switch_goes_off_and_works_again_when_it_comes_back(): void
