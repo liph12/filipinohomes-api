@@ -7,6 +7,7 @@ use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Psr7\UriResolver;
 use GuzzleHttp\Psr7\Utils;
 use Illuminate\Http\UploadedFile;
+use Psr\Http\Message\StreamInterface;
 use RuntimeException;
 use Throwable;
 
@@ -181,7 +182,7 @@ class RemoteImage
         return true;
     }
 
-    private function save(\Psr\Http\Message\StreamInterface $body, string $type): UploadedFile
+    private function save(StreamInterface $body, string $type): UploadedFile
     {
         $path = tempnam(sys_get_temp_dir(), 'evphoto');
         $out = fopen($path, 'wb');

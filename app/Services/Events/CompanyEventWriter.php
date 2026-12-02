@@ -6,6 +6,9 @@ use App\Models\CompanyEvent;
 use App\Models\CompanyEventPhoto;
 use App\Natcon\Services\LandingCachePurger;
 use App\Services\CompanyEventPhotoService;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Validator;
@@ -92,14 +95,65 @@ class CompanyEventWriter
         $file = $this->remote->fetch($url);
 
         try {
-            $photo = $this->photos->store($event, $file, $userId);
+            return $this->coverFromUpload($event, $file, $userId);
         } finally {
             $this->remote->delete($file);
         }
+    }
 
+    /**
+     * The event's cover photo from a file (the one-time upload address below): checked and stored exactly like a
+     * dashboard upload, replacing the photo the event had.
+     *
+     * @throws RuntimeException with a message that can be told to the person
+     */
+    public function coverFromUpload(CompanyEvent $event, UploadedFile $file, ?int $userId): CompanyEventPhoto
+    {
+        $photo = $this->photos->store($event, $file, $userId);
         $this->purger->purgeCompanyEvents($event->slug);
 
         return $photo;
+    }
+
+    /** How long a one-time cover upload address works. */
+    public const UPLOAD_MINUTES = 15;
+
+    /**
+     * A one-time address to send this event's cover photo to (POST, multipart, field "photo"), for a script that has
+     * the file, such as Claude's code-execution sandbox with the photo the person attached. It is a random token,
+     * good for one upload of one photo to this event only, for UPLOAD_MINUTES, on behalf of this person (whose right
+     * to edit the event is checked again when it is used). EventCoverUploadController takes it.
+     */
+    public function coverUploadUrl(CompanyEvent $event, int $userId): string
+    {
+        $token = Str::random(48);
+        Cache::put(self::uploadKey($token), ['event_id' => (int) $event->id, 'user_id' => $userId], now()->addMinutes(self::UPLOAD_MINUTES));
+
+        $base = rtrim((string) (config('fhmcp.upload_url') ?: config('app.url')), '/');
+
+        return $base.'/mcp/uploads/event-cover/'.$token;
+    }
+
+    /**
+     * What a one-time upload token stands for, taken out so it cannot be used again; null when it is unknown,
+     * expired or already used.
+     *
+     * @return array{event_id: int, user_id: int}|null
+     */
+    public function takeUploadToken(string $token): ?array
+    {
+        if (! preg_match('/^[A-Za-z0-9]{48}$/', $token)) {
+            return null;
+        }
+
+        $data = Cache::pull(self::uploadKey($token));
+
+        return is_array($data) ? $data : null;
+    }
+
+    private static function uploadKey(string $token): string
+    {
+        return 'events:cover-upload:'.hash('sha256', $token);
     }
 
     /**

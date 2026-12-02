@@ -15,6 +15,7 @@ use App\Mcp\Support\McpRole;
 use App\Mcp\Tools\Drafts\SaveListingDraft;
 use App\Mcp\Tools\FhTool;
 use App\Mcp\Tools\McpTool;
+use App\Mcp\Tools\Write\EventCoverUploadLink;
 use App\Mcp\Tools\Write\FhCreateEvent;
 use App\Mcp\Tools\Write\FhUpdateEvent;
 use App\Mcp\Tools\Write\MyCreateEvent;
@@ -768,7 +769,7 @@ class FhMcpTest extends TestCase
     {
         foreach ((new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'] as $class) {
             $readOnly = app($class)->annotations()['readOnlyHint'];
-            $this->assertSame(! in_array($class, [SaveListingDraft::class, FhCreateEvent::class, FhUpdateEvent::class, MyCreateEvent::class, MyUpdateEvent::class], true), $readOnly, $class);
+            $this->assertSame(! in_array($class, [SaveListingDraft::class, FhCreateEvent::class, FhUpdateEvent::class, MyCreateEvent::class, MyUpdateEvent::class, EventCoverUploadLink::class], true), $readOnly, $class);
         }
 
         // Off (the default): not listed, refused if named, nothing written.
@@ -946,6 +947,54 @@ class FhMcpTest extends TestCase
         $this->assertSame([[], 'saved'], [$swap['data']['changed'], $swap['data']['cover_photo_from_link']]);
         $this->assertSame(1, DB::table('company_event_photos')->where('company_event_id', $id)->where('status', 'active')->count());
         $this->assertSame(2, DB::table('company_event_photos')->where('company_event_id', $id)->count(), 'the old one is hidden, not erased');
+    }
+
+    public function test_a_photo_attached_in_the_chat_is_sent_once_to_a_one_time_address(): void
+    {
+        config(['fhmcp.event_writes' => true, 'app.url' => 'https://api.test']);
+        \Illuminate\Support\Facades\Storage::fake('s3');
+        $mine = $this->tool('my_create_event', ['title' => 'Open House', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00'], $this->a1Key)['data']['event']['id'];
+        $company = $this->tool('fh_create_event', ['title' => 'Summit', 'place' => 'Manila', 'starts_at' => '2026-12-10T09:00'], $this->adminKey)['data']['event']['id'];
+
+        // Only for an event the person may edit; the address is the API's, good for 15 minutes.
+        $this->assertTrue($this->tool('event_cover_upload_link', ['event_id' => $company], $this->a1Key)['is_error']);
+        $given = $this->tool('event_cover_upload_link', ['event_id' => $mine], $this->a1Key);
+        $this->assertFalse($given['is_error'], $given['text']);
+        $this->assertMatchesRegularExpression('#^https://api\.test/mcp/uploads/event-cover/[A-Za-z0-9]{48}$#', $given['data']['upload_url']);
+        $this->assertSame(15, $given['data']['expires_in_minutes']);
+        $this->assertStringEndsWith("/agent/events?edit={$mine}&photos=1", $given['data']['if_it_does_not_work']);
+        $path = parse_url($given['data']['upload_url'], PHP_URL_PATH);
+
+        // What the sandbox does: send the file. Saved as the event's one photo, by the person the address was made for.
+        $this->post($path, ['photo' => \Illuminate\Http\UploadedFile::fake()->image('cover.jpg', 800, 600)])->assertCreated()->assertJsonPath('saved', true);
+        $row = DB::table('company_event_photos')->where('company_event_id', $mine)->where('status', 'active')->first();
+        $this->assertNotNull($row);
+        $this->assertSame($this->id['u1'], (int) $row->created_by);
+
+        // Once only.
+        $this->post($path, ['photo' => \Illuminate\Http\UploadedFile::fake()->image('again.jpg', 800, 600)])->assertNotFound();
+
+        // Not an image: refused, and that address is spent (Claude asks for a new one).
+        $next = parse_url($this->tool('event_cover_upload_link', ['event_id' => $mine], $this->a1Key)['data']['upload_url'], PHP_URL_PATH);
+        $this->post($next, ['photo' => \Illuminate\Http\UploadedFile::fake()->create('notes.pdf', 10, 'application/pdf')])->assertStatus(422);
+        $this->post($next, ['photo' => \Illuminate\Http\UploadedFile::fake()->image('c.jpg', 800, 600)])->assertNotFound();
+
+        // A made-up or expired address does nothing.
+        $this->post('/mcp/uploads/event-cover/'.str_repeat('a', 48), ['photo' => \Illuminate\Http\UploadedFile::fake()->image('x.jpg')])->assertNotFound();
+        $late = parse_url($this->tool('event_cover_upload_link', ['event_id' => $mine], $this->a1Key)['data']['upload_url'], PHP_URL_PATH);
+        $this->travel(16)->minutes();
+        $this->post($late, ['photo' => \Illuminate\Http\UploadedFile::fake()->image('y.jpg')])->assertNotFound();
+        $this->travelBack();
+
+        // An address made while the person could edit the event is refused once they no longer can.
+        $handed = parse_url($this->tool('event_cover_upload_link', ['event_id' => $mine], $this->a1Key)['data']['upload_url'], PHP_URL_PATH);
+        DB::table('company_events')->where('id', $mine)->update(['created_by' => $this->id['u3']]);
+        $this->post($handed, ['photo' => \Illuminate\Http\UploadedFile::fake()->image('z.jpg')])->assertForbidden();
+        $this->assertSame(1, DB::table('company_event_photos')->where('company_event_id', $mine)->where('status', 'active')->count());
+
+        // Off with the switch, like the other event tools.
+        config(['fhmcp.event_writes' => false]);
+        $this->assertNotContains('event_cover_upload_link', $this->toolsFor($this->a1Key));
     }
 
     public function test_an_agent_creates_events_and_edits_only_their_own(): void
@@ -1155,7 +1204,7 @@ class FhMcpTest extends TestCase
             // take those calls out and nothing else may write.
             if (str_starts_with($file->getRelativePathname(), 'Tools/Write/')) {
                 $this->assertMatchesRegularExpression('/CompanyEventWriter|extends (FhWriteTool|CreateEventTool|UpdateEventTool)\b/', $file->getContents(), $file->getRelativePathname());
-                $code = preg_replace('/\$this->writer\(\)->(create|update|coverFromUrl)\(/', '', $file->getContents());
+                $code = preg_replace('/\$this->writer\(\)->(create|update|coverFromUrl|coverUploadUrl)\(/', '', $file->getContents());
                 $this->assertDoesNotMatchRegularExpression($forbidden, $code, $file->getRelativePathname().' writes other than through CompanyEventWriter');
                 $scanned++;
 
@@ -1242,14 +1291,14 @@ class FhMcpTest extends TestCase
     {
         $tools = (new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'];
 
-        $this->assertCount(45, $tools);
+        $this->assertCount(46, $tools);
 
         foreach ($tools as $class) {
             $this->assertTrue(is_subclass_of($class, McpTool::class), "{$class} does not run through McpTool, so it would skip the checks every tool gets");
 
             // A tool that writes is a decision somebody made on purpose, and is named here. See FhMcpListingDraftsTest,
             // and the event tests below for the four that create and edit company events.
-            if (! in_array($class, [SaveListingDraft::class, FhCreateEvent::class, FhUpdateEvent::class, MyCreateEvent::class, MyUpdateEvent::class], true)) {
+            if (! in_array($class, [SaveListingDraft::class, FhCreateEvent::class, FhUpdateEvent::class, MyCreateEvent::class, MyUpdateEvent::class, EventCoverUploadLink::class], true)) {
                 $this->assertTrue(is_subclass_of($class, FhTool::class), "{$class} does not extend FhTool, so it would not be read-only by construction");
             }
         }

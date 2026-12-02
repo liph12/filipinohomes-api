@@ -59,6 +59,10 @@ return [
     // off the two tools are not listed and refuse if named, and the server is wholly read-only.
     'event_writes' => (bool) env('FH_MCP_EVENT_WRITES', false),
 
+    // Where a one-time cover photo upload address points (POST /mcp/uploads/event-cover/{token}): the API itself, not
+    // the website, so a large photo does not pass through the website's request limits. APP_URL unless set.
+    'upload_url' => env('FH_MCP_UPLOAD_URL'),
+
     // Requests a minute for one key (every call a client makes counts, listing the tools too).
     'rate_limit' => (int) env('FH_MCP_RATE_LIMIT', 60),
 

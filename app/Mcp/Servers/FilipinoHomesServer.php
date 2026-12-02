@@ -46,6 +46,7 @@ use App\Mcp\Tools\TeamLeader\TeamMetricRecords;
 use App\Mcp\Tools\TeamLeader\TeamMetricsCatalog;
 use App\Mcp\Tools\TeamLeader\TeamRoster;
 use App\Mcp\Tools\TeamLeader\TeamToday;
+use App\Mcp\Tools\Write\EventCoverUploadLink;
 use App\Mcp\Tools\Write\FhCreateEvent;
 use App\Mcp\Tools\Write\FhUpdateEvent;
 use App\Mcp\Tools\Write\MyCreateEvent;
@@ -133,6 +134,8 @@ class FilipinoHomesServer extends Server
         // Company events, created and edited like the dashboard's form; only while config('fhmcp.event_writes') is on.
         FhCreateEvent::class,
         FhUpdateEvent::class,
+        // A one-time address for an event's cover photo, for a photo attached in the chat (Claude's sandbox sends it).
+        EventCoverUploadLink::class,
         MyMetricsCatalog::class,
         MyMetric::class,
         MyMetricBreakdown::class,

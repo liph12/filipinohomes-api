@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Mcp\EventCoverUploadController;
 use App\Http\Controllers\Mcp\OAuthAuthorizeController;
 use App\Http\Controllers\Mcp\OAuthMetadataController;
 use App\Http\Controllers\Mcp\OAuthRegisterController;
@@ -49,6 +50,21 @@ Route::post('/oauth/register', OAuthRegisterController::class);
 Route::get('/oauth/authorize', OAuthAuthorizeController::class);
 Route::post('/oauth/token', [OAuthTokenController::class, 'token']);
 Route::post('/oauth/revoke', [OAuthTokenController::class, 'revoke']);
+
+/*
+|--------------------------------------------------------------------------
+| A cover photo from Claude's sandbox
+|--------------------------------------------------------------------------
+|
+| A photo attached in the Claude app cannot reach a connector tool (tools take text), but Claude's code-execution
+| sandbox holds the file and can send it here, to the one-time address event_cover_upload_link gave it. The token is
+| the permission: one upload, one event, fifteen minutes (EventCoverUploadController).
+|
+*/
+
+Route::post('/mcp/uploads/event-cover/{token}', EventCoverUploadController::class)
+    ->where('token', '[A-Za-z0-9]{48}')
+    ->middleware('throttle:20,1');
 
 // Where Claude looks when it could not use the documents once: the same routes, at the root.
 Route::post('/register', OAuthRegisterController::class);
