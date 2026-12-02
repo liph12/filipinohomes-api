@@ -71,6 +71,7 @@ abstract class EventsTool extends ReportTool
                     'has_cover_photo' => $e->live_photos_count > 0,
                     'public_page' => McpLinks::companyEvent($e->slug),
                     'add_cover_photo' => McpLinks::eventPhotos($actor->role, (int) $e->id),
+                    'open_to_edit' => McpLinks::eventEditor($actor->role, (int) $e->id),
                 ];
             })->all(),
             'times' => 'Manila time (each event\'s own timezone). At most 50, upcoming soonest first, then past newest first.',

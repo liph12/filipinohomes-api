@@ -53,14 +53,23 @@ final class McpOutput
     private const SEP = '[\s.\-\/]';
 
     /** An email address. Every part is bounded or cannot be split two ways, so a long text cannot make it slow. */
-    private const EMAIL = '/[A-Z0-9._%+\-]{1,64}@[A-Z0-9\-]+(?:\.[A-Z0-9\-]+)*\.[A-Z]{2,24}/i';
+    private const EMAIL = '/[A-Z0-9._%+\-]{1,64}@+[A-Z0-9\-]+(?:\.[A-Z0-9\-]+)*\.[A-Z]{2,24}/i';
+
+    /** The (at) of an address written out. */
+    private const AT_SPELLED = '/[\(\[\{]\s{0,3}at\s{0,3}[\)\]\}]/i';
+
+    /** An address written to dodge a filter: name (at) example (dot) com, name [at] example [dot] com. */
+    private const EMAIL_SPELLED = '/[A-Z0-9._%+\-]{1,64}\s{0,3}[\(\[\{]\s{0,3}at\s{0,3}[\)\]\}]\s{0,3}[A-Z0-9\-]+(?:\s{0,3}[\(\[\{]\s{0,3}dot\s{0,3}[\)\]\}]\s{0,3}[A-Z0-9\-]+){1,3}/i';
 
     /**
      * A Philippine mobile: +63 9xx xxx xxxx, 63 9xx..., 09xx xxx xxxx, (0917) 123-4567, 0917.123.4567,
      * 0917 123 45 67, 0917 - 123 - 4567, +63(917)1234567. The 9xx and then seven digits, with any of the separators
      * between them. Not a longer run of digits, and not one with decimals after it.
      */
-    private const MOBILE = '/(?<![\d.])\(?(?:\+\s?63|63|0)'.self::SEP.'*\(?9\d{2}\)?(?:'.self::SEP.'*\d){7}(?!\d|\.\d)/';
+    private const MOBILE = '/(?<![\d.])\(?(?:\+\s?63|63|0)'.self::MOBILE_SEP.'*\(?9\d{2}\)?(?:'.self::MOBILE_SEP.'*\d){7}(?!\d|\.\d)/';
+
+    /** What may stand between the groups of a mobile number: as SEP, and the commas, colons, underscores, stars and dots people also use. */
+    private const MOBILE_SEP = '[\s.\-\/,:_*]';
 
     /** The same without the 0 or the 63 in front: 917 123 4567. Only a space or a dash between the groups. */
     private const MOBILE_PLAIN = '/(?<![\d.])9\d{2}[\s\-]?\d{3}[\s\-]?\d{4}(?!\d|\.\d)/';
@@ -151,7 +160,7 @@ final class McpOutput
         $ascii = preg_match('/[^\x00-\x7F]/', $text) !== 1;
 
         // Nothing to find without a digit or an @: most text goes no further.
-        if (preg_match($ascii ? '/[0-9@]/' : '/[0-9@\p{Nd}\x{FF20}]/u', $text) !== 1) {
+        if (preg_match($ascii ? '/[0-9@]/' : '/[0-9@\p{Nd}\x{FF20}]/u', $text) !== 1 && preg_match(self::AT_SPELLED, $text) !== 1) {
             return $text;
         }
 
@@ -192,6 +201,10 @@ final class McpOutput
         $found = [];
 
         $patterns = [self::MOBILE => '[number removed]', self::MOBILE_PLAIN => '[number removed]', self::INTERNATIONAL => '[number removed]', self::LANDLINE => '[number removed]'];
+
+        if (preg_match(self::AT_SPELLED, $plain) === 1) {
+            $patterns = [self::EMAIL_SPELLED => '[email removed]'] + $patterns;
+        }
 
         if (str_contains($plain, '@')) {
             $patterns = [self::EMAIL => '[email removed]'] + $patterns;
@@ -274,6 +287,16 @@ final class McpOutput
 
         if ($code === 0x2212 || preg_match('/^\p{Pd}$/u', $char) === 1) {
             return '-';
+        }
+
+        // The dots people put between the groups of a number (middle dot, bullet) are a hyphen to look through.
+        if (in_array($code, [0x00B7, 0x2022, 0x2027, 0x2219, 0x22C5], true)) {
+            return '-';
+        }
+
+        // The ideographic and half-width full stops are a full stop.
+        if ($code === 0x3002 || $code === 0xFF61) {
+            return '.';
         }
 
         return $char;

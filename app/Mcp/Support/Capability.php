@@ -17,7 +17,7 @@ enum Capability: string
     /** Answers that are not numbers: how the website works, finding a record by name, the morning check. */
     case More = 'more';
 
-    /** The records themselves: leads, agents' status, events, inquiries. Contact details stay hidden. */
+    /** The records themselves: leads, agents' status, inquiries, listings. Contact details stay hidden. */
     case Records = 'records';
 
     /** Preparing a change that a person confirms on the website. */
@@ -43,7 +43,7 @@ enum Capability: string
     {
         return match ($this) {
             self::More => 'How the website works, finding an agent, listing, team or event by name, and a one-call morning check. Every answer links to the page on the website.',
-            self::Records => 'Buyer and seller leads, agents\' status, events and inquiries, each with a link to the record. Contact details stay hidden.',
+            self::Records => 'Buyer and seller leads, agents\' status, inquiries and listings, each with a link to the record. Contact details stay hidden.',
             self::Actions => 'Preparing a change (an event, an agent\'s status, a listing\'s price) that the person confirms on the website. Nothing changes until they do.',
         };
     }
@@ -57,6 +57,7 @@ enum Capability: string
     {
         return match ($this) {
             self::More => ['fh_site_guide', 'fh_find', 'fh_today'],
+            self::Records => ['fh_leads', 'fh_agents', 'fh_inquiries', 'fh_listings'],
             default => [],
         };
     }

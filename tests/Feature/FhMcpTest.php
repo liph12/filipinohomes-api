@@ -1190,6 +1190,24 @@ class FhMcpTest extends TestCase
         }
     }
 
+    public function test_the_services_that_read_records_for_the_tools_write_nothing_and_use_no_model_whose_reading_writes(): void
+    {
+        // The readers live outside app/Mcp (a query does not belong in a tool), so the scan of app/Mcp does not see them.
+        // Queries are theirs to make; a write, a cache that is written, a side effect, or a model of a table whose read
+        // hook writes (Listing and Property do) is not.
+        $forbidden = '/(->save\(|->saveQuietly|->update\(|->updateQuietly|->delete\(|->insert|->create\(|->forceDelete|->forceFill|->fill\(|->touch\(|->(?:firstOrCreate|createOrFirst|updateOrCreate|updateOrInsert|createMany|saveMany|forceCreate)\(|->truncate|->upsert|->increment|->decrement|->restore\(|->sync\(|->attach\(|->detach\(|::(?:create|forceCreate|insert|insertOrIgnore|update|upsert|destroy|truncate|firstOrCreate|updateOrCreate)\(|Cache::(?:put|forever|add|increment|decrement|flush|set|many|putMany|remember|rememberForever|lock)|Schema::(?:create|drop|table)|Artisan::|Process::|Http::|Mail::|Notification::|Storage::|Queue::|(?<![A-Za-z])Event::|Bus::|dispatch\(|\\b(?:event|mail)\\(|\\bListing::|\\bProperty::|(?:\\\\|\\b)Models\\\\(?:Listing|Property)\\b|DB::(?:statement|unprepared|insert|update|delete|affectingStatement)|unprepared)/';
+        $scanned = 0;
+
+        foreach (['McpLeads', 'McpAgents', 'McpInquiries', 'McpListings'] as $directory) {
+            foreach ((new Finder)->files()->in(app_path('Services/'.$directory))->name('*.php') as $file) {
+                $scanned++;
+                $this->assertDoesNotMatchRegularExpression($forbidden, $file->getContents(), $directory.'/'.$file->getFilename().' writes, or reads through a model whose reading writes');
+            }
+        }
+
+        $this->assertGreaterThan(4, $scanned);
+    }
+
     public function test_the_mcp_code_only_reads_a_capability_switch(): void
     {
         $scanned = 0;
@@ -1224,7 +1242,7 @@ class FhMcpTest extends TestCase
     {
         $tools = (new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'];
 
-        $this->assertCount(32, $tools);
+        $this->assertCount(36, $tools);
 
         foreach ($tools as $class) {
             $this->assertTrue(is_subclass_of($class, McpTool::class), "{$class} does not run through McpTool, so it would skip the checks every tool gets");

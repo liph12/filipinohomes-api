@@ -37,6 +37,11 @@ class McpOutputTest extends TestCase
             'a Manila landline with dots' => ['02.8123.4567'],
             'two numbers in one text' => ['Juan 0917 123 4567 or Ana 0918-555-1234, thanks'],
             'a number at the end of a sentence' => ['you can reach me on 0917 123 4567.'],
+            'a mobile with commas' => ['0917,123,4567'],
+            'a mobile with underscores' => ['0917_123_4567'],
+            'a mobile with colons' => ['0917:123:4567'],
+            'a mobile with stars' => ['0917*123*4567'],
+            'a mobile with middle dots' => ["0917\u{00B7}123\u{00B7}4567"],
         ];
     }
 
@@ -111,6 +116,15 @@ class McpOutputTest extends TestCase
         $this->assertSame("\u{00F1}and\u{00FA} [number removed] \u{00F1}and\u{00FA}", McpOutput::text("\u{00F1}and\u{00FA} 0917 123 4567 \u{00F1}and\u{00FA}"));
         $this->assertSame('write to [email removed] now', McpOutput::text("write to maria\u{FF20}example.com now"));
         $this->assertSame('Call [number removed] or [number removed], thanks', McpOutput::text('Call +63 917 123 4567 or 0918-555-1234, thanks'));
+    }
+
+    public function test_an_email_address_written_to_dodge_a_filter_is_blanked_too(): void
+    {
+        $this->assertSame('write to [email removed] now', McpOutput::text('write to john@@gmail.com now'));
+        $this->assertSame('write to [email removed] now', McpOutput::text("write to john\u{FF20}gmail\u{3002}com now"));
+        $this->assertSame('write to [email removed] now', McpOutput::text('write to john(at)gmail(dot)com now'));
+        $this->assertSame('write to [email removed] now', McpOutput::text('write to john [at] gmail [dot] com now'));
+        $this->assertSame('meet me at the office (at noon) or at home', McpOutput::text('meet me at the office (at noon) or at home'));
     }
 
     public function test_characters_that_show_nothing_are_taken_out_and_emoji_are_not_broken(): void

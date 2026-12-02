@@ -61,7 +61,7 @@ class McpCapabilityTest extends TestCase
 
     public function test_a_capability_is_listed_for_the_admin_only_once_a_tool_is_built_on_it(): void
     {
-        $this->assertSame([Capability::More], Capability::shippedOnes());
+        $this->assertSame([Capability::More, Capability::Records], Capability::shippedOnes());
         $this->assertSame(['fh_site_guide', 'fh_find', 'fh_today'], Capability::More->tools());
         $this->assertSame('fhmcp.cap.more', Capability::More->key());
         $this->assertSame('More answers', Capability::More->title());
@@ -114,6 +114,7 @@ class McpCapabilityTest extends TestCase
 
         // One capability's switch is not another's.
         $this->assertFalse(CapabilitySwitch::allows(Capability::Records, McpRole::Admin));
+        $this->assertFalse(CapabilitySwitch::allows(Capability::Actions, McpRole::Admin));
     }
 
     public function test_moving_a_switch_puts_who_and_from_what_to_what_on_record_and_leaving_it_does_not(): void

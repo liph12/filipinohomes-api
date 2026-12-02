@@ -114,8 +114,11 @@ class McpSwitchesAdminTest extends TestCase
 
         $rows = $this->getJson('/api/admin/mcp-capabilities')->assertOk()->json('data');
 
-        // Only what has a tool built on it: leads and changes are not listed until they have one.
-        $this->assertCount(1, $rows);
+        // Only what has a tool built on it: changes is not listed until it has one.
+        $this->assertSame(['more', 'records'], array_column($rows, 'key'));
+        $this->assertSame('Leads and inquiries', $rows[1]['title']);
+        $this->assertSame(['fh_leads', 'fh_agents', 'fh_inquiries', 'fh_listings'], $rows[1]['tools']);
+        $this->assertSame(0, $rows[1]['calls_7d']);
         $this->assertSame('more', $rows[0]['key']);
         $this->assertSame('More answers', $rows[0]['title']);
         $this->assertSame('off', $rows[0]['mode']);
@@ -149,7 +152,6 @@ class McpSwitchesAdminTest extends TestCase
         $this->as($this->id['admin']);
 
         $this->putJson('/api/admin/mcp-capabilities/nonsense', ['mode' => 'on'])->assertNotFound();
-        $this->putJson('/api/admin/mcp-capabilities/records', ['mode' => 'on'])->assertNotFound();
         $this->putJson('/api/admin/mcp-capabilities/actions', ['mode' => 'on'])->assertNotFound();
         $this->putJson('/api/admin/mcp-capabilities/more', ['mode' => 'everybody'])->assertUnprocessable();
         $this->putJson('/api/admin/mcp-capabilities/more', [])->assertUnprocessable();

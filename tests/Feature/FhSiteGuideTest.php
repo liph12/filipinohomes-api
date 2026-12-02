@@ -504,7 +504,7 @@ class FhSiteGuideTest extends TestCase
 
     public function test_the_examples_name_real_numbers_splits_and_tools(): void
     {
-        $tools = ['fh_guide', 'fh_metrics_catalog', 'fh_metric', 'fh_metric_breakdown', 'fh_metric_records', 'fh_lookup', 'fh_traffic', 'fh_ai_visibility', 'fh_clients', 'fh_site_guide', ...Capability::More->tools()];
+        $tools = ['fh_guide', 'fh_metrics_catalog', 'fh_metric', 'fh_metric_breakdown', 'fh_metric_records', 'fh_lookup', 'fh_traffic', 'fh_ai_visibility', 'fh_clients', 'fh_site_guide', ...Capability::More->tools(), ...Capability::Records->tools()];
         $breakdown = app(BreakdownService::class);
         $seen = 0;
 
@@ -581,6 +581,12 @@ class FhSiteGuideTest extends TestCase
         }
 
         $this->assertStringContainsString(Capability::More->title(), (string) $text);
+
+        foreach (Capability::Records->tools() as $name) {
+            $this->assertStringContainsString($name, (string) $text);
+        }
+
+        $this->assertStringContainsString(Capability::Records->title(), (string) $text);
     }
 
     public function test_what_the_code_holds_in_a_constant_or_in_config_is_read_from_there(): void

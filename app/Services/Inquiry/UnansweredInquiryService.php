@@ -126,6 +126,20 @@ class UnansweredInquiryService
             ->leftJoin('listings as l', 'l.id', '=', 'ch.type_id');
     }
 
+    /**
+     * The queue itself, as a query with no columns chosen: the same rule as the page (base()), one of its filters,
+     * and the conversation (c), its chat (ch), the client (cu), the agent (au) and the listing (l) already joined.
+     * For a reader that needs other columns than paginate() reads (paginate() selects the contact details of the
+     * client and the agent, which a reader for an AI must never have in memory). It chooses its own columns.
+     *
+     * CAUTION: nothing is selected here, and the joined user rows (cu, au) hold an email, a mobile number and a password
+     * hash: a caller must `select` the columns it needs, by name, and never take them all.
+     */
+    public function queue(string $filter = 'all'): Builder
+    {
+        return $this->applyFilter($this->withPeople($this->base()), in_array($filter, self::FILTERS, true) ? $filter : 'all');
+    }
+
     /** @return array{all:int, office_number:int, waiting:int} */
     public function counts(?string $search = null): array
     {

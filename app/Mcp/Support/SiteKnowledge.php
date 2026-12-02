@@ -356,6 +356,7 @@ final class SiteKnowledge
                 ['Which teams have the most leads nobody answered?', 'fh_metric_breakdown', 'leads.waiting', 'team'],
                 ['How many leads went to agents who were not on FH?', 'fh_metric', 'leads.to_idle_agents'],
                 ['Show the leads nobody answered.', 'fh_metric_records', 'leads.waiting'],
+                ['Show the new buyer leads, hottest first, with a link to each.', 'fh_leads'],
             ],
             'see_also' => ['links', 'inquiries'],
         ];
@@ -393,6 +394,7 @@ final class SiteKnowledge
                 ['How many agents never used FH at all?', 'fh_metric', 'agents.never_used'],
                 ['Which teams have the most agents who stopped this period?', 'fh_metric_breakdown', 'agents.gone_quiet', 'team'],
                 ['Find an agent by name.', 'fh_find'],
+                ['Which agents have been away for 45 days, and who is asking to be reactivated?', 'fh_agents'],
             ],
             'see_also' => ['teams', 'system'],
         ];
@@ -493,6 +495,8 @@ final class SiteKnowledge
                 ['What is the median price per sqm for sale?', 'fh_metric', 'listings.ppsqm_sale'],
                 ['Which listings were said to be sold but never marked?', 'fh_metric_records', 'claims.sold_unmarked'],
                 ['Find a listing by its name.', 'fh_find'],
+                ['Open listing 12345 in full: its audit, Authority to Sell and how many inquiries wait.', 'fh_listings'],
+                ['Which listings were viewed the most in the last 30 days?', 'fh_listings'],
             ],
             'see_also' => ['audit', 'agents'],
         ];
@@ -725,6 +729,7 @@ final class SiteKnowledge
     private static function toolsTopic(): array
     {
         $more = Capability::More;
+        $records = Capability::Records;
 
         return [
             'how' => [
@@ -742,6 +747,7 @@ final class SiteKnowledge
                 'fh_site_guide: how the website works (this guide). fh_guide says what can be asked of the numbers.',
                 'fh_find: finds an agent, listing, team or event by name and gives the link to its page. fh_today: a one-call morning check.',
                 implode(', ', $more->tools()).' open with the "'.$more->title().'" switch (System Settings > AI access: Off, Admins only or Everyone). They are not listed while it is Off. Their answers link to the page on the website.',
+                implode(', ', $records->tools()).' open with the "'.$records->title().'" switch (the same card). fh_leads lists the buyer and seller leads, newest first, with the buyer\'s grade, and opens one. fh_agents shows agents\' status, who has been away 30 or 45 days and who is waiting to be reactivated, or one agent in full. fh_inquiries lists the inquiries waiting for approval and the ones nobody has answered, and opens one thread without marking it read. fh_listings opens one listing in full, or ranks the most viewed and the most inquired. Each record has a link; a contact block says only what is on file and the best time.',
                 'No answer shows email addresses or phone numbers.',
             ],
             'pages' => [

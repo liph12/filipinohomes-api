@@ -124,6 +124,12 @@ final class McpLinks
         return self::portal(McpRole::Admin, 'agents-teams/teams');
     }
 
+    /** One company event's editor on the events page (the page reads ?edit=<id>), for an admin, or the agent's own events page. */
+    public static function eventEditor(McpRole $role, int $eventId): string
+    {
+        return self::portal($role, 'events?edit='.$eventId);
+    }
+
     /** The admin's events page: create, change and see the registrations of a company event. */
     public static function adminEvents(): string
     {
@@ -182,5 +188,56 @@ final class McpLinks
     public static function adminAuthorityToSell(): string
     {
         return self::portal(McpRole::Admin, 'authority-to-sell');
+    }
+
+    // ── Phase 3, fh_leads ───────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Buyer & Seller Leads on one view of its two (buyers or sellers), with no lead open. The page reads `view` from
+     * its address (`sellers` opens the sellers' list; anything else is the buyers').
+     *
+     * @param  string  $kind  'buyer' or 'seller', as a lead's kind is written
+     */
+    public static function adminLeadsView(string $kind): string
+    {
+        return self::portal(McpRole::Admin, 'buyers-link?view='.self::leadsView($kind));
+    }
+
+    /**
+     * Buyer & Seller Leads with one lead open. The page reads two things from its address, `view` and `brief` (the
+     * lead's id), and opens that lead in its own view (the link in the agent's email is the same). The id has to be a
+     * plain number, so nothing but a lead's number can end up in the address.
+     *
+     * @param  string  $kind  'buyer' or 'seller', as a lead's kind is written
+     */
+    public static function adminLead(int $briefId, string $kind): string
+    {
+        if ($briefId < 1) {
+            throw new InvalidArgumentException('That is not the number of a lead.');
+        }
+
+        return self::portal(McpRole::Admin, 'buyers-link?view='.self::leadsView($kind).'&brief='.$briefId);
+    }
+
+    /** The word the Buyer & Seller Leads page uses for the view of a kind of lead. */
+    private static function leadsView(string $kind): string
+    {
+        return $kind === 'seller' ? 'sellers' : 'buyers';
+    }
+
+    // ── Phase 3, fh_listings ──────────────────────────────────────────────
+
+    /** Listing Insights: listings by type, city and transaction status, and the demand for them (views, inquiries, saves). */
+    public static function adminListingInsights(): string
+    {
+        return self::portal(McpRole::Admin, 'insights-analytics/listing-insights');
+    }
+
+    // ── Phase 3, fh_agents ──────────────────────────────────────────────────────────────────────────────
+
+    /** The admin's Agents page (Agents & Teams > Agents): every agent with their status, which an admin changes there. */
+    public static function adminAgents(): string
+    {
+        return self::portal(McpRole::Admin, 'agents-teams/agents');
     }
 }

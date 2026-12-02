@@ -5,11 +5,15 @@ namespace App\Mcp\Servers;
 use App\Mcp\Support\McpInstructions;
 use App\Mcp\Support\McpUrl;
 use App\Mcp\Support\RecordedCallTool;
+use App\Mcp\Tools\Admin\FhAgents;
 use App\Mcp\Tools\Admin\FhAiVisibility;
 use App\Mcp\Tools\Admin\FhClients;
 use App\Mcp\Tools\Admin\FhEvents;
 use App\Mcp\Tools\Admin\FhFind;
 use App\Mcp\Tools\Admin\FhGuide;
+use App\Mcp\Tools\Admin\FhInquiries;
+use App\Mcp\Tools\Admin\FhLeads;
+use App\Mcp\Tools\Admin\FhListings;
 use App\Mcp\Tools\Admin\FhLookup;
 use App\Mcp\Tools\Admin\FhMetric;
 use App\Mcp\Tools\Admin\FhMetricBreakdown;
@@ -47,9 +51,9 @@ use Laravel\Mcp\Server\Tool;
 use ReflectionClass;
 
 /**
- * Filipino Homes as Claude sees it: twenty-six read-only tools: thirteen for admins (company-wide, fh_*: website
- * traffic, AI visibility, the client journey, the company events and a guide among them, and three more behind a
- * switch, below), seven for agents (their own work and their own events, my_*) and six for team leaders (their team
+ * Filipino Homes as Claude sees it: thirty-one read-only tools: seventeen for admins (company-wide, fh_*: website
+ * traffic, AI visibility, the client journey, the company events and a guide among them, and seven more behind two
+ * switches, below), seven for agents (their own work and their own events, my_*) and six for team leaders (their team
  * and its members, team_*), each role with a guide to what it can ask. An admin or an agent is shown their own, a team leader the agent tools
  * (but not my_guide) and the team six (McpTool::shouldRegister), whatever the model asks for.
  *
@@ -58,6 +62,13 @@ use ReflectionClass;
  * a company event by name and says where to open it; and fh_today, the morning check. Each is listed, and callable,
  * only while that switch lets the person's role in (CapabilitySwitch), and they are off until someone turns it on.
  * They only read, every link is built by McpLinks, and none gives a contact detail, a photo or an avatar.
+ *
+ * Four more are opened by the "Leads and inquiries" switch (Capability::Records): fh_leads (buyer and seller leads),
+ * fh_agents (agents' status and activity), fh_inquiries (the inquiry queues, and one thread) and fh_listings (one
+ * listing in full, and the most viewed and most inquired). They read the records themselves, so they are held to the
+ * hardest rules: no contact detail is ever selected (a contact block says what is on file), what a client or an agent
+ * wrote comes boxed as data (ClientText), a thread is read without being marked read, and the Listing and Property
+ * models, which write when they are read, are not used.
  *
  * Then two for preparing listings, shown only to the people the drafts switch
  * lets (DraftSwitch, off until someone turns it on): save_listing_draft, which
@@ -75,7 +86,7 @@ use ReflectionClass;
  * generic "run this" tool to add one through. A request to delete the tables has
  * nothing to call. Adding a tool is a code change that has to pass
  * tests/Feature/FhMcpTest (which reads the tools' code for anything that writes,
- * and lists the five that may by name). See docs/mcp.md.
+ * and lists the five that may write by name). See docs/mcp.md.
  */
 #[Name('Filipino Homes')]
 #[Version('1.0.0')]
@@ -98,6 +109,12 @@ class FilipinoHomesServer extends Server
         FhSiteGuide::class,
         FhFind::class,
         FhToday::class,
+        // Buyer and seller leads, behind the "Leads and inquiries" switch (Capability::Records).
+        FhLeads::class,
+        FhListings::class,
+        // Behind the Leads and inquiries switch (Capability::Records): the agents' status and activity.
+        FhAgents::class,
+        FhInquiries::class,
         FhEvents::class,
         // Company events, created and edited like the dashboard's form; only while config('fhmcp.event_writes') is on.
         FhCreateEvent::class,
