@@ -154,6 +154,22 @@ final class McpLinks
         return self::portal(McpRole::Admin, 'listing-inquiries?tab=inquiries');
     }
 
+    /**
+     * One inquiry's conversation opened on the admin's own Listing Inquiries page (the page reads the chat's id from the end of
+     * the address: `{listing slug}-{chat id}`, or `chat-{chat id}` when there is no listing). The same inquiry as thread(), but
+     * straight to the admin side instead of through the inbox redirect, for the admin who has just decided it.
+     */
+    public static function adminInquiryThread(?string $listingSlug, int $chatId): string
+    {
+        if ($chatId < 1) {
+            throw new InvalidArgumentException('That is not the number of an inquiry.');
+        }
+
+        $base = $listingSlug !== null && $listingSlug !== '' ? rawurlencode($listingSlug) : 'chat';
+
+        return self::portal(McpRole::Admin, 'listing-inquiries/'.$base.'-'.$chatId);
+    }
+
     /** Unanswered Inquiries: approved inquiries nobody on our side has replied to. */
     public static function adminUnansweredInquiries(): string
     {

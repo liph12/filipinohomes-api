@@ -128,6 +128,7 @@ final class AgentStatusAction implements ActionKind
         return [
             'message' => $facts->name.' is now '.AgentStatusReader::label($status).'.',
             'link' => $this->reader->link($facts),
+            'link_label' => 'Open the agent',
         ];
     }
 

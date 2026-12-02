@@ -56,12 +56,12 @@ final class ActionPresenter
         ];
     }
 
-    /** @return array{message: string, link: string|null}|null */
+    /** @return array{message: string, link: string|null, link_label: string|null}|null */
     private static function result(McpPendingAction $action): ?array
     {
         $result = (array) $action->result;
 
-        return isset($result['message']) ? ['message' => (string) $result['message'], 'link' => isset($result['link']) ? (string) $result['link'] : null] : null;
+        return isset($result['message']) ? ['message' => (string) $result['message'], 'link' => isset($result['link']) ? (string) $result['link'] : null, 'link_label' => isset($result['link_label']) ? (string) $result['link_label'] : null] : null;
     }
 
     /** What the person is told about one that cannot be worked on any more. */

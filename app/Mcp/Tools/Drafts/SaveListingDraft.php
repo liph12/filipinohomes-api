@@ -3,13 +3,16 @@
 namespace App\Mcp\Tools\Drafts;
 
 use App\Http\Requests\StoreListingRequest;
+use App\Mcp\Support\Capability;
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\Refusal;
 use App\Mcp\Tools\McpTool;
 use App\Models\User;
 use App\Services\ListingDrafts\DraftCatalog;
 use App\Services\ListingDrafts\DraftComposer;
 use App\Services\ListingDrafts\DraftOwner;
+use App\Services\McpCapabilities\CapabilitySwitch;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -28,7 +31,7 @@ use Laravel\Mcp\Server\Attributes\Title;
  */
 #[Name('save_listing_draft')]
 #[Title('Filipino Homes: save a prepared listing (not public)')]
-#[Description('Saves a prepared listing from details the agent gave you, usually read from a flyer or photo they attached, for the agent to finish on the Filipino Homes website. It is NOT a listing: nothing is public, it has no page, and only this agent can see it. The agent adds the photos, the ATS file and the map pin and presses Create on the website; you cannot publish, change or delete a listing. Send what you are sure of, as names, and leave out what you do not know: never guess a price, an area, a place, a project or a date. Call again with draft_id to change what was saved. Returns the link to give the agent, what was saved, and what is still missing.')]
+#[Description('Saves a prepared listing from details the agent gave you, usually read from a flyer or photo they attached, for the agent to finish on the Filipino Homes website. It is NOT a listing: nothing is public, it has no page, and only this agent can see it. The agent adds the photos, the ATS file and the map pin and presses Create on the website; you cannot publish, change or delete a listing. Send what you are sure of, as names, and leave out what you do not know: never guess a price, an area, a place, a project or a date. Call again with draft_id to change what was saved. To start from one of the agent\'s own seller leads, give its lead_id (from my_leads or fh_leads): Filipino Homes copies the lead\'s details, photos and map pin on its side and never shows them to you, and anything else you send in the same call is laid over it. Returns the link to give the agent, what was saved, and what is still missing.')]
 final class SaveListingDraft extends McpTool
 {
     /**
@@ -111,6 +114,7 @@ final class SaveListingDraft extends McpTool
 
         return [
             'draft_id' => $schema->string()->min(32)->max(32)->description('The draft_id of a prepared listing saved earlier, to change it. Leave out to start a new one.'),
+            'lead_id' => $schema->integer()->min(1)->description('One of the agent\'s own seller leads, by its number, to start the prepared listing from it. Not with draft_id.'),
             'category' => $schema->string()->enum(DraftCatalog::categoryNames())->description('The category.'),
             'property_type' => $schema->string()->enum(DraftCatalog::typeNames())->description('The type of property.'),
             'property_subtype' => $schema->string()->max(60)->description('The subtype, as the flyer says it (Studio, 2 Bedrooms, Townhouse, Residential Lot...). FH matches it inside the type; when it is unsure it offers choices.'),
@@ -164,6 +168,7 @@ final class SaveListingDraft extends McpTool
 
         return [
             'draft_id' => ['nullable', 'string', 'regex:/^[A-Za-z]{32}$/'],
+            'lead_id' => ['nullable', 'integer', 'min:1'],
             'category' => ['nullable', 'string', 'max:40'],
             'property_type' => ['nullable', 'string', 'max:40'],
             'property_subtype' => ['nullable', 'string', 'max:60'],
@@ -199,6 +204,12 @@ final class SaveListingDraft extends McpTool
     {
         // A field sent empty is a field not sent: a model that has nothing for one often says so with "".
         $input = array_filter($input, fn (mixed $value): bool => $value !== null && $value !== '');
+
+        // A lead's answers are read on the server and put in the prepared listing: that is leads, and it is open only where
+        // the Leads and inquiries switch is (as my_listing_change_prepare and my_save_reply_draft are).
+        if (isset($input['lead_id']) && ! CapabilitySwitch::allows(Capability::Records, $actor->role)) {
+            throw new Refusal('Starting a prepared listing from a lead is not available right now.');
+        }
 
         return DraftComposer::save($actor->user, $input, $actor->key, $actor->connection);
     }

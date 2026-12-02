@@ -8,8 +8,11 @@ use App\Mcp\Support\RecordedCallTool;
 use App\Mcp\Tools\Actions\FhActions;
 use App\Mcp\Tools\Actions\FhAgentStatusPrepare;
 use App\Mcp\Tools\Actions\FhEventPrepare;
+use App\Mcp\Tools\Actions\FhInquiryModerationPrepare;
+use App\Mcp\Tools\Actions\FhReactivationPrepare;
 use App\Mcp\Tools\Actions\MyActions;
 use App\Mcp\Tools\Actions\MyEventPrepare;
+use App\Mcp\Tools\Actions\MyListingChangePrepare;
 use App\Mcp\Tools\Actions\MySaveReplyDraft;
 use App\Mcp\Tools\Admin\FhAgents;
 use App\Mcp\Tools\Admin\FhAiVisibility;
@@ -182,7 +185,10 @@ class FilipinoHomesServer extends Server
         FhActions::class,
         MyActions::class,
         FhAgentStatusPrepare::class,
+        FhInquiryModerationPrepare::class,
+        FhReactivationPrepare::class,
         MySaveReplyDraft::class,
+        MyListingChangePrepare::class,
     ];
 
     /** The "Add cover photo" box Claude shows in the chat (an MCP App; it turns on the server's UI extension). */

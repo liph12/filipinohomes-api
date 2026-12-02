@@ -824,7 +824,7 @@ class AgentGuideTest extends TestCase
         $this->assertStringContainsString('Open to you right now:', $text);
         $this->assertStringContainsString('my_metric (', $text);
         $this->assertStringContainsString('Not open to you right now:', $text);
-        $this->assertStringContainsString('my_event_prepare, my_save_reply_draft, my_actions need the "'.Capability::Actions->title().'" switch set to Everyone (Claude only)', $text);
+        $this->assertStringContainsString('my_event_prepare, my_save_reply_draft, my_listing_change_prepare, my_actions need the "'.Capability::Actions->title().'" switch set to Everyone (Claude only)', $text);
         $this->assertStringContainsString('save_listing_draft, my_listing_drafts need the "Claude prepares listings" switch set to Everyone (Claude only)', $text);
         $this->assertMatchesRegularExpression('/Open to you right now:[^.]*my_guide/', $text);
         $this->assertDoesNotMatchRegularExpression('/Open to you right now:[^.]*my_event_prepare/', $text);

@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Mcp\Apps\EventCoverApp;
 use App\Mcp\Servers\FilipinoHomesServer;
 use App\Mcp\Support\Capability;
 use App\Mcp\Support\McpKeys;
 use App\Models\CompanyEvent;
+use App\Models\CompanyEventPhoto;
 use App\Models\McpPendingAction;
 use App\Models\User;
 use App\Services\AiActions\ActionPresenter;
@@ -578,11 +580,11 @@ class EventPrepareTest extends TestCase
         $page = $this->rpc('resources/read', ['uri' => 'ui://filipinohomes/event-cover'], $this->agentKey);
         $this->assertSame('text/html;profile=mcp-app', $page->json('result.contents.0.mimeType'));
         // The page is the same for everyone, so a client may keep it instead of fetching it on every refresh.
-        $this->assertSame(['ttlMs' => 3_600_000, 'cacheScope' => 'public'], app(\App\Mcp\Apps\EventCoverApp::class)->cacheable()?->toArray());
+        $this->assertSame(['ttlMs' => 3_600_000, 'cacheScope' => 'public'], app(EventCoverApp::class)->cacheable()?->toArray());
         $this->assertStringContainsString('event_cover_from_app', (string) $page->json('result.contents.0.text'));
         // No ui.domain: one derived from the API's own host does not match the connector address Claude knows (behind the
         // website's proxy), and Claude then refuses to show the box.
-        $this->assertArrayNotHasKey('domain', app(\App\Mcp\Apps\EventCoverApp::class)->resolvedAppMeta());
+        $this->assertArrayNotHasKey('domain', app(EventCoverApp::class)->resolvedAppMeta());
 
         // Opening the box: only for a hidden event the person may edit.
         $this->assertTrue($this->tool('event_cover_photo', ['event_id' => $company], $this->agentKey)['is_error']);
@@ -618,6 +620,50 @@ class EventPrepareTest extends TestCase
         CapabilitySwitch::set(Capability::Actions, CapabilitySwitch::OFF);
         $this->assertNotContains('event_cover_photo', $this->toolsFor($this->agentKey));
         $this->assertNotContains('event_cover_from_app', $this->toolsFor($this->agentKey));
+    }
+
+    public function test_a_cover_photo_added_from_the_box_is_on_the_record_of_what_claude_did_and_is_counted_by_the_day(): void
+    {
+        Storage::fake('s3');
+        config(['fhmcp.actions.event_covers_per_day' => 2]);
+        $mine = $this->tool('my_event_prepare', ['title' => 'Open House', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00'], $this->agentKey)['data']['event']['id'];
+        $img = imagecreatetruecolor(320, 240);
+        ob_start();
+        imagejpeg($img);
+        $jpeg = base64_encode((string) ob_get_clean());
+
+        $saved = $this->tool('event_cover_from_app', ['event_id' => $mine, 'image' => $jpeg], $this->agentKey);
+        $this->assertFalse($saved['is_error'], $saved['text']);
+
+        // Kept as a done row: what the AI did, nothing waiting, and not the photo.
+        $row = McpPendingAction::query()->where('kind', 'event_cover')->sole();
+        $this->assertSame([McpPendingAction::DONE, $this->id['u3'], $mine], [$row->status, $row->user_id, $row->record_id]);
+        $this->assertSame(['event_id' => $mine], $row->payload);
+        $this->assertStringContainsString('Added the cover photo of "Open House"', (string) $row->result['message']);
+        $this->assertSame('Open the event', $row->result['link_label']);
+        $this->assertStringNotContainsString(substr($jpeg, 0, 40), json_encode($row->toArray()));
+        $this->assertSame(0, app(PendingActions::class)->waiting($this->person('u3'))->count(), 'nothing to confirm');
+
+        // The photo's own activity-log row says it was done through an AI.
+        $this->assertSame('ai_action', DB::table('audits')->where('auditable_type', CompanyEventPhoto::class)->orderByDesc('id')->value('tags'));
+
+        // my_actions tells the AI what became of it.
+        $mine_actions = $this->tool('my_actions', [], $this->agentKey);
+        $this->assertFalse($mine_actions['is_error'], $mine_actions['text']);
+        $this->assertContains('Cover photo added: Open House', array_column($mine_actions['data']['changes'], 'what'));
+        $this->assertSame('done', collect($mine_actions['data']['changes'])->firstWhere('what', 'Cover photo added: Open House')['status']);
+
+        // A photo that is refused leaves nothing behind (no row, no photo), and does not count.
+        $this->assertStringContainsString('not a JPG', $this->tool('event_cover_from_app', ['event_id' => $mine, 'image' => base64_encode('%PDF-1.7 not a photo')], $this->agentKey)['text']);
+        $this->assertSame(1, McpPendingAction::query()->where('kind', 'event_cover')->count());
+
+        // The day's limit is counted from the rows (2 here).
+        $this->assertFalse($this->tool('event_cover_from_app', ['event_id' => $mine, 'image' => $jpeg], $this->agentKey)['is_error']);
+        $over = $this->tool('event_cover_from_app', ['event_id' => $mine, 'image' => $jpeg], $this->agentKey);
+        $this->assertTrue($over['is_error']);
+        $this->assertStringContainsString('already added 2 cover photos', $over['text']);
+        $this->assertSame(2, McpPendingAction::query()->where('kind', 'event_cover')->count());
+        $this->assertSame(2, DB::table('company_event_photos')->where('company_event_id', $mine)->count(), 'two stored (one replaced the other); the third was refused');
     }
 
     public function test_a_change_is_prepared_and_changes_nothing_until_the_person_confirms(): void

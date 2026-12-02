@@ -1,0 +1,4095 @@
+{
+  "generated_by": "scripts/emit-brief-listing-fixture.mjs",
+  "references": {
+    "real": {
+      "categories": [
+        {
+          "id": 1,
+          "name": "For Sale"
+        },
+        {
+          "id": 2,
+          "name": "For Rent"
+        },
+        {
+          "id": 3,
+          "name": "Foreclosed"
+        },
+        {
+          "id": 4,
+          "name": "Assume Balance"
+        }
+      ],
+      "types": [
+        {
+          "id": 1,
+          "name": "Condominium",
+          "subtypes": [
+            {
+              "id": 9,
+              "name": "Penthouse"
+            },
+            {
+              "id": 11,
+              "name": "Studio"
+            },
+            {
+              "id": 34,
+              "name": "1 Bedroom"
+            },
+            {
+              "id": 35,
+              "name": "2 Bedrooms"
+            },
+            {
+              "id": 38,
+              "name": "3 Bedrooms"
+            },
+            {
+              "id": 39,
+              "name": "4 Bedrooms"
+            },
+            {
+              "id": 40,
+              "name": "Loft"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "name": "House",
+          "subtypes": [
+            {
+              "id": 1,
+              "name": "Apartment"
+            },
+            {
+              "id": 2,
+              "name": "Townhouse"
+            },
+            {
+              "id": 3,
+              "name": "House and Lot"
+            },
+            {
+              "id": 7,
+              "name": "Boarding House"
+            },
+            {
+              "id": 10,
+              "name": "Retirement House"
+            },
+            {
+              "id": 28,
+              "name": "Pension House"
+            },
+            {
+              "id": 42,
+              "name": "Beach House / Resort"
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "name": "Land",
+          "subtypes": [
+            {
+              "id": 17,
+              "name": "Agricultural Lot"
+            },
+            {
+              "id": 31,
+              "name": "Island"
+            },
+            {
+              "id": 43,
+              "name": "Residential Lot"
+            },
+            {
+              "id": 44,
+              "name": "Commercial Lot"
+            },
+            {
+              "id": 45,
+              "name": "Memorial"
+            },
+            {
+              "id": 46,
+              "name": "Beach Lot"
+            },
+            {
+              "id": 48,
+              "name": "Industrial Lot"
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "name": "Commercial",
+          "subtypes": [
+            {
+              "id": 13,
+              "name": "Warehouse"
+            },
+            {
+              "id": 23,
+              "name": "BPO"
+            },
+            {
+              "id": 30,
+              "name": "Office"
+            },
+            {
+              "id": 47,
+              "name": "Building"
+            },
+            {
+              "id": 49,
+              "name": "Hotel"
+            },
+            {
+              "id": 50,
+              "name": "Space"
+            }
+          ]
+        }
+      ],
+      "furnishings": [
+        {
+          "id": 1,
+          "name": "Fully Furnished"
+        },
+        {
+          "id": 2,
+          "name": "Semi Furnished"
+        },
+        {
+          "id": 3,
+          "name": "Unfurnished"
+        },
+        {
+          "id": 4,
+          "name": "Finish"
+        }
+      ],
+      "amenities": [
+        {
+          "id": 5,
+          "name": "Fitness Gym"
+        },
+        {
+          "id": 27,
+          "name": "Elevator"
+        },
+        {
+          "id": 38,
+          "name": "Swimming Pool"
+        },
+        {
+          "id": 40,
+          "name": "Balcony"
+        },
+        {
+          "id": 47,
+          "name": "Garden"
+        }
+      ],
+      "projects": [
+        {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        {
+          "id": 502,
+          "name": "Avida Riala Tower 1"
+        },
+        {
+          "id": 503,
+          "name": "Avida Riala Tower 2"
+        },
+        {
+          "id": 504,
+          "name": "The Greenfield (Phase 2)"
+        }
+      ]
+    },
+    "sparse": {
+      "categories": [
+        {
+          "id": 2,
+          "name": "For Rent"
+        }
+      ],
+      "types": [
+        {
+          "id": 1,
+          "name": "Condominium",
+          "subtypes": [
+            {
+              "id": 34,
+              "name": "1 Bedroom"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "name": "House",
+          "subtypes": [
+            {
+              "id": 3,
+              "name": "House and Lot"
+            }
+          ]
+        }
+      ],
+      "furnishings": [
+        {
+          "id": 1,
+          "name": "Fully Furnished"
+        }
+      ],
+      "amenities": [
+        {
+          "id": 40,
+          "name": "Balcony"
+        }
+      ],
+      "projects": []
+    }
+  },
+  "cases": [
+    {
+      "name": "condo studio, built, rented out, joins a project, pool and balcony",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "studio",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony",
+            "gated",
+            "view"
+          ],
+          "completion": "ready",
+          "ownership": "bank_loan",
+          "occupancy": "tenanted",
+          "title": "clean",
+          "floor_area_sqm": "28",
+          "asking_price": "3500000",
+          "valuation": "no",
+          "paid_percent": "50_80",
+          "tenancy_ends": "6_12m"
+        },
+        "photo_count": 6
+      },
+      "expected": {
+        "title": "Studio Condominium for Sale in Cebu City",
+        "description": "Studio Condominium in Horizon 101, Lahug, Cebu City. floor area 28 sqm. Fully Furnished. Built and ready. Highlights: Gated subdivision, Sea or mountain view. Clean title (TCT or CCT). Currently rented out. With a bank or Pag-IBIG loan still being paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "Studio",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "0",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "28",
+        "price": "3500000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 6,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "condo one bedroom",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "condo two bedrooms, pre-selling, still paying the developer",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "2",
+          "bathrooms": "2",
+          "parking": "none",
+          "furnishing": "partly",
+          "features": [
+            "garden",
+            "maid_room"
+          ],
+          "completion": "preselling",
+          "ownership": "developer",
+          "title": "developer",
+          "floor_area_sqm": "54",
+          "asking_price": "7800000",
+          "valuation": "no",
+          "turnover": "1_2y"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "2 Bedroom Condominium for Sale in Cebu City",
+        "description": "2 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 54 sqm. Semi Furnished. Pre-selling, not yet turned over. Highlights: Maid's room. Still being paid to the developer.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "2 Bedrooms",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "pre_selling",
+        "bedroom_count": "2",
+        "bathroom_count": "2",
+        "garage_count": "0",
+        "lot_area": null,
+        "floor_area": "54",
+        "price": "7800000",
+        "amenities": [
+          "Garden"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "condo three bedrooms",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "3",
+          "bathrooms": "3",
+          "parking": "2",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "96",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 8
+      },
+      "expected": {
+        "title": "3 Bedroom Condominium for Sale in Cebu City",
+        "description": "3 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 96 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "3 Bedrooms",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "3",
+        "garage_count": "2",
+        "lot_area": null,
+        "floor_area": "96",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 8,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "condo four bedrooms",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "4",
+          "bathrooms": "4",
+          "parking": "3_plus",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "180",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 7
+      },
+      "expected": {
+        "title": "4 Bedroom Condominium for Sale in Cebu City",
+        "description": "4 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 180 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "4 Bedrooms",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "4",
+        "bathroom_count": "4",
+        "garage_count": "3",
+        "lot_area": null,
+        "floor_area": "180",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 7,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "condo five or more bedrooms has no size of its own",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "5_plus",
+          "bathrooms": "5_plus",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "320",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "5 Bedroom Condominium for Sale in Cebu City",
+        "description": "5 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 320 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": null,
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "5",
+        "bathroom_count": "5",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "320",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "condo with the bedrooms not answered",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "Condominium for Sale in Cebu City",
+        "description": "Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": null,
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": null,
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "condo with no building",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": null,
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "condo whose building is written another way (case, punctuation) joins the project",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "horizon-101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in horizon-101, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "condo in a longer name is not the project",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101 Tower",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101 Tower, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": null,
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "condo in a project with a number in its name",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "",
+          "street": "Salinas Drive",
+          "building": "Avida Riala Tower 2",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Avida Riala Tower 2, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 503,
+          "name": "Avida Riala Tower 2"
+        },
+        "barangay_id": null,
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "condo in a project with brackets in its name",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "The Greenfield Phase 2",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in The Greenfield Phase 2, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 504,
+          "name": "The Greenfield (Phase 2)"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "house and lot, three bedrooms, fully paid",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 9
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 9,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "house and lot, three or more parking, a title in process, vacant",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "3_plus",
+          "furnishing": "partly",
+          "features": [
+            "main_road",
+            "renovated",
+            "garden"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "in_process",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Near the main road, Newly renovated. Title in process. Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "3",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [
+          "Garden"
+        ],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "house and lot with five or more bedrooms and baths",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "5_plus",
+          "bathrooms": "5_plus",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "5 Bedroom House and Lot for Sale in Quezon City",
+        "description": "5 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "5",
+        "bathroom_count": "5",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "house and lot with a studio answer is zero bedrooms",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "studio",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "House and Lot for Sale in Quezon City",
+        "description": "House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "0",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "townhouse, unfurnished, under a mother title",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "townhouse",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "2",
+          "bathrooms": "2",
+          "parking": "none",
+          "furnishing": "unfurnished",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "mother",
+          "lot_area_sqm": "80",
+          "floor_area_sqm": "110",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "2 Bedroom Townhouse for Sale in Quezon City",
+        "description": "2 Bedroom Townhouse in Subangdaku, Quezon City. Lot area 80 sqm, floor area 110 sqm. Unfurnished. Built and ready. Highlights: Gated subdivision, Corner lot. Under a mother title. Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "Townhouse",
+        "furnishing": "Unfurnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "2",
+        "bathroom_count": "2",
+        "garage_count": "0",
+        "lot_area": "80",
+        "floor_area": "110",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "apartment building",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "apartment",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "4",
+          "bathrooms": "3",
+          "parking": "2",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "300",
+          "floor_area_sqm": "400",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "4 Bedroom Apartment Building for Sale in Quezon City",
+        "description": "4 Bedroom Apartment Building in Subangdaku, Quezon City. Lot area 300 sqm, floor area 400 sqm. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "Apartment",
+        "furnishing": null,
+        "turnover_status": "rfo",
+        "bedroom_count": "4",
+        "bathroom_count": "3",
+        "garage_count": "2",
+        "lot_area": "300",
+        "floor_area": "400",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "lot with no floor area",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "lot",
+          "area": "davao",
+          "city": "Davao City",
+          "barangay": "Matina",
+          "street": "Quimpo Boulevard",
+          "lot_area_sqm": "1200",
+          "completion": "ready",
+          "occupancy": "vacant",
+          "title": "tax_dec",
+          "features": [
+            "corner_lot",
+            "main_road"
+          ],
+          "asking_price": "9500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "Lot for Sale in Davao City",
+        "description": "Lot in Matina, Davao City. Lot area 1,200 sqm. Built and ready. Highlights: Corner lot, Near the main road. Tax declaration only. Vacant and ready to move in.",
+        "category": "For Sale",
+        "type": "Land",
+        "subtype": "Residential Lot",
+        "furnishing": null,
+        "turnover_status": "rfo",
+        "bedroom_count": null,
+        "bathroom_count": null,
+        "garage_count": null,
+        "lot_area": "1200",
+        "floor_area": null,
+        "price": "9500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": null,
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Quimpo Boulevard, Matina, Davao City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "lot whose floor area is ignored",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "lot",
+          "area": "davao",
+          "city": "Davao City",
+          "lot_area_sqm": "450",
+          "floor_area_sqm": "300",
+          "completion": "ready",
+          "title": "not_sure",
+          "asking_price": "4100000",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "Lot for Sale in Davao City",
+        "description": "Lot in Davao City. Lot area 450 sqm. Built and ready.",
+        "category": "For Sale",
+        "type": "Land",
+        "subtype": "Residential Lot",
+        "furnishing": null,
+        "turnover_status": "rfo",
+        "bedroom_count": null,
+        "bathroom_count": null,
+        "garage_count": null,
+        "lot_area": "450",
+        "floor_area": null,
+        "price": "4100000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": null,
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Davao City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "lot with no area at all",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "lot",
+          "completion": "ready"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "Lot for Sale",
+        "description": "Lot. Built and ready.",
+        "category": "For Sale",
+        "type": "Land",
+        "subtype": "Residential Lot",
+        "furnishing": null,
+        "turnover_status": "rfo",
+        "bedroom_count": null,
+        "bathroom_count": null,
+        "garage_count": null,
+        "lot_area": null,
+        "floor_area": null,
+        "price": null,
+        "amenities": [],
+        "project": null,
+        "barangay_id": null,
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "farm is an agricultural lot",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "farm",
+          "area": "bohol",
+          "lot_area_sqm": "25000",
+          "completion": "ready",
+          "features": [
+            "view"
+          ],
+          "title": "clean",
+          "asking_price": "18000000"
+        },
+        "photo_count": 6
+      },
+      "expected": {
+        "title": "Farm or Beach Property for Sale in Bohol",
+        "description": "Farm or Beach Property in Bohol. Lot area 25,000 sqm. Built and ready. Highlights: Sea or mountain view. Clean title (TCT or CCT).",
+        "category": "For Sale",
+        "type": "Land",
+        "subtype": "Agricultural Lot",
+        "furnishing": null,
+        "turnover_status": "rfo",
+        "bedroom_count": null,
+        "bathroom_count": null,
+        "garage_count": null,
+        "lot_area": "25000",
+        "floor_area": null,
+        "price": "18000000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": null,
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Bohol",
+        "photo_count": 6,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "commercial has no subtype of its own",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "commercial",
+          "area": "cebu",
+          "city": "Mandaue City",
+          "lot_area_sqm": "400",
+          "floor_area_sqm": "800",
+          "completion": "ready",
+          "occupancy": "tenanted",
+          "tenancy_ends": "12m_plus",
+          "title": "clean",
+          "asking_price": "55000000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "Commercial Property for Sale in Mandaue City",
+        "description": "Commercial Property in Mandaue City. Lot area 400 sqm, floor area 800 sqm. Built and ready. Clean title (TCT or CCT). Currently rented out.",
+        "category": "For Sale",
+        "type": "Commercial",
+        "subtype": null,
+        "furnishing": null,
+        "turnover_status": "rfo",
+        "bedroom_count": null,
+        "bathroom_count": null,
+        "garage_count": null,
+        "lot_area": "400",
+        "floor_area": "800",
+        "price": "55000000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": null,
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mandaue City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "the city the owner typed wins over the area",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "cebu",
+          "city": "Mandaue City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Mandaue City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Mandaue City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Mandaue City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "only the area is known",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Metro Manila",
+        "description": "3 Bedroom House and Lot in Metro Manila. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": null,
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Metro Manila",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "nothing about where it is",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale",
+        "description": "3 Bedroom House and Lot. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": null,
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "a building and no barangay",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000",
+          "building": "Sunrise Village"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Sunrise Village, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": null,
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "a building, a barangay and a street",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Mabolo",
+          "barangay_id": "5002",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000",
+          "building": "Sunrise Village"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Sunrise Village, Mabolo, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5002",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Mabolo, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "a brief with no pin",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "completion built and ready with nothing else",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "completion": "ready",
+          "city": "Cebu City"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "House and Lot for Sale in Cebu City",
+        "description": "House and Lot in Cebu City. Built and ready.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": null,
+        "turnover_status": "rfo",
+        "bedroom_count": null,
+        "bathroom_count": null,
+        "garage_count": null,
+        "lot_area": null,
+        "floor_area": null,
+        "price": null,
+        "amenities": [],
+        "project": null,
+        "barangay_id": null,
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "completion pre-selling with nothing else",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "completion": "preselling",
+          "turnover": "within_1y",
+          "city": "Cebu City"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "House and Lot for Sale in Cebu City",
+        "description": "House and Lot in Cebu City. Pre-selling, not yet turned over.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": null,
+        "turnover_status": "pre_selling",
+        "bedroom_count": null,
+        "bathroom_count": null,
+        "garage_count": null,
+        "lot_area": null,
+        "floor_area": null,
+        "price": null,
+        "amenities": [],
+        "project": null,
+        "barangay_id": null,
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "title clean",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "title in process",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "in_process",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Title in process. Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "title still the developer's",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "developer",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "title a tax declaration only",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "tax_dec",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Tax declaration only. Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "title a mother title",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "mother",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Under a mother title. Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "title not sure",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "not_sure",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "occupancy vacant",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "occupancy lived in by the owner",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "occupancy rented out",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "tenanted",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000",
+          "tenancy_ends": "under_3m"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Currently rented out. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "ownership fully paid",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "ownership a bank or Pag-IBIG loan",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "bank_loan",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000",
+          "paid_percent": "30_50"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. With a bank or Pag-IBIG loan still being paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "ownership still paying the developer",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "developer",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000",
+          "paid_percent": "under_30"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Still being paid to the developer.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "pre-selling with every answer that follows it",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "preselling",
+          "ownership": "developer",
+          "title": "developer",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000",
+          "turnover": "2y_plus",
+          "paid_percent": "80_plus"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Pre-selling, not yet turned over. Highlights: Gated subdivision, Corner lot. Still being paid to the developer.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "pre_selling",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "furnished",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "partly furnished",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "partly",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Semi Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "unfurnished",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "unfurnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Unfurnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Unfurnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "furnishing not answered",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": null,
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "every highlight",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "corner_lot",
+            "gated",
+            "main_road",
+            "pool",
+            "balcony",
+            "garden",
+            "maid_room",
+            "high_floor",
+            "view",
+            "renovated"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Highlights: Corner lot, Gated subdivision, Near the main road, Maid's room, High floor, Sea or mountain view, Newly renovated. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony",
+          "Garden"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "highlights that are all amenities",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony",
+            "garden"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony",
+          "Garden"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "highlights that are none",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "highlights that are only extras",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "gated",
+            "view",
+            "renovated"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Highlights: Gated subdivision, Sea or mountain view, Newly renovated. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "a highlight that is not one of the options",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "helipad",
+            "view"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Highlights: Sea or mountain view. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "no asking price",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "valuation": "yes"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": null,
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "a large asking price",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "250000000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "250000000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "a lot area with thousands",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "1234567",
+          "floor_area_sqm": "12345",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 1,234,567 sqm, floor area 12,345 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": "For Sale",
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": "Semi Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "1234567",
+        "floor_area": "12345",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "parking none is zero",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "none",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "0",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "no photos",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 0
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 0,
+        "featured_photo_is_first": null
+      }
+    },
+    {
+      "name": "three photos",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 3
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 3,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "ten photos",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 10
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Swimming Pool",
+          "Balcony"
+        ],
+        "project": {
+          "id": 501,
+          "name": "Horizon 101"
+        },
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 10,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "a brief with nothing answered",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m"
+        },
+        "photo_count": 0
+      },
+      "expected": {
+        "title": "for Sale",
+        "description": ".",
+        "category": "For Sale",
+        "type": null,
+        "subtype": null,
+        "furnishing": null,
+        "turnover_status": null,
+        "bedroom_count": null,
+        "bathroom_count": null,
+        "garage_count": null,
+        "lot_area": null,
+        "floor_area": null,
+        "price": null,
+        "amenities": [],
+        "project": null,
+        "barangay_id": null,
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "",
+        "photo_count": 0,
+        "featured_photo_is_first": null
+      }
+    },
+    {
+      "name": "a brief with only the kind of property",
+      "reference": "real",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "Condominium for Sale",
+        "description": "Condominium.",
+        "category": "For Sale",
+        "type": "Condominium",
+        "subtype": null,
+        "furnishing": null,
+        "turnover_status": null,
+        "bedroom_count": null,
+        "bathroom_count": null,
+        "garage_count": null,
+        "lot_area": null,
+        "floor_area": null,
+        "price": null,
+        "amenities": [],
+        "project": null,
+        "barangay_id": null,
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "condo studio when the list has no Studio, no Semi Furnished and no pool",
+      "reference": "sparse",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "studio",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "partly",
+          "features": [
+            "pool",
+            "balcony"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "Studio Condominium for Sale in Cebu City",
+        "description": "Studio Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Semi Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": null,
+        "type": "Condominium",
+        "subtype": null,
+        "furnishing": null,
+        "turnover_status": "rfo",
+        "bedroom_count": "0",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Balcony"
+        ],
+        "project": null,
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "condo one bedroom when the list has it",
+      "reference": "sparse",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "condo",
+          "area": "cebu",
+          "city": "Cebu City",
+          "city_id": "10",
+          "barangay": "Lahug",
+          "barangay_id": "5001",
+          "street": "Salinas Drive",
+          "building": "Horizon 101",
+          "geo_lat": "10.331200",
+          "geo_lng": "123.907500",
+          "bedrooms": "1",
+          "bathrooms": "1",
+          "parking": "1",
+          "furnishing": "furnished",
+          "features": [
+            "balcony",
+            "garden"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "vacant",
+          "title": "clean",
+          "floor_area_sqm": "32",
+          "asking_price": "4200000",
+          "valuation": "no"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "1 Bedroom Condominium for Sale in Cebu City",
+        "description": "1 Bedroom Condominium in Horizon 101, Lahug, Cebu City. floor area 32 sqm. Fully Furnished. Built and ready. Clean title (TCT or CCT). Vacant and ready to move in. Fully paid.",
+        "category": null,
+        "type": "Condominium",
+        "subtype": "1 Bedroom",
+        "furnishing": "Fully Furnished",
+        "turnover_status": "rfo",
+        "bedroom_count": "1",
+        "bathroom_count": "1",
+        "garage_count": "1",
+        "lot_area": null,
+        "floor_area": "32",
+        "price": "4200000",
+        "amenities": [
+          "Balcony"
+        ],
+        "project": null,
+        "barangay_id": "5001",
+        "geo_lat": "10.331200",
+        "geo_lng": "123.907500",
+        "address": "Salinas Drive, Lahug, Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "land when the list has no Land",
+      "reference": "sparse",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "lot",
+          "lot_area_sqm": "500",
+          "completion": "ready",
+          "city": "Cebu City"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "Lot for Sale in Cebu City",
+        "description": "Lot in Cebu City. Lot area 500 sqm. Built and ready.",
+        "category": null,
+        "type": null,
+        "subtype": null,
+        "furnishing": null,
+        "turnover_status": "rfo",
+        "bedroom_count": null,
+        "bathroom_count": null,
+        "garage_count": null,
+        "lot_area": "500",
+        "floor_area": null,
+        "price": null,
+        "amenities": [],
+        "project": null,
+        "barangay_id": null,
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Cebu City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    },
+    {
+      "name": "house and lot when the list has no For Sale",
+      "reference": "sparse",
+      "brief": {
+        "profile": {
+          "relation": "owner",
+          "residence": "ph",
+          "sell_timeline": "1_3m",
+          "property_type": "house_lot",
+          "area": "metro_manila",
+          "city": "Quezon City",
+          "city_id": "11",
+          "barangay": "Subangdaku",
+          "barangay_id": "5005",
+          "street": "Mabini Street",
+          "bedrooms": "3",
+          "bathrooms": "2",
+          "parking": "2",
+          "furnishing": "partly",
+          "features": [
+            "gated",
+            "corner_lot"
+          ],
+          "completion": "ready",
+          "ownership": "fully_paid",
+          "occupancy": "owner",
+          "title": "clean",
+          "lot_area_sqm": "250",
+          "floor_area_sqm": "180",
+          "asking_price": "12500000"
+        },
+        "photo_count": 5
+      },
+      "expected": {
+        "title": "3 Bedroom House and Lot for Sale in Quezon City",
+        "description": "3 Bedroom House and Lot in Subangdaku, Quezon City. Lot area 250 sqm, floor area 180 sqm. Semi Furnished. Built and ready. Highlights: Gated subdivision, Corner lot. Clean title (TCT or CCT). Owner-occupied. Fully paid.",
+        "category": null,
+        "type": "House",
+        "subtype": "House and Lot",
+        "furnishing": null,
+        "turnover_status": "rfo",
+        "bedroom_count": "3",
+        "bathroom_count": "2",
+        "garage_count": "2",
+        "lot_area": "250",
+        "floor_area": "180",
+        "price": "12500000",
+        "amenities": [],
+        "project": null,
+        "barangay_id": "5005",
+        "geo_lat": null,
+        "geo_lng": null,
+        "address": "Mabini Street, Subangdaku, Quezon City",
+        "photo_count": 5,
+        "featured_photo_is_first": true
+      }
+    }
+  ]
+}

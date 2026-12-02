@@ -9,8 +9,12 @@ final class ActionKinds
     private const KINDS = [
         Kinds\AgentStatusAction::class,
         Kinds\EventChangeAction::class,
+        Kinds\EventCoverAction::class,
         Kinds\EventCreateAction::class,
         Kinds\InquiryReplyAction::class,
+        Kinds\InquiryModerationAction::class,
+        Kinds\ReactivationDecisionAction::class,
+        Kinds\ListingChangeAction::class,
     ];
 
     /** @var list<class-string<ActionKind>> kinds added by a test */

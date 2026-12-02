@@ -74,7 +74,7 @@ final class MyListingDrafts extends FhTool
             'count' => $drafts->count(),
             'prepared_listings' => $drafts->map(fn ($draft): array => [
                 'draft_id' => $draft->public_id,
-                'title' => $draft->title,
+                'title' => DraftPresenter::titleFor($draft),
                 'summary' => DraftPresenter::summary($draft),
                 'still_needed' => (array) (($draft->missing ?? [])['ask_the_agent'] ?? []),
                 'link' => DraftPresenter::link($draft),

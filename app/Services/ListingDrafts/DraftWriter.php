@@ -8,6 +8,8 @@ use App\Models\ListingDraft;
 use App\Models\McpConnection;
 use App\Models\McpKey;
 use App\Models\User;
+use App\Services\DraftLeads\LeadAccess;
+use App\Services\DraftLeads\LeadListed;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
@@ -34,26 +36,54 @@ final class DraftWriter
     /**
      * A new prepared listing. The same save sent again (a retry) is the one it already made.
      *
+     * $briefId is the seller lead it starts from, when it does (LeadAccess has already said the person may): a lead has
+     * one open prepared listing at a time, and a second is refused with where the first is.
+     *
      * @param  array<string, mixed>  $payload
      * @param  array<string, list<string>>  $missing
      * @return array{draft: ListingDraft, outcome: 'created'|'unchanged'}
      */
-    public static function create(User $user, Agent $agent, array $payload, ?string $notes, array $missing, ?McpKey $key, ?McpConnection $connection): array
+    public static function create(User $user, Agent $agent, array $payload, ?string $notes, array $missing, ?McpKey $key, ?McpConnection $connection, ?int $briefId = null): array
     {
         self::throttle($user->id);
 
         $hash = self::hash($payload, $notes);
 
-        return DB::transaction(function () use ($user, $agent, $payload, $notes, $missing, $key, $connection, $hash): array {
+        return DB::transaction(function () use ($user, $agent, $payload, $notes, $missing, $key, $connection, $hash, $briefId): array {
             // One save at a time for this person (the row is held until this commits), so that two at once
             // cannot both pass the checks below: the limits, and "the same save again".
             User::query()->whereKey($user->id)->lockForUpdate()->value('id');
 
+            // And one at a time for a lead, whoever asks: an agent and an admin starting from the same lead at once
+            // each hold their own row above, so the lead's is held too.
+            if ($briefId !== null) {
+                $lead = DB::table('client_briefs')->where('id', $briefId)->lockForUpdate()->first(['id', 'listing_id']);
+
+                // Judged here, under the lock: the lead may have been made into a listing since LeadAccess looked.
+                if ($lead === null || ($lead->listing_id !== null && LeadAccess::stillThere((int) $lead->listing_id))) {
+                    throw new Refusal('That lead was already made into a listing.');
+                }
+            }
+
             $twin = ListingDraft::query()->where('user_id', $user->id)->where('status', ListingDraft::OPEN)
-                ->where('content_hash', $hash)->where('created_at', '>', now()->subDay())->first();
+                ->where('content_hash', $hash)->where('created_at', '>', now()->subDay())
+                ->when($briefId !== null, fn ($same) => $same->where('client_brief_id', $briefId))->first();
 
             if ($twin !== null) {
                 return ['draft' => $twin, 'outcome' => 'unchanged'];
+            }
+
+            if ($briefId !== null) {
+                // One open prepared listing for a lead (a partial unique index is not portable to MySQL, so the rule is
+                // here, under the locks above). One that is being made into a listing right now is open too.
+                $held = ListingDraft::query()->where('client_brief_id', $briefId)->whereIn('status', [ListingDraft::OPEN, ListingDraft::PUBLISHING])
+                    ->where('expires_at', '>', now())->first();
+
+                if ($held !== null) {
+                    throw new Refusal((int) $held->user_id === (int) $user->id
+                        ? 'This lead already has a prepared listing: draft_id '.$held->public_id.', which the agent opens at '.DraftPresenter::link($held).'. Change it with that draft_id instead of starting another.'
+                        : 'Another prepared listing is already open for this lead.');
+                }
             }
 
             $open = ListingDraft::query()->where('user_id', $user->id)->where('status', ListingDraft::OPEN)->where('expires_at', '>', now())->count();
@@ -72,6 +102,7 @@ final class DraftWriter
                 'public_id' => self::newId(),
                 'user_id' => $user->id,
                 'agent_id' => $agent->id,
+                ...($briefId !== null ? ['client_brief_id' => $briefId] : []),
                 'source' => $connection !== null ? 'connection' : 'key',
                 'mcp_key_id' => $key?->id,
                 'mcp_connection_id' => $connection?->id,
@@ -204,6 +235,14 @@ final class DraftWriter
 
         if ($done !== 1) {
             throw new DraftClaimLost('The claim on the prepared listing is not this request\'s any more.');
+        }
+
+        // One that started from a seller's lead marks the lead as listed, in this same transaction: a listing that is not
+        // made marks nothing. One that did not start from a lead (or from before the column was there) changes nothing.
+        $briefId = $draft->getAttributes()['client_brief_id'] ?? null;
+
+        if ($briefId !== null) {
+            LeadListed::mark((int) $briefId, $listingId, (int) $draft->user_id);
         }
     }
 

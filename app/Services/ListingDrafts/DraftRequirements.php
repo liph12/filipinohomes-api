@@ -102,12 +102,20 @@ final class DraftRequirements
             $ask[] = 'Description';
         }
 
+        // What a seller lead brought (its photos and its pin) is there to be checked, not to be added.
+        $photos = count((array) ($payload['photo_keys'] ?? []));
+        $pinned = isset($payload['geo_lat'], $payload['geo_lng']);
+
         return [
             'ask_the_agent' => $ask,
             'on_the_website' => [
-                'At least '.self::LEAST_PHOTOS.' photos, and which one is the featured photo',
+                match (true) {
+                    $photos >= self::LEAST_PHOTOS => 'Check the '.$photos.' photos copied from the lead, and which one is the featured photo',
+                    $photos > 0 => 'At least '.self::LEAST_PHOTOS.' photos ('.$photos.' copied from the lead), and which one is the featured photo',
+                    default => 'At least '.self::LEAST_PHOTOS.' photos, and which one is the featured photo',
+                },
                 'The ATS file, or a note on why there is none',
-                'The map pin, and the nearby places scan',
+                $pinned ? 'Check the map pin copied from the lead, and run the nearby places scan' : 'The map pin, and the nearby places scan',
             ],
         ];
     }

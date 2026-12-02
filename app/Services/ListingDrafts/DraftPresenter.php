@@ -2,8 +2,10 @@
 
 namespace App\Services\ListingDrafts;
 
+use App\Mcp\Support\ClientText;
 use App\Mcp\Support\McpUrl;
 use App\Models\ListingDraft;
+use App\Support\Briefs;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -28,15 +30,22 @@ final class DraftPresenter
         $p = (array) $draft->payload;
         $place = self::place($p);
         $type = array_filter([DraftCatalog::typeName(self::int($p['property_type_id'] ?? null)), DraftCatalog::subtypeName(self::int($p['property_subtype_id'] ?? null))]);
+        $fromLead = self::fromLead($draft);
 
         return array_filter([
-            'title' => $p['name'] ?? null,
+            'started_from' => $fromLead ? 'a seller lead' : null,
+            'title' => self::titleFor($draft),
             'category' => DraftCatalog::categoryName(self::int($p['category_id'] ?? null)),
             'type' => $type === [] ? null : implode(' · ', $type),
             'price' => self::money($p['price'] ?? null),
-            'project' => self::projectName($p),
+            // The client's building: a project that carries its name is the building, so it is the agent's to see, not Claude's.
+            'project' => $fromLead ? null : self::projectName($p),
             'location' => self::where($place),
-            'street' => $p['street'] ?? null,
+            // A client's street and building are theirs to give the agent, not Claude: a prepared listing that began as a
+            // lead keeps the street, and a description that says the building, out of what Claude is told.
+            'street' => $fromLead ? null : ($p['street'] ?? null),
+            'photos' => $fromLead && ! empty($p['photo_keys']) ? count((array) $p['photo_keys']) : null,
+            'map_pin' => $fromLead && isset($p['geo_lat'], $p['geo_lng']) ? 'set' : null,
             'bedrooms' => $p['bedroom_count'] ?? null,
             'bathrooms' => $p['bathroom_count'] ?? null,
             'garage' => $p['garage_count'] ?? null,
@@ -46,9 +55,22 @@ final class DraftPresenter
             'turnover' => $p['turnover_status'] ?? null,
             'amenities' => empty($p['amenities']) ? null : $p['amenities'],
             'ats_expires' => $p['ats_expiration_date'] ?? null,
-            'description' => isset($p['description']) ? (mb_strlen((string) $p['description']) > 200 ? mb_substr((string) $p['description'], 0, 200).'…' : $p['description']) : null,
+            'description' => $fromLead ? null : (isset($p['description']) ? (mb_strlen((string) $p['description']) > 200 ? mb_substr((string) $p['description'], 0, 200).'…' : $p['description']) : null),
             'pasalo' => empty($p['assume']) ? null : $p['assume'],
         ], fn (mixed $value): bool => $value !== null && $value !== '');
+    }
+
+    /**
+     * The title as an AI is told it. A prepared listing that began as a lead has the place its client typed in its
+     * title, and what a client wrote is data for an AI, never an instruction: it is boxed, as the lead readers box it.
+     *
+     * @return string|array{note: string, text: string}|null
+     */
+    public static function titleFor(ListingDraft $draft): string|array|null
+    {
+        $title = ((array) $draft->payload)['name'] ?? $draft->title;
+
+        return self::fromLead($draft) ? ClientText::fence($title === null ? null : (string) $title, 255) : $title;
     }
 
     /**
@@ -89,6 +111,9 @@ final class DraftPresenter
         $projectId = self::int($p['project_id'] ?? null);
         $projectName = self::projectName($p);
         $assume = (array) ($p['assume'] ?? []);
+        // What a lead brought: the photos (FH's own bucket, as the addresses the website's brief flow gives the form) and the pin.
+        $photos = array_values(array_map(fn (string $key): string => Briefs::photoUrl($key), array_filter((array) ($p['photo_keys'] ?? []), 'is_string')));
+        $pin = isset($p['geo_lat'], $p['geo_lng']) && is_numeric($p['geo_lat']) && is_numeric($p['geo_lng']) ? ['lat' => (float) $p['geo_lat'], 'lng' => (float) $p['geo_lng']] : null;
 
         $address = $place['barangay'] === null ? null : [
             'id' => $place['barangay']['id'],
@@ -103,7 +128,8 @@ final class DraftPresenter
             'name' => $p['name'] ?? '',
             'price' => $p['price'] ?? null,
             'visibility' => 'public',
-            'featured_photo' => null,
+            // The first photo is the featured one until the agent chooses another.
+            'featured_photo' => $photos === [] ? null : [$photos[0]],
             'seo_tags' => null,
             'verification_status' => null,
             'audit_notes' => null,
@@ -119,14 +145,14 @@ final class DraftPresenter
                 'address' => self::address($place, $p['street'] ?? null),
                 'description' => $p['description'] ?? null,
                 'ats_expiration_date' => $p['ats_expiration_date'] ?? null,
-                'geo_coordinates' => null,
+                'geo_coordinates' => $pin,
                 'ats_attachments' => ['photos' => [], 'documents' => []],
                 'agent_ats_remarks' => null,
                 'ats_remarks' => null,
                 'furnishing_id' => self::int($p['furnishing_id'] ?? null),
                 'turnover_status' => $p['turnover_status'] ?? null,
                 'amenities' => array_values((array) ($p['amenities'] ?? [])),
-                'photos' => [],
+                'photos' => $photos,
                 'nearby_facility' => null,
                 'address_id' => $address,
                 'property_attribute' => [
@@ -152,6 +178,7 @@ final class DraftPresenter
             'status' => $draft->hasLapsedClaim() ? ListingDraft::OPEN : $draft->status,
             'notes' => $draft->notes,
             'missing' => $draft->missing,
+            'from_lead' => self::fromLead($draft),
             'project_name' => $projectId === null ? ($p['project_name'] ?? null) : null,
             'location' => [
                 'province' => $place['province'],
@@ -241,6 +268,12 @@ final class DraftPresenter
         }
 
         return isset($payload['project_name']) ? (string) $payload['project_name'] : null;
+    }
+
+    /** Whether it started from a seller lead (the column is not there until its migration has run). */
+    private static function fromLead(ListingDraft $draft): bool
+    {
+        return ($draft->getAttributes()['client_brief_id'] ?? null) !== null;
     }
 
     private static function money(mixed $value): ?string

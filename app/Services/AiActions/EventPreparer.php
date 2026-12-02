@@ -11,6 +11,7 @@ use App\Models\CompanyEvent;
 use App\Models\McpPendingAction;
 use App\Models\User;
 use App\Services\AiActions\Kinds\EventChangeAction;
+use App\Services\AiActions\Kinds\EventCoverAction;
 use App\Services\AiActions\Kinds\EventCreateAction;
 use App\Services\Events\CompanyEventWriter;
 use Carbon\Carbon;
@@ -205,14 +206,64 @@ final class EventPreparer
     public function coverFromBox(McpActor $actor, int $eventId, string $base64): array
     {
         $event = $this->hiddenForCover($actor, $eventId);
+        $this->mayStillAddCover($actor->user);
+
+        $thumb = '';
 
         try {
-            $photo = $this->writer->coverFromBase64($event, $base64, (int) $actor->user->id);
+            // Kept as a done row (what Claude did, and the day's count), with the photo's audit rows tagged as done through an AI.
+            // If the photo is refused nothing is kept; the row and the photo are one transaction.
+            $this->actions->runNow(
+                $actor->user, $actor->role, EventCoverAction::KEY, ['event_id' => (int) $event->id], 'event', (int) $event->id,
+                function (McpPendingAction $running) use ($actor, $event, $base64, &$thumb): array {
+                    // The count again, now that this row is in it and the person's own row is locked: two at once cannot both slip under the limit.
+                    User::query()->whereKey($actor->user->id)->lockForUpdate()->first(['id']);
+
+                    if ($this->coversToday($actor->user) > self::coversPerDay()) {
+                        throw $this->overTheCoverLimit();
+                    }
+
+                    $thumb = (string) $this->writer->coverFromBase64($event, $base64, (int) $actor->user->id)->thumb_url;
+
+                    return [
+                        'message' => 'Added the cover photo of "'.$event->title.'". The event is still hidden: publish it on the Events page when it is ready.',
+                        'link' => McpLinks::eventPhotos($actor->role, (int) $event->id),
+                        'link_label' => 'Open the event',
+                        'record_id' => (int) $event->id,
+                    ];
+                },
+                $actor->key,
+                $actor->connection,
+            );
         } catch (\RuntimeException $e) {
             throw new Refusal($e->getMessage());
         }
 
-        return ['event_id' => (int) $event->id, 'cover_photo' => (string) $photo->thumb_url];
+        return ['event_id' => (int) $event->id, 'cover_photo' => $thumb];
+    }
+
+    public static function coversPerDay(): int
+    {
+        return (int) config('fhmcp.actions.event_covers_per_day', 20);
+    }
+
+    /** How many cover photos this person has added from the box in the last 24 hours, by the rows kept of them. */
+    private function coversToday(User $person): int
+    {
+        return McpPendingAction::query()->where('user_id', $person->id)->where('kind', EventCoverAction::KEY)->where('created_at', '>', now()->subDay())->count();
+    }
+
+    /** @throws Refusal */
+    private function mayStillAddCover(User $person): void
+    {
+        if ($this->coversToday($person) >= self::coversPerDay()) {
+            throw $this->overTheCoverLimit();
+        }
+    }
+
+    private function overTheCoverLimit(): Refusal
+    {
+        return new Refusal('This person has already added '.self::coversPerDay().' cover photos from the chat in the last 24 hours. More can be added tomorrow, or in the event\'s editor on the website.');
     }
 
     /** @throws Refusal */

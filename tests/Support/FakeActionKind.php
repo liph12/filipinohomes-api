@@ -98,6 +98,6 @@ class FakeActionKind implements ActionKind
             throw new ActionRefused(self::$refuse);
         }
 
-        return ['message' => 'The note was written.', 'link' => 'https://filipinohomes.com/notes/'.$action->record_id];
+        return ['message' => 'The note was written.', 'link' => 'https://filipinohomes.com/notes/'.$action->record_id, 'link_label' => 'Open the note'];
     }
 }

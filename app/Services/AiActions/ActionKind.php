@@ -47,7 +47,10 @@ interface ActionKind
      * the action done. It refuses whatever preview() calls blocked, and anything else that is not true any more: the
      * confirm page's button is not the only thing standing between a person and a change.
      *
-     * @return array{message: string, link: string|null}
+     * What came of it: a message, a link to what was decided (the page the person lands on next) and, optionally, the words on
+     * the link's button on the confirm page ("Open the conversation"; "Open" when there are none).
+     *
+     * @return array{message: string, link: string|null, link_label?: string}
      *
      * @throws ActionRefused when it cannot be done now (told to the person)
      */

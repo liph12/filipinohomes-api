@@ -32,10 +32,13 @@ use App\Services\Listing\ListingDemandService;
 use App\Services\Listing\ListingFeed;
 use App\Services\Listing\ListingFeedSwitch;
 use App\Services\Listing\ListingHeatmapService;
+use App\Services\Listing\ListingPriceChanger;
 use App\Services\Listing\ListingPriceInsightsService;
 use App\Services\Listing\ListingQualityService;
+use App\Services\Listing\ListingStatusChanger;
 use App\Services\Listing\ListingSummaryService;
 use App\Services\Listing\ListingTopCreatorsService;
+use App\Services\Listing\ListingVisibilityChanger;
 use App\Services\Project\ProjectService;
 use App\Services\Reports\Executive\ReportRange;
 use App\Services\TeamLeadershipService;
@@ -2244,15 +2247,7 @@ class ListingController extends Controller
             'visibility' => 'required|in:public,private',
         ]);
 
-        $actor = $request->user()?->name ?? 'Someone';
-        $listing->auditSource = 'visibility_toggle';
-        $listing->auditDescription = sprintf(
-            '%s changed %s visibility to %s',
-            $actor,
-            $listing->name,
-            $request->visibility,
-        );
-        $listing->update(['visibility' => $request->visibility]);
+        app(ListingVisibilityChanger::class)->change($listing, $request->visibility, $request->user());
 
         return response()->json(['visibility' => $listing->visibility]);
     }
@@ -2349,42 +2344,7 @@ class ListingController extends Controller
             'status_remark' => 'nullable|string',
         ]);
 
-        $actor = $request->user()?->name ?? 'Someone';
-        $listing->property->auditSource = 'status_change';
-        $listing->property->auditDescription = sprintf(
-            '%s changed %s status to %s',
-            $actor,
-            $listing->name,
-            $data['status'],
-        );
-        $listing->property->update($data);
-
-        // Push the owning agent when their listing is marked as a transaction
-        // (sold / rented / leased). Skip 'active' (reactivation) and skip when
-        // the agent made the change themselves — they already know. Non-fatal;
-        // gated by the agent's "Status changes" toggle inside ExpoPushService.
-        if (in_array($data['status'], ['sold', 'rented', 'leased'], true)) {
-            try {
-                $agentUser = optional($listing->agent)->user
-                    ?? optional($listing->load('agent.user')->agent)->user;
-                if ($agentUser && $agentUser->id !== $request->user()?->id) {
-                    $verb = ['sold' => 'sold', 'rented' => 'rented', 'leased' => 'leased'][$data['status']];
-                    app(ExpoPushService::class)->notify(
-                        $agentUser,
-                        'listing_status',
-                        'Listing '.$verb.' 🎉',
-                        "“{$listing->name}” was marked {$verb}. Congratulations on closing the deal!",
-                        ['type' => 'listing_status', 'id' => $listing->id, 'status' => $data['status']],
-                    );
-                }
-            } catch (\Throwable $e) {
-                Log::warning('Push notify (listing status) failed', [
-                    'listing_id' => $listing->id,
-                    'status' => $data['status'],
-                    'error' => $e->getMessage(),
-                ]);
-            }
-        }
+        app(ListingStatusChanger::class)->change($listing, $data, $request->user());
 
         return response()->json([
             'status' => $listing->property->status,
@@ -2789,10 +2749,7 @@ class ListingController extends Controller
             abort(403, 'Only an admin can change those fields.');
         }
 
-        $actor = $request->user()?->name ?? 'Someone';
-        $listing->auditSource = 'quick_edit';
-        $listing->auditDescription = sprintf('%s edited %s', $actor, $listing->name);
-        $listing->update($validated);
+        app(ListingPriceChanger::class)->change($listing, $validated, $request->user());
 
         return new ListingResource($listing);
     }

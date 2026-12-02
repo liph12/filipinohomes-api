@@ -7,6 +7,8 @@ use App\Mail\MessageNotificationMailer;
 use App\Models\Conversation;
 use App\Models\User;
 use App\Services\AuditMailService;
+use Closure;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
@@ -22,6 +24,11 @@ use Throwable;
  * reviewed_by is a nullable FK (see the moderation-fields migration), so a
  * null actor stores cleanly; $actorLabel fills the audit sentence in that case
  * ("Automatic approver" rather than a blank name).
+ *
+ * Everything that leaves the database (the first reply to the client, the agent's email and push) runs AFTER COMMIT
+ * (DB::afterCommit). Where no transaction is open, which is how the endpoints and the scheduled approver call this,
+ * that is at once, exactly as before. Where one is (a person confirming what an AI prepared runs the accept inside a
+ * transaction that can still be undone), nothing is sent until the approval is sure to stand.
  */
 class InquiryModerationService
 {
@@ -76,8 +83,9 @@ class InquiryModerationService
         ]);
 
         // Inquiry Filipinohomes Assistant: first reply right after approval (no-op while
-        // it's switched off; runs after the response).
-        app(InquiryAiReplyService::class)->replySoon($conversation->id);
+        // it's switched off; runs after the response). After the commit, and it never
+        // fails the approval.
+        $this->afterCommit($conversation->id, fn () => app(InquiryAiReplyService::class)->replySoon($conversation->id));
 
         // Add the agent to conversation_users so they can see the full history
         if ($conversation->agent_user_id) {
@@ -93,7 +101,7 @@ class InquiryModerationService
         // saw the submission email/push when the client first filed the
         // inquiry, so a second copy here would just be inbox noise.
         //
-        // The acceptance itself is already committed above — a
+        // The acceptance itself is already saved above — a
         // failing email transport MUST NOT break the caller. Log
         // the failure + write an audit row, then return success;
         // the email is a side-effect notification, not a critical
@@ -103,57 +111,80 @@ class InquiryModerationService
         if (!$agent || !$sender) {
             return; // nothing to notify (e.g. agent_user_id was null)
         }
-        try {
-            MessageNotificationMailer::dispatchForAcceptance(
-                sender:      $sender,
-                agent:       $agent,
-                message:     $message ?? '',
-                slug:        $slug,
-                listing:     MessageNotificationMailer::buildListingPayload($type),
-                agentUserId: $conversation->agent_user_id,
-            );
-        } catch (Throwable $e) {
-            Log::warning('Acceptance email failed to dispatch', [
-                'conversation_id' => $conversation->id,
-                'agent_user_id'   => $conversation->agent_user_id,
-                'error'           => $e->getMessage(),
-            ]);
-            app(AuditMailService::class)->recordFailure(
-                $e,
-                MessageNotificationMailer::class,
-                $agent?->email ? [$agent->email] : [],
-                'Inquiry accepted — agent notification',
-                [
-                    'auditable_type' => Conversation::class,
-                    'auditable_id'   => $conversation->id,
-                ],
-            );
-        }
+        // Both leave the database, so they wait for the commit (see the class doc). Each still
+        // catches its own failure: the approval is already saved.
+        $this->afterCommit($conversation->id, function () use ($conversation, $sender, $agent, $message, $slug, $type, $latestMessage, $actor): void {
+            try {
+                MessageNotificationMailer::dispatchForAcceptance(
+                    sender:      $sender,
+                    agent:       $agent,
+                    message:     $message ?? '',
+                    slug:        $slug,
+                    listing:     MessageNotificationMailer::buildListingPayload($type),
+                    agentUserId: $conversation->agent_user_id,
+                );
+            } catch (Throwable $e) {
+                Log::warning('Acceptance email failed to dispatch', [
+                    'conversation_id' => $conversation->id,
+                    'agent_user_id'   => $conversation->agent_user_id,
+                    'error'           => $e->getMessage(),
+                ]);
+                app(AuditMailService::class)->recordFailure(
+                    $e,
+                    MessageNotificationMailer::class,
+                    $agent?->email ? [$agent->email] : [],
+                    'Inquiry accepted — agent notification',
+                    [
+                        'auditable_type' => Conversation::class,
+                        'auditable_id'   => $conversation->id,
+                    ],
+                );
+            }
 
-        // Push is the agent's channel whenever they prefer it over email —
-        // dispatchForAcceptance() above already no-ops silently for a
-        // push-preferring agent (its own prefersInquiryPush gate), so this
-        // is what actually reaches them in that case. Scoped to just the
-        // agent (onlyUserId) so admins/the team leader — already notified
-        // at submission time — don't get a second push here. Runs inline
-        // (dispatchSync): production has no queue worker (see the comment
-        // atop MessageNotificationMailer), and the Expo call is a
-        // sub-second HTTP request, so this is cheap enough to not queue.
-        try {
-            SendInquiryReviewNotification::dispatchSync(
-                $conversation->id,
-                $latestMessage?->id ?? 0,
-                $actor?->id ?? 0,
-                $conversation->agent_user_id,
-                true,
-            );
-        } catch (Throwable $e) {
-            Log::warning('Acceptance push failed to dispatch', [
-                'conversation_id' => $conversation->id,
-                'agent_user_id'   => $conversation->agent_user_id,
-                'error'           => $e->getMessage(),
-            ]);
-        }
+            // Push is the agent's channel whenever they prefer it over email —
+            // dispatchForAcceptance() above already no-ops silently for a
+            // push-preferring agent (its own prefersInquiryPush gate), so this
+            // is what actually reaches them in that case. Scoped to just the
+            // agent (onlyUserId) so admins/the team leader — already notified
+            // at submission time — don't get a second push here. Runs inline
+            // (dispatchSync): production has no queue worker (see the comment
+            // atop MessageNotificationMailer), and the Expo call is a
+            // sub-second HTTP request, so this is cheap enough to not queue.
+            try {
+                SendInquiryReviewNotification::dispatchSync(
+                    $conversation->id,
+                    $latestMessage?->id ?? 0,
+                    $actor?->id ?? 0,
+                    $conversation->agent_user_id,
+                    true,
+                );
+            } catch (Throwable $e) {
+                Log::warning('Acceptance push failed to dispatch', [
+                    'conversation_id' => $conversation->id,
+                    'agent_user_id'   => $conversation->agent_user_id,
+                    'error'           => $e->getMessage(),
+                ]);
+            }
+        });
+    }
+
+    /**
+     * Runs a side effect once the approval is committed (at once when no transaction is open). A failure in it is
+     * logged and goes no further: a callback that threw during a commit would reach whoever ran the transaction, and
+     * the approval is already made.
+     */
+    private function afterCommit(int $conversationId, Closure $effect): void
+    {
+        DB::afterCommit(function () use ($conversationId, $effect): void {
+            try {
+                $effect();
+            } catch (Throwable $e) {
+                Log::warning('Acceptance side effect failed', [
+                    'conversation_id' => $conversationId,
+                    'error'           => $e->getMessage(),
+                ]);
+            }
+        });
     }
 
     /**

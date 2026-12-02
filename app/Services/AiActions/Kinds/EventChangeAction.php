@@ -157,6 +157,7 @@ final class EventChangeAction implements ActionKind
         return [
             'message' => 'Saved the changes to "'.$saved->title.'": '.implode(', ', array_map(fn (string $field): string => Str::lower(self::FIELDS[$field]), array_keys($changed))).'.',
             'link' => $saved->is_public ? McpLinks::companyEvent((string) $saved->slug) : McpLinks::eventEditor($role, (int) $saved->id),
+            'link_label' => $saved->is_public ? 'Open the event page' : 'Open the event',
         ];
     }
 

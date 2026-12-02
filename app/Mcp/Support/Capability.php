@@ -54,7 +54,7 @@ enum Capability: string
         return match ($this) {
             self::More => 'How the website works, finding an agent, listing, team or event by name, and a one-call morning check. Every answer links to the page on the website.',
             self::Records => 'Buyer and seller leads, agents\' status, inquiries and listings, each with a link to the record, and an agent\'s own inbox, leads and listings. Contact details stay hidden. Claude only: another AI is not offered it.',
-            self::Actions => 'Preparing a change (an agent\'s status, an event) that the person confirms on the website, and a reply to an inquiry that the agent sends themselves. Nothing changes until they do.',
+            self::Actions => 'Preparing a change that the person confirms on the website: an agent\'s status, an event, inquiries to accept or reject, an agent\'s reactivation request, a listing\'s status, visibility or price; and a reply to an inquiry that the agent sends themselves. Nothing changes until they do. The ones that work from a list also need Leads and inquiries. Claude only.',
         };
     }
 
@@ -75,7 +75,7 @@ enum Capability: string
             ],
             // What is prepared for a person to confirm on the website (an agent's status, an event), and a reply the agent sends
             // from the inquiry's own message box.
-            self::Actions => ['fh_agent_status_prepare', 'fh_event_prepare', 'fh_actions', 'my_event_prepare', 'event_cover_upload_link', 'event_cover_photo', 'event_cover_from_app', 'my_save_reply_draft', 'my_actions'],
+            self::Actions => ['fh_agent_status_prepare', 'fh_inquiry_moderation_prepare', 'fh_reactivation_prepare', 'fh_event_prepare', 'fh_actions', 'my_event_prepare', 'event_cover_upload_link', 'event_cover_photo', 'event_cover_from_app', 'my_save_reply_draft', 'my_listing_change_prepare', 'my_actions'],
             default => [],
         };
     }

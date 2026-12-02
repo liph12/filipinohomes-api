@@ -29,7 +29,7 @@ class ListingDraft extends Model
     public const CLAIM_SECONDS = 120;
 
     protected $fillable = [
-        'public_id', 'user_id', 'agent_id', 'source', 'mcp_key_id', 'mcp_connection_id', 'payload', 'title', 'notes',
+        'public_id', 'user_id', 'agent_id', 'client_brief_id', 'source', 'mcp_key_id', 'mcp_connection_id', 'payload', 'title', 'notes',
         'missing', 'content_hash', 'revisions', 'status', 'claimed_at', 'claim_token', 'listing_id', 'expires_at', 'published_at', 'discarded_at',
     ];
 

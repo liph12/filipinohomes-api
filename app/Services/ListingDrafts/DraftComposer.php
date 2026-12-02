@@ -6,6 +6,7 @@ use App\Mcp\Support\Refusal;
 use App\Models\McpConnection;
 use App\Models\McpKey;
 use App\Models\User;
+use App\Services\DraftLeads\LeadAccess;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -20,6 +21,10 @@ use InvalidArgumentException;
  * sent: a value that is not one FH has is refused, every such mistake told at once, and nothing is saved. What
  * cannot be turned into an FH row (an amenity FH does not list, a place it does not have) is not refused: it
  * is told as ignored, or offered as choices, and everything else is kept.
+ *
+ * With lead_id it starts from one of the person's seller leads: BriefDraftBuilder makes the start from the lead's
+ * answers, photos and pin on the server, the rest of what was sent in the same call is laid over it, and what is told
+ * back names what was copied and never what it was.
  */
 final class DraftComposer
 {
@@ -70,6 +75,10 @@ final class DraftComposer
         $existing = null;
         $given = (string) ($input['draft_id'] ?? '');
 
+        if ($given !== '' && isset($input['lead_id'])) {
+            throw new Refusal('lead_id starts a new prepared listing, so it cannot be sent with draft_id. To change one that exists, send its draft_id alone.');
+        }
+
         if ($given !== '') {
             $existing = DraftReader::open($user, $given);
 
@@ -84,6 +93,21 @@ final class DraftComposer
         $ignored = [];
         $check = [];
         $choices = [];
+
+        // From a seller lead: the start is made from it on the server, and what else was sent goes over it.
+        $leadId = isset($input['lead_id']) ? (int) $input['lead_id'] : null;
+        $fromLead = null;
+
+        if ($leadId !== null) {
+            if (! LeadAccess::available()) {
+                throw new Refusal('Starting a prepared listing from a lead is not available yet.');
+            }
+
+            $lead = LeadAccess::find($user, $leadId, $agent->id);
+            $fromLead = BriefDraftBuilder::build($lead['profile'], $lead['photos']);
+            $payload = $fromLead['payload'];
+            $check = $fromLead['check'];
+        }
 
         foreach ((array) ($input['clear'] ?? []) as $field) {
             foreach (self::CLEARABLE[$field] ?? [] as $stored) {
@@ -278,7 +302,7 @@ final class DraftComposer
             throw self::refusal($problems);
         }
 
-        if ($existing === null && $payload === [] && $notes === null) {
+        if ($existing === null && $leadId === null && $payload === [] && $notes === null) {
             throw self::refusal(['There is nothing to save yet: send at least one detail read from the photo (even just the title).']);
         }
 
@@ -294,7 +318,7 @@ final class DraftComposer
         $missing['check'] = $check;
 
         $saved = $existing === null
-            ? DraftWriter::create($user, $agent, $payload, $notes, $missing, $key, $connection)
+            ? DraftWriter::create($user, $agent, $payload, $notes, $missing, $key, $connection, $leadId)
             : DraftWriter::revise($existing, $existing->revisions, $payload, $notes, $missing);
 
         $draft = $saved['draft'];
@@ -305,10 +329,36 @@ final class DraftComposer
             'link' => DraftPresenter::link($draft),
             'expires_on' => $draft->expires_at->toDateString(),
             'summary' => DraftPresenter::summary($draft),
+            'from_lead' => $fromLead === null ? [] : self::fromLead($fromLead, $input),
             'choices' => $choices,
             'ignored' => $ignored,
             'missing' => $missing,
         ], fn (mixed $value): bool => $value !== []);
+    }
+
+    /**
+     * What the answer says of a start made from a lead: which fields were copied, by name, and how many photos, and that
+     * their values are not shown. A field the same call then set (or cleared) is the AI's own and is not listed.
+     *
+     * @param  array{copied: list<string>, photos: int}  $lead
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    private static function fromLead(array $lead, array $input): array
+    {
+        $replaced = [...array_keys($input), ...array_map('strval', (array) ($input['clear'] ?? []))];
+
+        foreach (['barangay_id' => 'barangay', 'project_id' => 'project'] as $id => $name) {
+            if (isset($input[$id])) {
+                $replaced[] = $name;
+            }
+        }
+
+        return [
+            'copied' => array_values(array_diff($lead['copied'], $replaced)),
+            'photos' => $lead['photos'],
+            'note' => 'Copied on our side from the agent\'s lead. The values are not shown to you, and the client\'s contact details were not copied. The agent checks all of it on the website.',
+        ];
     }
 
     /**

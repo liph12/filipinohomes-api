@@ -2,23 +2,22 @@
 
 namespace App\Http\Controllers;
 
-use App\Mail\ReactivationApprovedMailer;
 use App\Models\Agent;
 use App\Models\ReactivationRequest;
-use App\Services\Agent\AgentStatusEffects;
-use App\Services\AuditMailService;
+use App\Services\Agent\ReactivationDecider;
+use App\Services\Agent\ReactivationRefused;
 use App\Support\AvatarUrl;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 
 /**
  * A deactivated agent asks to be switched back on; an admin accepts or declines.
  *
  * The two agent routes sit in EnsureAgentActive::ALLOWED, because the agent
  * asking is by definition blocked. The admin routes are behind the admin role.
+ * What accepting and declining do is Agent\ReactivationDecider's, which a change
+ * Claude prepared and an admin confirmed runs too; this only validates and answers.
  */
 class ReactivationRequestController extends Controller
 {
@@ -102,102 +101,30 @@ class ReactivationRequestController extends Controller
         ]);
     }
 
-    public function approve(Request $request, int $id): JsonResponse
+    public function approve(Request $request, int $id, ReactivationDecider $decider): JsonResponse
     {
-        $reviewer = $request->user();
-        $result = DB::transaction(function () use ($id, $reviewer) {
-            $req = ReactivationRequest::lockForUpdate()->findOrFail($id);
-            if ($req->status !== ReactivationRequest::PENDING) {
-                return ['error' => 'This request was already handled.'];
-            }
-
-            $agent = Agent::withTrashed()->with('user')->find($req->agent_id);
-            if (! $agent || $agent->trashed() || $agent->status !== 'deactivated') {
-                return ['error' => "This agent is no longer deactivated, so there is nothing to reactivate. Decline the request to clear it."];
-            }
-
-            $agent->auditDescription = "Status: deactivated → active (reactivation request #{$req->id})";
-            $agent->auditSource = 'reactivation_approval';
-            $agent->update(['status' => 'active']);
-
-            // Restart the 45-day clock, otherwise agents:deactivate-dormant puts
-            // the account straight back to deactivated before they next sign in.
-            $agent->user?->recordLoginActivity();
-
-            $req->update([
-                'status' => ReactivationRequest::APPROVED,
-                'reviewed_by' => $reviewer->id,
-                'reviewed_at' => now(),
-            ]);
-
-            return ['request' => $req, 'agent' => $agent];
-        });
-
-        if (isset($result['error'])) {
-            return response()->json(['message' => $result['error']], 422);
+        try {
+            $result = $decider->approve($id, $request->user());
+        } catch (ReactivationRefused $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
         }
-
-        /** @var Agent $agent */
-        $agent = $result['agent'];
-
-        app(AgentStatusEffects::class)->afterChange($agent);
-        $this->sendApprovedEmail($agent);
 
         return response()->json(['data' => $this->adminPayload($result['request']->fresh(self::WITH))]);
     }
 
-    public function decline(Request $request, int $id): JsonResponse
+    public function decline(Request $request, int $id, ReactivationDecider $decider): JsonResponse
     {
         $validated = $request->validate([
             'admin_note' => 'nullable|string|max:1000',
         ]);
 
-        $req = DB::transaction(function () use ($id, $request, $validated) {
-            $req = ReactivationRequest::lockForUpdate()->findOrFail($id);
-            if ($req->status !== ReactivationRequest::PENDING) {
-                return null;
-            }
-
-            $req->update([
-                'status' => ReactivationRequest::DECLINED,
-                'admin_note' => isset($validated['admin_note']) ? trim($validated['admin_note']) ?: null : null,
-                'reviewed_by' => $request->user()->id,
-                'reviewed_at' => now(),
-            ]);
-
-            return $req;
-        });
-
-        if ($req === null) {
-            return response()->json(['message' => 'This request was already handled.'], 422);
+        try {
+            $req = $decider->decline($id, $request->user(), $validated['admin_note'] ?? null);
+        } catch (ReactivationRefused $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
         }
 
         return response()->json(['data' => $this->adminPayload($req->fresh(self::WITH))]);
-    }
-
-    private function sendApprovedEmail(Agent $agent): void
-    {
-        $email = $agent->user?->email;
-        if (! $email) {
-            return;
-        }
-
-        $loginUrl = rtrim((string) env('FRONTEND_URL', 'https://filipinohomes.com'), '/').'/login';
-        $name = trim($agent->first_name.' '.$agent->last_name) ?: ($agent->user->name ?? 'Agent');
-
-        // The account is already reactivated; a mail failure must not undo or
-        // fail the approval. It is logged and audited for follow-up.
-        try {
-            Mail::to($email)->send(new ReactivationApprovedMailer($name, $loginUrl));
-        } catch (\Throwable $e) {
-            Log::warning('Reactivation approved email failed', ['agent_id' => $agent->id, 'error' => $e->getMessage()]);
-            app(AuditMailService::class)->recordFailure(
-                $e,
-                ReactivationApprovedMailer::class,
-                [$email],
-                'Your Filipino Homes account is active again',
-            );
-        }
     }
 
     /** The agent's own photo (an array cast), else the user's, as one clean URL string. */

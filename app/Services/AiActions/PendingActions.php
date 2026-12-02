@@ -142,7 +142,7 @@ final class PendingActions
      * nothing is kept.
      *
      * @param  array<string, mixed>  $payload
-     * @param  Closure(McpPendingAction): array{message: string, link: string|null, record_id?: int}  $do
+     * @param  Closure(McpPendingAction): array{message: string, link: string|null, link_label?: string, record_id?: int}  $do
      */
     public function runNow(User $person, McpRole $role, string $kind, array $payload, ?string $recordType, ?int $recordId, Closure $do, ?McpKey $key = null, ?McpConnection $connection = null): McpPendingAction
     {

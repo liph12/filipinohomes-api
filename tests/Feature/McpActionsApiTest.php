@@ -149,13 +149,15 @@ class McpActionsApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.status', 'done')
             ->assertJsonPath('data.result.message', 'The note was written.')
-            ->assertJsonPath('data.result.link', 'https://filipinohomes.com/notes/1');
+            ->assertJsonPath('data.result.link', 'https://filipinohomes.com/notes/1')
+            ->assertJsonPath('data.result.link_label', 'Open the note');
 
         $this->assertSame(1, DB::table('fake_effects')->count());
 
         $after = $this->getJson('/api/mcp/actions/'.$action->public_id)->assertOk()->json('data');
         $this->assertSame('done', $after['status']);
         $this->assertSame('The note was written.', $after['result']['message']);
+        $this->assertSame('Open the note', $after['result']['link_label']);
         $this->assertNull($after['preview']);
         $this->assertFalse($after['can_confirm']);
 

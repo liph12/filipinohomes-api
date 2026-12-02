@@ -103,6 +103,8 @@ return [
         // How long a prepared change waits for its person, and how many may wait at once.
         'expires_hours' => (int) env('FH_MCP_ACTION_EXPIRES_HOURS', 24),
         'waiting_max' => (int) env('FH_MCP_ACTION_WAITING_MAX', 10),
+        // Cover photos one person may add from the box in the chat in a rolling day (counted from the rows kept of them).
+        'event_covers_per_day' => (int) env('FH_MCP_EVENT_COVERS_PER_DAY', 20),
         // Reply drafts one person may have prepared in a day.
         'reply_drafts_per_day' => (int) env('FH_MCP_REPLY_DRAFTS_PER_DAY', 30),
         // New events (saved hidden) one person may save from here in a rolling 24 hours.
