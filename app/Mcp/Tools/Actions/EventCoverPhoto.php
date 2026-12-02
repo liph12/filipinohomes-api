@@ -25,7 +25,7 @@ use Laravel\Mcp\Server\Attributes\Title;
  */
 #[Name('event_cover_photo')]
 #[Title('Filipino Homes: add the cover photo of a hidden event (a box in the chat)')]
-#[Description('Shows a box in the chat where the person chooses, drops or pastes the cover photo of an event that is still hidden (one you just saved), and presses "Save as cover" there; an event has one photo. Use it whenever the person wants to add the photo from this chat: a photo pasted into a chat message itself cannot reach Filipino Homes, so ask them to put it in the box. The photo of an event that is already public is changed in its editor. If the box does not appear for them, give them the editor_link from the answer instead.')]
+#[Description('The FIRST thing to use when a person wants to add or change the cover photo of an event that is still hidden (one you just saved), including when they attached the photo to their message: it shows a box in the chat where they choose, drop or paste the photo and press "Save as cover"; an event has one photo. A photo attached to a chat message cannot reach Filipino Homes by itself, so ask them to put it in the box. Do not try an upload from your code sandbox first: it is usually blocked and only makes the person wait. The photo of an event that is already public is changed in its editor. If the box does not appear for them, give them the editor_link from the answer instead.')]
 #[RendersApp(EventCoverApp::class)]
 final class EventCoverPhoto extends ActionTool
 {

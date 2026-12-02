@@ -2,10 +2,12 @@
 
 namespace App\Mcp\Apps;
 
+use Laravel\Mcp\Enums\CacheScope;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\AppResource;
 use Laravel\Mcp\Server\Attributes\AppMeta;
+use Laravel\Mcp\Server\Attributes\Cacheable;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Uri;
 
@@ -22,6 +24,9 @@ use Laravel\Mcp\Server\Attributes\Uri;
 // proxy), which is not the connector address Claude knows, and Claude refuses to show a box whose domain does not match.
 // Without it Claude shows the box in its standard sandbox, whichever address the person connected with.
 #[AppMeta(domain: false)]
+// The same page for everyone and it holds nothing of anyone's, so a client may keep it for an hour instead of asking for it
+// again each time the chat is opened or refreshed (the event and the photo come and go through the tools, not the page).
+#[Cacheable(ttlMs: 3_600_000, scope: CacheScope::Public)]
 class EventCoverApp extends AppResource
 {
     public function handle(Request $request): Response

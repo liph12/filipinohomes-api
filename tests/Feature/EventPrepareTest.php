@@ -577,6 +577,8 @@ class EventPrepareTest extends TestCase
         $this->assertArrayHasKey('io.modelcontextprotocol/ui', (array) $this->rpc('initialize', ['protocolVersion' => '2025-06-18', 'capabilities' => (object) [], 'clientInfo' => ['name' => 't', 'version' => '1']], $this->agentKey)->json('result.capabilities.extensions'));
         $page = $this->rpc('resources/read', ['uri' => 'ui://filipinohomes/event-cover'], $this->agentKey);
         $this->assertSame('text/html;profile=mcp-app', $page->json('result.contents.0.mimeType'));
+        // The page is the same for everyone, so a client may keep it instead of fetching it on every refresh.
+        $this->assertSame(['ttlMs' => 3_600_000, 'cacheScope' => 'public'], app(\App\Mcp\Apps\EventCoverApp::class)->cacheable()?->toArray());
         $this->assertStringContainsString('event_cover_from_app', (string) $page->json('result.contents.0.text'));
         // No ui.domain: one derived from the API's own host does not match the connector address Claude knows (behind the
         // website's proxy), and Claude then refuses to show the box.
