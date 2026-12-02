@@ -18,7 +18,10 @@ use Laravel\Mcp\Server\Attributes\Uri;
  */
 #[Uri('ui://filipinohomes/event-cover')]
 #[Description('A box in the chat to add an event\'s cover photo: pick, drop or paste the photo.')]
-#[AppMeta]
+// No ui.domain: the library would derive it from the address the request reached (the API's host, behind the website's
+// proxy), which is not the connector address Claude knows, and Claude refuses to show a box whose domain does not match.
+// Without it Claude shows the box in its standard sandbox, whichever address the person connected with.
+#[AppMeta(domain: false)]
 class EventCoverApp extends AppResource
 {
     public function handle(Request $request): Response

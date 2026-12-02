@@ -64,7 +64,8 @@
                 reader.onerror = reject;
                 reader.readAsDataURL(blob);
             });
-            return { base64: String(dataUrl).split(',')[1], previewUrl: URL.createObjectURL(blob) };
+            // The preview is the data: URL itself (a sandboxed box may not allow blob: images).
+            return { base64: String(dataUrl).split(',')[1], previewUrl: String(dataUrl) };
         }
 
         async function choose(file) {

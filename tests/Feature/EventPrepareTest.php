@@ -578,6 +578,9 @@ class EventPrepareTest extends TestCase
         $page = $this->rpc('resources/read', ['uri' => 'ui://filipinohomes/event-cover'], $this->agentKey);
         $this->assertSame('text/html;profile=mcp-app', $page->json('result.contents.0.mimeType'));
         $this->assertStringContainsString('event_cover_from_app', (string) $page->json('result.contents.0.text'));
+        // No ui.domain: one derived from the API's own host does not match the connector address Claude knows (behind the
+        // website's proxy), and Claude then refuses to show the box.
+        $this->assertArrayNotHasKey('domain', app(\App\Mcp\Apps\EventCoverApp::class)->resolvedAppMeta());
 
         // Opening the box: only for a hidden event the person may edit.
         $this->assertTrue($this->tool('event_cover_photo', ['event_id' => $company], $this->agentKey)['is_error']);
