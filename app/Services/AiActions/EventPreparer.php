@@ -174,6 +174,60 @@ final class EventPreparer
     }
 
     /**
+     * The "Add cover photo" box in the chat (EventCoverApp, via event_cover_photo) for an event that is still hidden: which
+     * event it is for and whether it has a photo. A public event's photo is changed in its editor, as for the upload address.
+     *
+     * @return array{event_id: int, title: string, has_cover_photo: bool, editor_link: string}
+     *
+     * @throws Refusal
+     */
+    public function coverBox(McpActor $actor, int $eventId): array
+    {
+        $event = $this->hiddenForCover($actor, $eventId);
+
+        return [
+            'event_id' => (int) $event->id,
+            'title' => (string) $event->title,
+            'has_cover_photo' => $event->livePhotos()->exists(),
+            'editor_link' => McpLinks::eventPhotos($actor->role, (int) $event->id),
+        ];
+    }
+
+    /**
+     * Saves the photo the person chose in the box (event_cover_from_app, the box's own call) as the hidden event's cover,
+     * through the dashboard's writer: checked and re-encoded like an upload, replacing the photo it had. Nobody else sees
+     * a hidden event, so this is made at once, like the upload address; the person publishes the event on the website.
+     *
+     * @return array{event_id: int, cover_photo: string}
+     *
+     * @throws Refusal
+     */
+    public function coverFromBox(McpActor $actor, int $eventId, string $base64): array
+    {
+        $event = $this->hiddenForCover($actor, $eventId);
+
+        try {
+            $photo = $this->writer->coverFromBase64($event, $base64, (int) $actor->user->id);
+        } catch (\RuntimeException $e) {
+            throw new Refusal($e->getMessage());
+        }
+
+        return ['event_id' => (int) $event->id, 'cover_photo' => (string) $photo->thumb_url];
+    }
+
+    /** @throws Refusal */
+    private function hiddenForCover(McpActor $actor, int $eventId): CompanyEvent
+    {
+        $event = $this->manageable($actor, $eventId);
+
+        if ($event->is_public) {
+            throw new Refusal('That event is already on the public site, so its photo is changed in the event\'s editor, not from here: '.McpLinks::eventPhotos($actor->role, (int) $event->id));
+        }
+
+        return $event;
+    }
+
+    /**
      * A live event this person may manage: any for an admin, their own for an agent or a team leader. Anything else is
      * answered as an event that is not there, so nobody learns of other people's events.
      *

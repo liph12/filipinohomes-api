@@ -560,6 +560,61 @@ class EventPrepareTest extends TestCase
 
     // ── A change: proposed, and made only when the person presses the button ─
 
+    public function test_the_cover_photo_of_a_hidden_event_is_added_in_a_box_shown_in_the_chat(): void
+    {
+        Storage::fake('s3');
+        $mine = $this->tool('my_event_prepare', ['title' => 'Open House', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00'], $this->agentKey)['data']['event']['id'];
+        $company = $this->tool('fh_event_prepare', ['title' => 'Summit', 'place' => 'Manila', 'starts_at' => '2026-12-10T09:00'], $this->adminKey)['data']['event']['id'];
+        $public = $this->makeEvent('Live Fair', $this->id['u3'], ['is_public' => 1]);
+
+        // The box: event_cover_photo renders it (Claude is offered that tool); the save is the box's own (app only).
+        $tools = collect($this->rpc('tools/list', [], $this->agentKey)->json('result.tools'))->keyBy('name');
+        $this->assertSame('ui://filipinohomes/event-cover', $tools['event_cover_photo']['_meta']['ui']['resourceUri']);
+        $this->assertSame(['model', 'app'], $tools['event_cover_photo']['_meta']['ui']['visibility']);
+        $this->assertSame(['app'], $tools['event_cover_from_app']['_meta']['ui']['visibility'], 'only the box may call the save');
+
+        // The server says it has boxes, and the box is a page Claude can show.
+        $this->assertArrayHasKey('io.modelcontextprotocol/ui', (array) $this->rpc('initialize', ['protocolVersion' => '2025-06-18', 'capabilities' => (object) [], 'clientInfo' => ['name' => 't', 'version' => '1']], $this->agentKey)->json('result.capabilities.extensions'));
+        $page = $this->rpc('resources/read', ['uri' => 'ui://filipinohomes/event-cover'], $this->agentKey);
+        $this->assertSame('text/html;profile=mcp-app', $page->json('result.contents.0.mimeType'));
+        $this->assertStringContainsString('event_cover_from_app', (string) $page->json('result.contents.0.text'));
+
+        // Opening the box: only for a hidden event the person may edit.
+        $this->assertTrue($this->tool('event_cover_photo', ['event_id' => $company], $this->agentKey)['is_error']);
+        $this->assertStringContainsString('already on the public site', $this->tool('event_cover_photo', ['event_id' => $public], $this->agentKey)['text']);
+        $shown = $this->tool('event_cover_photo', ['event_id' => $mine], $this->agentKey);
+        $this->assertFalse($shown['is_error'], $shown['text']);
+        $this->assertSame(['Open House', false], [$shown['data']['title'], $shown['data']['has_cover_photo']]);
+        $this->assertStringEndsWith("/agent/events?edit={$mine}&photos=1", $shown['data']['editor_link']);
+
+        // What the box sends after "Save as cover": the photo as base64. Saved as the event's one photo, still hidden.
+        $img = imagecreatetruecolor(640, 480);
+        ob_start();
+        imagejpeg($img);
+        $jpeg = base64_encode((string) ob_get_clean());
+        $saved = $this->tool('event_cover_from_app', ['event_id' => $mine, 'image' => $jpeg], $this->agentKey);
+        $this->assertFalse($saved['is_error'], $saved['text']);
+        $this->assertTrue($saved['data']['saved']);
+        $this->assertSame(1, DB::table('company_event_photos')->where('company_event_id', $mine)->where('status', 'active')->count());
+        $this->assertSame(0, (int) $this->row($mine)->is_public, 'the person still publishes it on the website');
+
+        // Not a photo, a public event, or someone else's: refused, nothing saved.
+        $this->assertStringContainsString('not a JPG', $this->tool('event_cover_from_app', ['event_id' => $mine, 'image' => base64_encode('%PDF-1.7 not a photo')], $this->agentKey)['text']);
+        $this->assertTrue($this->tool('event_cover_from_app', ['event_id' => $public, 'image' => $jpeg], $this->agentKey)['is_error']);
+        $this->assertTrue($this->tool('event_cover_from_app', ['event_id' => $company, 'image' => $jpeg], $this->agentKey)['is_error']);
+        $this->assertSame(0, DB::table('company_event_photos')->whereIn('company_event_id', [$public, $company])->count());
+
+        // The record keeps which fields were sent, never the photo.
+        foreach (DB::table('mcp_calls')->where('tool', 'event_cover_from_app')->pluck('arguments') as $args) {
+            $this->assertStringNotContainsString(substr($jpeg, 0, 40), (string) $args);
+        }
+
+        // Behind the Changes switch, like every tool that prepares or saves.
+        CapabilitySwitch::set(Capability::Actions, CapabilitySwitch::OFF);
+        $this->assertNotContains('event_cover_photo', $this->toolsFor($this->agentKey));
+        $this->assertNotContains('event_cover_from_app', $this->toolsFor($this->agentKey));
+    }
+
     public function test_a_change_is_prepared_and_changes_nothing_until_the_person_confirms(): void
     {
         $id = $this->makeEvent('Open House', $this->id['u3']);

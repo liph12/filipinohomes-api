@@ -75,7 +75,7 @@ enum Capability: string
             ],
             // What is prepared for a person to confirm on the website (an agent's status, an event), and a reply the agent sends
             // from the inquiry's own message box.
-            self::Actions => ['fh_agent_status_prepare', 'fh_event_prepare', 'fh_actions', 'my_event_prepare', 'event_cover_upload_link', 'my_save_reply_draft', 'my_actions'],
+            self::Actions => ['fh_agent_status_prepare', 'fh_event_prepare', 'fh_actions', 'my_event_prepare', 'event_cover_upload_link', 'event_cover_photo', 'event_cover_from_app', 'my_save_reply_draft', 'my_actions'],
             default => [],
         };
     }

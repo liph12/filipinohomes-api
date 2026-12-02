@@ -52,6 +52,9 @@ use App\Mcp\Tools\TeamLeader\TeamMetricRecords;
 use App\Mcp\Tools\TeamLeader\TeamMetricsCatalog;
 use App\Mcp\Tools\TeamLeader\TeamRoster;
 use App\Mcp\Tools\TeamLeader\TeamToday;
+use App\Mcp\Apps\EventCoverApp;
+use App\Mcp\Tools\Actions\EventCoverFromApp;
+use App\Mcp\Tools\Actions\EventCoverPhoto;
 use App\Mcp\Tools\Actions\EventCoverUploadLink;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
@@ -138,6 +141,9 @@ class FilipinoHomesServer extends Server
         FhEventPrepare::class,
         // A one-time address for the cover photo of an event that is still hidden, for a photo attached in the chat (Claude's sandbox sends it).
         EventCoverUploadLink::class,
+        // The "Add cover photo" box in the chat (EventCoverApp), and its own save (the box only).
+        EventCoverPhoto::class,
+        EventCoverFromApp::class,
         MyMetricsCatalog::class,
         MyMetric::class,
         MyMetricBreakdown::class,
@@ -177,6 +183,11 @@ class FilipinoHomesServer extends Server
         MyActions::class,
         FhAgentStatusPrepare::class,
         MySaveReplyDraft::class,
+    ];
+
+    /** The "Add cover photo" box Claude shows in the chat (an MCP App; it turns on the server's UI extension). */
+    protected array $resources = [
+        EventCoverApp::class,
     ];
 
     /** @var list<string>|null */

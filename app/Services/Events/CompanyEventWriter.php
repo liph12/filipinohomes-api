@@ -116,6 +116,43 @@ class CompanyEventWriter
         return $photo;
     }
 
+    /** The most a cover photo sent from Claude's in-chat panel may be, decoded (it shrinks the photo first). */
+    public const PANEL_MAX_BYTES = 8 * 1024 * 1024;
+
+    /**
+     * The event's cover photo from Claude's in-chat panel (EventCoverApp): the photo the person picked there, shrunk in
+     * their browser and sent as base64 through the connector. Checked and stored exactly like a dashboard upload.
+     *
+     * @throws RuntimeException with a message that can be told to the person
+     */
+    public function coverFromBase64(CompanyEvent $event, string $base64, ?int $userId): CompanyEventPhoto
+    {
+        $base64 = preg_replace('#^data:image/[a-z0-9.+-]+;base64,#i', '', trim($base64));
+        $bytes = base64_decode((string) $base64, true);
+
+        if ($bytes === false || $bytes === '') {
+            throw new RuntimeException('That photo could not be read. Choose it again.');
+        }
+        if (strlen($bytes) > self::PANEL_MAX_BYTES) {
+            throw new RuntimeException('That photo is too large. Choose a smaller one.');
+        }
+
+        $types = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+        $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+        if (! isset($types[$mime])) {
+            throw new RuntimeException('That file is not a JPG, PNG or WebP photo.');
+        }
+
+        $path = tempnam(sys_get_temp_dir(), 'evcover');
+        file_put_contents($path, $bytes);
+
+        try {
+            return $this->coverFromUpload($event, new UploadedFile($path, 'cover.'.$types[$mime], $mime, null, true), $userId);
+        } finally {
+            @unlink($path);
+        }
+    }
+
     /** How long a one-time cover upload address works. */
     public const UPLOAD_MINUTES = 15;
 
