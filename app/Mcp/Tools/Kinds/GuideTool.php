@@ -2,12 +2,19 @@
 
 namespace App\Mcp\Tools\Kinds;
 
+use App\Mcp\Support\AgentKnowledge;
+use App\Mcp\Support\Capability;
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\Refusal;
 use App\Mcp\Tools\ReportTool;
 use App\Services\FhOne\BreakdownService;
+use App\Services\McpCapabilities\CapabilitySwitch;
+use App\Services\McpGuide\OwnBriefLink;
 use App\Services\Reports\Executive\MetricRegistry;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * "What can I ask?": everything this person can ask the connector, by topic, with what each topic
@@ -16,6 +23,12 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
  * refuse and stays right as numbers are added; only the topics' titles and example questions are
  * written here. An admin's guide also has the tools that are not catalog numbers (traffic, AI
  * visibility, the client journey).
+ *
+ * An agent's and a team leader's guide also takes an optional topic (AgentKnowledge): how the agent side of the
+ * website works, as reference text with the pages and their links. Without one, the answer is what it always was plus
+ * the list of topics (site_topics) to pick from. The topics open with the "More answers" switch like the admin's
+ * (System Settings > AI access): while it is closed for the person, the answer is what it always was, a topic is
+ * turned away plainly, and the list is not there. The admin's own guide (fh_guide) has no topic.
  */
 abstract class GuideTool extends ReportTool
 {
@@ -74,18 +87,61 @@ abstract class GuideTool extends ReportTool
     /** @return array<string, mixed> */
     public function schema(JsonSchema $schema): array
     {
-        return [];
+        $role = $this->policy()->role();
+
+        if ($role === McpRole::Admin) {
+            return [];
+        }
+
+        return [
+            'topic' => $schema->string()->enum(AgentKnowledge::keys($role))->description('One topic about how the website works for you, for its steps and facts, its pages with links and example questions. Leave out for the guide to your numbers, which then lists the topics.'),
+        ];
     }
 
     protected function rules(): array
     {
-        return [];
+        $role = $this->policy()->role();
+
+        return $role === McpRole::Admin ? [] : ['topic' => ['nullable', 'string', Rule::in(AgentKnowledge::keys($role))]];
+    }
+
+    /** What the caller is told for a topic that is not one: the topics, and nothing of what was sent. */
+    protected function invalid(ValidationException $e): string
+    {
+        return 'That is not one of the topics. They are: '.implode(', ', AgentKnowledge::keys($this->policy()->role())).'. Leave the topic out to list them.';
     }
 
     protected function answer(array $input, McpActor $actor): array
     {
+        $role = $this->policy()->role();
+        $topic = (string) ($input['topic'] ?? '');
+        $site = $role !== McpRole::Admin && CapabilitySwitch::allows(Capability::More, $role);
+
+        if ($topic !== '') {
+            if (! $site) {
+                throw new Refusal('The guide to how the website works is not open to your account.');
+            }
+
+            return AgentKnowledge::topic($topic, $role, $topic === 'links' ? OwnBriefLink::of($actor->user) : null);
+        }
+
+        $answer = $this->numbers($role);
+
+        if ($site) {
+            $answer['site_topics'] = AgentKnowledge::index($role);
+        }
+
+        return $answer;
+    }
+
+    /**
+     * The guide to what the person can ask of the numbers (and their events): what the guide always answered.
+     *
+     * @return array<string, mixed>
+     */
+    private function numbers(McpRole $role): array
+    {
         $policy = $this->policy();
-        $role = $policy->role();
         $audience = match ($role) {
             McpRole::Admin => 'company',
             McpRole::TeamLeader => 'team',

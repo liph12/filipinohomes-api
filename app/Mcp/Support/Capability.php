@@ -23,6 +23,16 @@ enum Capability: string
     /** Preparing a change that a person confirms on the website. */
     case Actions = 'actions';
 
+    /**
+     * Whether what it opens is Claude's alone: a person who signed in through another AI is not offered it, however
+     * the switch is set. The records (client names, messages, leads) and the changes are Claude's until another AI has a
+     * decision of its own; the answers about how the website works are not personal data and are for any AI.
+     */
+    public function claudeOnly(): bool
+    {
+        return $this !== self::More;
+    }
+
     /** The Setting the switch is kept in. */
     public function key(): string
     {
@@ -43,7 +53,7 @@ enum Capability: string
     {
         return match ($this) {
             self::More => 'How the website works, finding an agent, listing, team or event by name, and a one-call morning check. Every answer links to the page on the website.',
-            self::Records => 'Buyer and seller leads, agents\' status, inquiries and listings, each with a link to the record. Contact details stay hidden.',
+            self::Records => 'Buyer and seller leads, agents\' status, inquiries and listings, each with a link to the record, and an agent\'s own inbox, leads and listings. Contact details stay hidden. Claude only: another AI is not offered it.',
             self::Actions => 'Preparing a change (an event, an agent\'s status, a listing\'s price) that the person confirms on the website. Nothing changes until they do.',
         };
     }
@@ -57,7 +67,12 @@ enum Capability: string
     {
         return match ($this) {
             self::More => ['fh_site_guide', 'fh_find', 'fh_today'],
-            self::Records => ['fh_leads', 'fh_agents', 'fh_inquiries', 'fh_listings'],
+            self::Records => [
+                'fh_leads', 'fh_agents', 'fh_inquiries', 'fh_listings',
+                // An agent's own, and a team leader's team (Everyone opens them to agents and team leaders).
+                'my_today', 'my_inbox', 'my_leads', 'my_listings', 'my_find_listings', 'my_market_prices',
+                'team_today', 'team_inbox', 'team_listings',
+            ],
             default => [],
         };
     }

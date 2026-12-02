@@ -240,4 +240,265 @@ final class McpLinks
     {
         return self::portal(McpRole::Admin, 'agents-teams/agents');
     }
+
+    // ── Phase 4, my_inbox and team_inbox ────────────────────────────────────────────────────────────────
+
+    /**
+     * The inbox of an agent or a team leader, on the tab of listing inquiries (agents' and team leaders' own pages are
+     * under /agent). An inquiry itself opens with McpLinks::thread(), which the website sends to the person's own inbox.
+     */
+    public static function agentInquiries(): string
+    {
+        return self::portal(McpRole::Agent, 'listing-inquiries?tab=inquiries');
+    }
+
+    /**
+     * The team leader's "Team Inquiries": the inquiries of the people they lead, on the same page (the website reads
+     * `scope=moderating` from its address, for a team leader; anyone else gets their own inbox).
+     */
+    public static function teamInquiries(): string
+    {
+        return self::portal(McpRole::TeamLeader, 'listing-inquiries?tab=inquiries&scope=moderating');
+    }
+
+    // ── Phase 4, my_listings and team_listings ──────────────────────────────────────────────────────────
+
+    /**
+     * What the listing pages of the agent's dashboard read from their address, and the values each takes. Both
+     * pages (My Listings and Team Listings) read the same words: `search` (a title, a place or a code), `status`,
+     * `visibility`, `category` (as the website writes it), `ats` and `verification`. Anything else is not an option.
+     */
+    private const LISTING_PAGE_VALUES = [
+        'status' => ['active', 'rented', 'sold', 'leased'],
+        'visibility' => ['public', 'private'],
+        'category' => ['For Sale', 'For Rent', 'Foreclosed', 'Assume Balance'],
+        'ats' => ['pending', 'approved', 'expired', 'rejected'],
+        'verification' => ['unverified', 'verified', 'fully_verified', 'flagged', 'pending_review'],
+    ];
+
+    /** The longest search a page link may carry. */
+    private const LISTING_PAGE_SEARCH_MAX = 80;
+
+    /**
+     * The agent's My Listings page (also a team leader's own), opened on a filter: the page reads `search`, `status`,
+     * `visibility`, `category`, `ats` and `verification` from its address (`verification=flagged` lists the flagged
+     * ones) and shows only the caller's own listings, whatever the address says.
+     *
+     * @param  array<string, string>  $options
+     */
+    public static function myListings(array $options = []): string
+    {
+        return self::listingsPage('my-listings', $options);
+    }
+
+    /**
+     * A team leader's Team Listings page, opened on the same filters (it reads the same words from its address, and
+     * lists the listings of the agents the leader leads).
+     *
+     * @param  array<string, string>  $options
+     */
+    public static function teamListings(array $options = []): string
+    {
+        return self::listingsPage('team-listings', $options);
+    }
+
+    /** @param  array<string, string>  $options */
+    private static function listingsPage(string $page, array $options): string
+    {
+        $query = [];
+
+        foreach ($options as $name => $value) {
+            $value = (string) $value;
+
+            if ($name === 'search') {
+                $value = trim((string) preg_replace('/[\x00-\x1F\x7F\s]+/u', ' ', $value));
+
+                if ($value === '' || mb_strlen($value) > self::LISTING_PAGE_SEARCH_MAX) {
+                    throw new InvalidArgumentException('That is not a search a listings page link may carry.');
+                }
+            } elseif (! in_array($value, self::LISTING_PAGE_VALUES[$name] ?? [], true)) {
+                throw new InvalidArgumentException('That is not an option a listings page link may carry.');
+            }
+
+            $query[$name] = $value;
+        }
+
+        return self::portal(McpRole::Agent, $page).($query === [] ? '' : '?'.http_build_query($query, '', '&', PHP_QUERY_RFC3986));
+    }
+
+    // ── Phase 4, my_find_listings ───────────────────────────────────────────────────────────────────
+
+    /**
+     * The agent's Buyers & Sellers Link page with one buyer lead open (the page reads `brief`, the lead's id, from its
+     * address and opens it in its own view). The id has to be a plain number, so nothing but a lead's number can end up
+     * in the address. For the agent's own leads, which is the only kind a tool of theirs links to.
+     */
+    public static function agentBuyerLead(int $briefId): string
+    {
+        if ($briefId < 1) {
+            throw new InvalidArgumentException('That is not the number of a lead.');
+        }
+
+        return self::portal(McpRole::Agent, 'buyers-link?brief='.$briefId);
+    }
+
+    // ── Phase 4, the guides for agents and team leaders (AgentKnowledge) ────────────────────────────────
+
+    /**
+     * The options a link made by agentPortalPage() may carry: the tab and the scope of the inbox, the view of
+     * Buyers & Sellers Link, the verification filter of My Listings. Plain words, joined by an underscore when the
+     * website writes them so ("pending_review").
+     */
+    private const AGENT_PAGE_OPTIONS = ['tab', 'view', 'scope', 'verification'];
+
+    /** The public pages of the website the agent portal sends a person to, which have no id in them. */
+    private const PUBLIC_PAGES = ['/events', '/pasalo', '/agents'];
+
+    /**
+     * A page of the agent portal (an agent's, and a team leader's, which is the same folder), by its route as the
+     * website has it ("/agent/my-listings"), with the few plain options a page reads from its address. The guide for
+     * agents is the one caller, like adminPage() is for the admin's: a route that is not an agent page (a typo, an
+     * admin's page, an address with a query or a fragment) must not become a link, and nothing that looks like a
+     * credential, an id of a person or free text can end up in one made here. Throws InvalidArgumentException
+     * otherwise, which the guide's tests turn into a failure rather than a bad link in an answer.
+     *
+     * @param  array<string, string>  $options
+     */
+    public static function agentPortalPage(string $path, array $options = []): string
+    {
+        if (preg_match('#^/agent(?:/[a-z0-9]+(?:-[a-z0-9]+)*)*$#D', $path) !== 1) {
+            throw new InvalidArgumentException('That is not the route of an agent page.');
+        }
+
+        foreach ($options as $name => $value) {
+            if (! in_array($name, self::AGENT_PAGE_OPTIONS, true) || preg_match('/^[a-z]{2,16}(?:_[a-z]{2,16})?$/D', (string) $value) !== 1) {
+                throw new InvalidArgumentException('That is not an option a page link may carry.');
+            }
+        }
+
+        return self::site($path).($options === [] ? '' : '?'.http_build_query($options));
+    }
+
+    /** A public page of the website with no id in it: the events, the pasalo hub, the agents. Nothing else is made into a link here. */
+    public static function publicPage(string $path): string
+    {
+        if (! in_array($path, self::PUBLIC_PAGES, true)) {
+            throw new InvalidArgumentException('That is not one of the public pages a guide names.');
+        }
+
+        return self::site($path);
+    }
+
+    /** The public page of a Buyers & Sellers Link where a buyer answers the brief. The slug is the link's own (a plain word or words with dashes). */
+    public static function buyWith(string $slug): string
+    {
+        return self::site('buy-with/'.self::linkSlug($slug));
+    }
+
+    /** The public page of a Buyers & Sellers Link where an owner who wants to sell answers the brief. */
+    public static function sellWith(string $slug): string
+    {
+        return self::site('sell-with/'.self::linkSlug($slug));
+    }
+
+    /** A link's slug as the website makes it (lower-case words, digits and dashes): anything else is not a link's. */
+    private static function linkSlug(string $slug): string
+    {
+        if (preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*-?$/D', $slug) !== 1 || strlen($slug) > 80) {
+            throw new InvalidArgumentException('That is not the slug of a Buyers & Sellers Link.');
+        }
+
+        return $slug;
+    }
+
+    // ── Phase 4, my_leads, my_today and team_today: the agent's own pages ─────────────────────────────
+
+    /** The audit states the agent's My Listings and Team Listings pages take as `verification`. */
+    private const AUDIT_STATES = ['unverified', 'flagged', 'pending_review'];
+
+    /**
+     * The agent's Buyers & Sellers Links page on one view (buyers or sellers), with no lead open. The page reads `view`
+     * from its address: `sellers` opens the sellers' list, anything else the buyers'.
+     *
+     * @param  string  $kind  'buyer' or 'seller', as a lead's kind is written
+     */
+    public static function agentLeadsView(string $kind): string
+    {
+        return self::portal(McpRole::Agent, 'buyers-link?view='.self::leadsView($kind));
+    }
+
+    /**
+     * The agent's Buyers & Sellers Links page with one of their own leads open. The page reads `view` and `brief` (the
+     * lead's id) from its address and opens that lead in its own view, on the page of the list that holds it; a number
+     * that is not one of the agent's leads opens nothing. The id has to be a plain number.
+     *
+     * @param  string  $kind  'buyer' or 'seller', as a lead's kind is written
+     */
+    public static function agentLead(int $briefId, string $kind): string
+    {
+        if ($briefId < 1) {
+            throw new InvalidArgumentException('That is not the number of a lead.');
+        }
+
+        return self::portal(McpRole::Agent, 'buyers-link?view='.self::leadsView($kind).'&brief='.$briefId);
+    }
+
+    /** The agent's own listing inquiries, on the tab of inquiries (the page reads `tab`: inquiries or messages). */
+    public static function agentTodayInquiries(): string
+    {
+        return self::portal(McpRole::Agent, 'listing-inquiries?tab=inquiries');
+    }
+
+    /**
+     * The agent's My Listings page narrowed to one audit state. The page reads `verification` from its address (unverified
+     * is a listing with no audit result yet).
+     */
+    public static function agentTodayListings(string $verification): string
+    {
+        if (! in_array($verification, self::AUDIT_STATES, true)) {
+            throw new InvalidArgumentException('That is not an audit state a listings page takes.');
+        }
+
+        return self::portal(McpRole::Agent, 'my-listings?verification='.$verification);
+    }
+
+    /** The agent's Authority to Sell page: each listing's ATS status and expiry date. */
+    public static function agentTodayAuthorityToSell(): string
+    {
+        return self::portal(McpRole::Agent, 'authority-to-sell');
+    }
+
+    /** The agent's own events page: the events they made (the page lists no one else's). */
+    public static function agentTodayEvents(): string
+    {
+        return self::portal(McpRole::Agent, 'events');
+    }
+
+    /** A team leader's Team Inquiries page: the listing inquiries across their team (it reads nothing from its address, and shows the first team they lead). */
+    public static function teamTodayInquiries(): string
+    {
+        return self::portal(McpRole::TeamLeader, 'team-activity/team-inquiries');
+    }
+
+    /** A team leader's Team Listings page narrowed to one audit state (it reads `verification`, like My Listings). */
+    public static function teamTodayListings(string $verification): string
+    {
+        if (! in_array($verification, self::AUDIT_STATES, true)) {
+            throw new InvalidArgumentException('That is not an audit state a listings page takes.');
+        }
+
+        return self::portal(McpRole::TeamLeader, 'team-listings?verification='.$verification);
+    }
+
+    /** A team leader's Listings Audit page: the team's listings through the audit lens, Authority to Sell included. */
+    public static function teamTodayAudit(): string
+    {
+        return self::portal(McpRole::TeamLeader, 'team-activity/listings-audit');
+    }
+
+    /** A team leader's Team Members page: every member, with when each was last online (it reads nothing from its address, and shows the first team they lead). */
+    public static function teamTodayMembers(): string
+    {
+        return self::portal(McpRole::TeamLeader, 'team-activity/team-members');
+    }
 }

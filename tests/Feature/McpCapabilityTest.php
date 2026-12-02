@@ -6,9 +6,11 @@ use App\Mcp\Support\Capability;
 use App\Mcp\Support\McpInstructions;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
+use App\Models\McpConnection;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\McpCapabilities\CapabilitySwitch;
+use App\Services\McpOAuth\OAuthClients;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -117,6 +119,32 @@ class McpCapabilityTest extends TestCase
         $this->assertFalse(CapabilitySwitch::allows(Capability::Actions, McpRole::Admin));
     }
 
+    public function test_the_records_and_the_changes_are_claudes_alone_and_the_answers_about_the_website_are_any_ais(): void
+    {
+        CapabilitySwitch::set(Capability::More, CapabilitySwitch::ON);
+        CapabilitySwitch::set(Capability::Records, CapabilitySwitch::ON);
+        CapabilitySwitch::set(Capability::Actions, CapabilitySwitch::ON);
+
+        // A key, and a person who signed in through Claude: offered all of it.
+        foreach ([null, OAuthClients::HOSTED, OAuthClients::LOOPBACK] as $client) {
+            request()->attributes->set('mcp.connection', $client === null ? null : (new McpConnection)->forceFill(['client_id' => $client]));
+
+            foreach (Capability::cases() as $capability) {
+                $this->assertTrue(CapabilitySwitch::allows($capability, McpRole::Agent), ($client ?? 'key').' '.$capability->value);
+            }
+        }
+
+        // A person who signed in through ChatGPT: only what is not personal data.
+        request()->attributes->set('mcp.connection', (new McpConnection)->forceFill(['client_id' => OAuthClients::CHATGPT]));
+
+        $this->assertTrue(CapabilitySwitch::allows(Capability::More, McpRole::Admin));
+        $this->assertFalse(CapabilitySwitch::allows(Capability::Records, McpRole::Admin));
+        $this->assertFalse(CapabilitySwitch::allows(Capability::Actions, McpRole::Admin));
+        $this->assertSame('on', CapabilitySwitch::mode(Capability::Records), 'the switch itself is untouched');
+
+        request()->attributes->remove('mcp.connection');
+    }
+
     public function test_moving_a_switch_puts_who_and_from_what_to_what_on_record_and_leaving_it_does_not(): void
     {
         $admin = User::query()->findOrFail($this->adminId);
@@ -145,6 +173,30 @@ class McpCapabilityTest extends TestCase
         CapabilitySwitch::set(Capability::More, CapabilitySwitch::ON);
 
         $this->assertSame('on', CapabilitySwitch::mode(Capability::More));
+    }
+
+    public function test_the_server_tells_an_agent_of_their_own_records_only_while_leads_and_inquiries_is_on_for_everyone(): void
+    {
+        $agent = User::query()->findOrFail($this->makeUser(self::AGENT));
+        $this->makeAgentRowFor($agent);
+        $admin = User::query()->findOrFail($this->adminId);
+
+        $off = McpInstructions::for($agent);
+        $this->assertStringNotContainsString('my_inbox', $off);
+
+        // Admins only: the admin is told of the admin tools, the agent of nothing.
+        CapabilitySwitch::set(Capability::Records, CapabilitySwitch::ADMINS);
+        $this->assertSame($off, McpInstructions::for($agent));
+        $this->assertStringContainsString('fh_leads', McpInstructions::for($admin));
+        $this->assertStringNotContainsString('my_inbox', McpInstructions::for($admin));
+
+        CapabilitySwitch::set(Capability::Records, CapabilitySwitch::ON);
+        $on = McpInstructions::for($agent);
+        $this->assertStringContainsString('my_inbox', $on);
+        $this->assertStringContainsString('my_find_listings', $on);
+        $this->assertStringContainsString('never given a client\'s phone number', $on);
+        $this->assertStringNotContainsString('team_inbox', $on, 'a team is a team leader\'s');
+        $this->assertStringNotContainsString('fh_leads', $on);
     }
 
     public function test_the_server_tells_an_admin_about_more_answers_only_while_the_switch_lets_them_have_them(): void

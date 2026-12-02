@@ -244,9 +244,10 @@ final class LeadReader
 
     /**
      * The columns of a lead that are read, named one by one, plus whether a phone and an email are on file (the
-     * database says yes or no; what they are is not read).
+     * database says yes or no; what they are is not read). Public because the agent's own reader (MyLeadReader) reads a
+     * lead the same way and must not have a second list of columns to keep safe.
      */
-    private function select(Builder $query): Builder
+    public function select(Builder $query): Builder
     {
         return $query
             ->select(array_map(fn (string $column): string => 'client_briefs.'.$column, $this->columns()))
@@ -438,7 +439,7 @@ final class LeadReader
      * @param  array<string, mixed>  $profile
      * @return array<string, mixed>
      */
-    private function contact(ClientBrief $brief, string $kind, array $profile): array
+    public function contact(ClientBrief $brief, string $kind, array $profile): array
     {
         $contact = ContactBlock::of(
             ['mobile' => (bool) $brief->getAttribute('has_mobile'), 'email' => (bool) $brief->getAttribute('has_email')],
@@ -458,7 +459,7 @@ final class LeadReader
      * @param  array<string, mixed>  $profile
      * @return list<array{label: string, value: string}>
      */
-    private function highlights(string $kind, array $profile): array
+    public function highlights(string $kind, array $profile): array
     {
         $rows = [];
 
@@ -483,7 +484,7 @@ final class LeadReader
      *
      * @return list<array{section: string, rows: list<array{label: string, value: mixed}>}>
      */
-    private function answers(ClientBrief $brief): array
+    public function answers(ClientBrief $brief): array
     {
         $plain = $this->plainLabels();
         $sections = [];

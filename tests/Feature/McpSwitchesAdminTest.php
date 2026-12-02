@@ -117,7 +117,9 @@ class McpSwitchesAdminTest extends TestCase
         // Only what has a tool built on it: changes is not listed until it has one.
         $this->assertSame(['more', 'records'], array_column($rows, 'key'));
         $this->assertSame('Leads and inquiries', $rows[1]['title']);
-        $this->assertSame(['fh_leads', 'fh_agents', 'fh_inquiries', 'fh_listings'], $rows[1]['tools']);
+        $this->assertSame(Capability::Records->tools(), $rows[1]['tools']);
+        $this->assertContains('my_inbox', $rows[1]['tools']);
+        $this->assertContains('team_today', $rows[1]['tools']);
         $this->assertSame(0, $rows[1]['calls_7d']);
         $this->assertSame('more', $rows[0]['key']);
         $this->assertSame('More answers', $rows[0]['title']);

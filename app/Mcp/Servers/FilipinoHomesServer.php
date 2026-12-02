@@ -23,20 +23,29 @@ use App\Mcp\Tools\Admin\FhSiteGuide;
 use App\Mcp\Tools\Admin\FhToday;
 use App\Mcp\Tools\Admin\FhTraffic;
 use App\Mcp\Tools\Agent\MyEvents;
+use App\Mcp\Tools\Agent\MyFindListings;
 use App\Mcp\Tools\Agent\MyGuide;
+use App\Mcp\Tools\Agent\MyInbox;
+use App\Mcp\Tools\Agent\MyLeads;
+use App\Mcp\Tools\Agent\MyListings;
 use App\Mcp\Tools\Agent\MyLookup;
+use App\Mcp\Tools\Agent\MyMarketPrices;
 use App\Mcp\Tools\Agent\MyMetric;
 use App\Mcp\Tools\Agent\MyMetricBreakdown;
 use App\Mcp\Tools\Agent\MyMetricRecords;
 use App\Mcp\Tools\Agent\MyMetricsCatalog;
+use App\Mcp\Tools\Agent\MyToday;
 use App\Mcp\Tools\Drafts\MyListingDrafts;
 use App\Mcp\Tools\Drafts\SaveListingDraft;
 use App\Mcp\Tools\TeamLeader\TeamGuide;
+use App\Mcp\Tools\TeamLeader\TeamInbox;
+use App\Mcp\Tools\TeamLeader\TeamListings;
 use App\Mcp\Tools\TeamLeader\TeamMetric;
 use App\Mcp\Tools\TeamLeader\TeamMetricBreakdown;
 use App\Mcp\Tools\TeamLeader\TeamMetricRecords;
 use App\Mcp\Tools\TeamLeader\TeamMetricsCatalog;
 use App\Mcp\Tools\TeamLeader\TeamRoster;
+use App\Mcp\Tools\TeamLeader\TeamToday;
 use App\Mcp\Tools\Write\FhCreateEvent;
 use App\Mcp\Tools\Write\FhUpdateEvent;
 use App\Mcp\Tools\Write\MyCreateEvent;
@@ -51,10 +60,10 @@ use Laravel\Mcp\Server\Tool;
 use ReflectionClass;
 
 /**
- * Filipino Homes as Claude sees it: thirty-one read-only tools: seventeen for admins (company-wide, fh_*: website
+ * Filipino Homes as Claude sees it: forty read-only tools: seventeen for admins (company-wide, fh_*: website
  * traffic, AI visibility, the client journey, the company events and a guide among them, and seven more behind two
- * switches, below), seven for agents (their own work and their own events, my_*) and six for team leaders (their team
- * and its members, team_*), each role with a guide to what it can ask. An admin or an agent is shown their own, a team leader the agent tools
+ * switches, below), thirteen for agents (their own work and their own events, my_*, six of them behind the records switch) and
+ * nine for team leaders (their team and its members, team_*, three of them behind it), each role with a guide to what it can ask. An admin or an agent is shown their own, a team leader the agent tools
  * (but not my_guide) and the team six (McpTool::shouldRegister), whatever the model asks for.
  *
  * Three of the admin tools are opened by a capability switch (Capability::More, "More answers" in System Settings >
@@ -69,6 +78,11 @@ use ReflectionClass;
  * hardest rules: no contact detail is ever selected (a contact block says what is on file), what a client or an agent
  * wrote comes boxed as data (ClientText), a thread is read without being marked read, and the Listing and Property
  * models, which write when they are read, are not used.
+ *
+ * The same switch opens nine for agents and team leaders when it is set to Everyone (and, like the admin's four, only
+ * for Claude: Capability::claudeOnly): my_today, my_inbox, my_leads, my_listings, my_find_listings and
+ * my_market_prices for the person, and team_today, team_inbox and team_listings for a team leader's team. Whose
+ * records they answer for is the server's (the caller's agent id, the teams they lead), never an argument's.
  *
  * Then two for preparing listings, shown only to the people the drafts switch
  * lets (DraftSwitch, off until someone turns it on): save_listing_draft, which
@@ -126,6 +140,8 @@ class FilipinoHomesServer extends Server
         MyLookup::class,
         MyGuide::class,
         MyEvents::class,
+        // An agent's (and a team leader's) own listings that need attention; behind the Leads and inquiries switch (Capability::Records).
+        MyListings::class,
         // An agent's (and a team leader's) own events; only while config('fhmcp.event_writes') is on.
         MyCreateEvent::class,
         MyUpdateEvent::class,
@@ -135,8 +151,23 @@ class FilipinoHomesServer extends Server
         TeamMetricBreakdown::class,
         TeamMetricRecords::class,
         TeamGuide::class,
+        // The listings of the team a leader leads; behind the Leads and inquiries switch (Capability::Records).
+        TeamListings::class,
         SaveListingDraft::class,
         MyListingDrafts::class,
+        // Behind the Leads and inquiries switch (Capability::Records): an agent's (and a team leader's own) inbox of listing
+        // inquiries, and a team leader's team's. Read-only; nothing is marked read.
+        MyInbox::class,
+        TeamInbox::class,
+        // Behind the "Leads and inquiries" switch (Capability::Records), for agents and team leaders: live listings that
+        // fit a client (or one of the caller's own buyer leads), and what listings for a place and a type are asking.
+        MyFindListings::class,
+        MyMarketPrices::class,
+        // An agent's own leads and morning brief, and a team leader's brief for their team: behind the "Leads and
+        // inquiries" switch (Capability::Records), Claude only. They read, name no contact detail, and are held to the caller.
+        MyLeads::class,
+        MyToday::class,
+        TeamToday::class,
     ];
 
     /** @var list<string>|null */
