@@ -118,7 +118,8 @@ class ExecutiveAgentReportTest extends TestCase
         $stat = fn (array $stats, string $key) => collect($stats)->firstWhere('key', $key)['value'];
 
         $o = $page['overview']['stats'];
-        $this->assertSame([4, 4, 10, 4, 2, 1], array_map(fn ($k) => $stat($o, $k), [
+        // 11 leads: the admin's own link's brief is one (it has no agent, so no agent has it).
+        $this->assertSame([4, 4, 11, 4, 2, 1], array_map(fn ($k) => $stat($o, $k), [
             'agents.active', 'agents.with_leads', 'leads.all', 'leads.answered', 'leads.waiting', 'agents.dormant_30d',
         ]));
         $this->assertSame(5, $page['overview']['roster']['value']);

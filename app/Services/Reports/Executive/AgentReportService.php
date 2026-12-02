@@ -24,7 +24,7 @@ use Illuminate\Support\Facades\Log;
  */
 final class AgentReportService
 {
-    public const CACHE_PREFIX = 'exec-report:v1:agents:';
+    public const CACHE_PREFIX = 'exec-report:'.MetricRegistry::CACHE_VERSION.':agents:';
 
     /** Teams smaller than this are listed apart instead of ranked — one active member is not a rate. */
     public const RANK_MIN_MEMBERS = 5;
@@ -501,8 +501,8 @@ final class AgentReportService
         return [
             ['key' => 'roster', 'title' => 'Which agents count', 'text' => "The roster is every agent account whose status is active — {$roster} now — including accounts the Leuterio Realty sync created that were never opened. Rankings leave out admin and staff accounts."],
             ['key' => 'working', 'title' => 'Working', 'text' => 'An agent is working when they signed in, sent a message, posted or edited something in these dates. Agents who stay signed in are not logged again, so a quiet-looking agent may still read their messages.'],
-            ['key' => 'leads', 'title' => 'Where leads come from', 'text' => 'Four places: a client asking about a listing (chats since Mar 22, 2026), a message sent straight to the agent from their profile or My Page (same chats), a Buyer & Seller Link brief (since Nov 4, 2026) and an open-house registration (Buyer Forms, since Jul 2, 2026). Messages from fellow agents or staff are not leads.'],
-            ['key' => 'replies', 'title' => 'Answered', 'text' => 'Only replies in the FH chat are seen: for a listing inquiry, a reply by the agent, a team leader or an admin; for a message sent to the agent, a reply by the agent. Calls, texts and messaging apps cannot be seen, so "never answered" can include clients the agent reached another way. Briefs and registrations are answered outside FH, so they are not in the answer rate.'],
+            ['key' => 'leads', 'title' => 'Where leads come from', 'text' => 'Four places: a client asking about a listing (chats since Mar 22, 2026), a message sent straight to the agent from their profile or My Page (same chats), a Buyer & Seller Link brief (since Nov 4, 2026; an admin\'s own link counts too, under no agent) and a Buyer Form registration (since Jul 2, 2026). Messages from fellow agents or staff are not leads.'],
+            ['key' => 'replies', 'title' => 'Answered', 'text' => 'Only replies in the FH chat are seen: for a listing inquiry, a reply by a person: the agent, a team leader or an admin (the assistant\'s automatic messages are not a reply); for a message sent to the agent, a reply by the agent. Calls, texts and messaging apps cannot be seen, so "never answered" can include clients the agent reached another way. Briefs and registrations are answered outside FH, so they are not in the answer rate.'],
             ['key' => 'teams', 'title' => 'Teams', 'text' => 'Team membership is copied from Leuterio Realty when an agent signs in, so agents who have not signed in since teams started (Apr 23, 2026) show as "No team". Each agent counts for one team — their current one.'],
             ['key' => 'regions', 'title' => 'Office regions', 'text' => "An agent's office region is set when they sign in. {$unassigned} agents on the roster have none yet, so they appear under \"No office region\"."],
         ];

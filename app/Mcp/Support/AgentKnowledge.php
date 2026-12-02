@@ -402,8 +402,8 @@ final class AgentKnowledge
                 'A new inquiry waits as pending until an admin, or the team leader of the agent it is for, accepts or rejects it; only an accepted one reaches you. One sent by an admin or a team leader is accepted at once.',
                 'My Inquiries and My Messages are the two tabs of your inbox. The menu shows how many are unread. You reply in the chat there; a client\'s phone number and email address are on the website for you, and are never given to Claude.',
                 'From the conversation\'s header you can close an accepted inquiry and reopen a closed one, and block a client from messaging you (they can still contact other agents).',
-                'Unanswered means an accepted inquiry that nobody on your side has answered: you, your team leader or an admin. The assistant\'s automatic messages do not count. Answered means someone replied in the FH chat: calls, texts and WhatsApp cannot be seen.',
-                'A hanging inquiry is one over 24 hours old that is waiting for approval, was never answered, or has a client waiting for a reply.',
+                'Unanswered means an accepted inquiry that nobody on your side has answered: you, your team leader or an admin. The assistant\'s automatic messages do not count. Answered means a person replied in the FH chat: calls, texts and WhatsApp cannot be seen.',
+                'A hanging inquiry is one over 24 hours old that is waiting for approval, was never answered, or has a client waiting for a reply. One that reached you less than 24 hours ago with no reply yet is not hanging: it is counted apart, as waiting under a day.',
                 'When the Inquiry FH Assistant is on, it posts a first reply right after approval. If you have not answered after '.$assistant.' minutes (the default), it gives the client the office number, in office hours only.',
                 $leader ? 'As a team leader you also approve your members\' pending inquiries, in Team Inquiries (see team).' : null,
                 self::line('my_inbox', 'my_inbox lists what needs a reply and what is unread, and opens one thread without marking it read.'),
@@ -434,8 +434,8 @@ final class AgentKnowledge
 
         return [
             'how' => [
-                'A lead is a client who asked about one of your listings, messaged you directly, sent a brief through your Buyers & Sellers Link or registered at one of your open houses.',
-                'Where to see them: My Inquiries and My Messages (chat leads), the Buyers & Sellers Link page (briefs: My buyers and My sellers) and Buyer Form (open-house registrations).',
+                'A lead is a client who asked about one of your listings, messaged you directly, sent a brief through your Buyers & Sellers Link or registered through one of your Buyer Forms.',
+                'Where to see them: My Inquiries and My Messages (chat leads), the Buyers & Sellers Link page (briefs: My buyers and My sellers) and Buyer Form (registrations).',
                 'A buyer\'s brief is graded so you know who to call first: '.$grades.'. The grade is worked out from the budget the client chose, when they plan to buy, how they will pay and how ready they are.',
                 'Only a buyer\'s brief is graded. A brief shows New for 3 days. The Buyers view filters by budget, timeline and grade; the Sellers view by property and timeline.',
                 'A seller\'s brief has the property\'s details and at least '.Briefs::MIN_PHOTOS.' photos. "Create listing from this brief" opens the Create Listing form with the owner\'s answers and photos filled in, and once it is saved the brief says Listed.',
@@ -445,7 +445,7 @@ final class AgentKnowledge
             'pages' => [
                 ['Buyers & Sellers Link: buyers', '/agent/buyers-link', 'your buyer briefs, with their grade'],
                 ['Buyers & Sellers Link: sellers', '/agent/buyers-link', 'your seller briefs', ['view' => 'sellers']],
-                ['Buyer Form', '/agent/buyer-form', 'open-house registration forms'],
+                ['Buyer Form', '/agent/buyer-form', 'registration forms with a QR code'],
                 ['My Inquiries', '/agent/listing-inquiries', 'clients\' inquiries on your listings', ['tab' => 'inquiries', 'scope' => 'mine']],
             ],
             'ask' => [
@@ -519,7 +519,7 @@ final class AgentKnowledge
             'how' => [
                 'Website Builder designs and publishes your own landing page. My Page, in the profile menu at the top, opens it (or the Website Builder if you have not published one).',
                 'Business Card (a shareable digital business card) and ATS Form (an Authority to Sell form to give an owner) open as windows from the menu. The ATS Form page also lists exclusive and non-exclusive forms.',
-                'Buyer Form makes open-house registration forms with a QR code; the registrations are leads (see leads).',
+                'Buyer Form makes registration forms with a QR code to share (at an open house, for one); the registrations are leads (see leads).',
                 'My Feedback shows the ratings and reviews clients left for you.',
                 'Training Videos are tutorial videos, by category.',
                 'NATCON 2026 is the convention\'s poster, story frames, reel maker and gallery for every agent. Awardees and VVIPs also get a frames page.',
@@ -528,7 +528,7 @@ final class AgentKnowledge
             'pages' => [
                 ['Website Builder', '/agent/page-builder', 'design and publish your landing page'],
                 ['ATS Form', '/agent/authority-to-sell', 'the Authority to Sell forms'],
-                ['Buyer Form', '/agent/buyer-form', 'open-house registration forms'],
+                ['Buyer Form', '/agent/buyer-form', 'registration forms with a QR code'],
                 ['My Feedback', '/agent/agent-feedback', 'ratings and reviews from clients'],
                 ['Training Videos', '/agent/training-videos', 'tutorials for the dashboard'],
                 ['NATCON 2026', '/agent/natcon', 'poster, frames, reel and gallery'],
@@ -558,9 +558,9 @@ final class AgentKnowledge
             'how' => [
                 'Your numbers come from my_metrics_catalog, my_metric, my_metric_breakdown, my_metric_records and my_lookup'.($leader ? ', and your team\'s from the team_ ones' : '').'. Every number is cut to you'.($leader ? ' (my_) or to the teams you lead (team_)' : '').': nobody else\'s are available.',
                 'Days are '.ReportRange::TZ.' calendar days, both ends included. With no dates a number covers the last 30 days, and a range can be at most '.ReportRange::MAX_DAYS.' days.',
-                'Some numbers are measured over the days asked. Others are "as of now", such as live listings, hanging inquiries and the audit and ATS counts, and do not change with the days.',
+                'Some numbers are measured over the days asked. Others are "as of now", such as live listings, hanging inquiries and the audit and ATS counts, and do not change with the days. Only the first kind can be compared with the span just before: asking an "as of now" number to compare answers compare_status "not_applicable" with a note, and to see how it moved you ask for it again with the earlier dates.',
                 'Data starts on different days: '.implode('; ', $since).'. A range that starts earlier is marked partial.',
-                '"Answered" means someone replied in the FH chat. Calls, texts and WhatsApp cannot be seen, so replies can be undercounted.',
+                '"Answered" means a person replied in the FH chat (the assistant\'s automatic messages do not count). Calls, texts and WhatsApp cannot be seen, so replies can be undercounted.',
                 'A deal is a listing marked sold, rented or leased with a date. FH records no bookings.',
                 'Every number has an id such as inquiries.hanging.total. The catalog lists them with what each one counts. Your numbers can be split by '.$mine.($leader ? '; your team\'s also by '.$team : '').', where the number allows it.',
                 'No number shows anyone\'s contact details. The records behind a number are listed a page at a time, each with a link.',

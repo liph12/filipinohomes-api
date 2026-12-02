@@ -9,6 +9,7 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Services\FhOne\MetricService;
 use App\Services\McpAgents\AgentReader;
+use App\Services\Reports\Executive\MetricRegistry;
 use App\Services\Reports\Executive\ReportRange;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
@@ -666,7 +667,7 @@ class FhAgentsTest extends TestCase
         }
 
         // Asked for the agents of the page and for no one else: the report's cache holds theirs and nobody's more.
-        $kept = fn (int $agentId): bool => Cache::has('fhone:v1:value:'.sha1(json_encode(['listings.live', $range->key(), ['agent_id' => $agentId], false])));
+        $kept = fn (int $agentId): bool => Cache::has('fhone:'.MetricRegistry::CACHE_VERSION.':value:'.sha1(json_encode(['listings.live', $range->key(), ['agent_id' => $agentId], false])));
         $this->assertTrue($kept($first));
         $this->assertTrue($kept($second));
         $this->assertFalse($kept($this->id['maria']));

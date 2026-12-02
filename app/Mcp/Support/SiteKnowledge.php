@@ -310,17 +310,18 @@ final class SiteKnowledge
                 'A link stops working when its agent\'s account is switched off (any status but active). An admin\'s own link stays up.',
                 'Buyer & Seller Leads has a Buyers view and a Sellers view. An admin sees every agent\'s briefs and can narrow them to one owner. From a seller\'s brief an agent starts a listing with the answers and photos filled in.',
                 'The link started on Nov 4, 2026, so there are no older briefs.',
-                'Buyer Form (open-house registration) is a separate tool. The admin menu no longer lists it, but its page still opens.',
+                'Buyer Form (registration forms an agent shares as a link or QR code) is a separate tool. The admin menu no longer lists it, but its page still opens. A client who registers through one is a lead: a Buyer Form registration.',
             ],
             'pages' => [
                 ['Buyer & Seller Leads: buyers', '/admin/buyers-link', 'every buyer brief, with its grade'],
                 ['Buyer & Seller Leads: sellers', '/admin/buyers-link', 'every seller brief', ['view' => 'sellers']],
-                ['Buyer Form (not in the menu)', '/admin/buyer-form', 'open-house registration forms'],
+                ['Buyer Form (not in the menu)', '/admin/buyer-form', 'registration forms with a QR code'],
             ],
             'ask' => [
                 ['How many briefs came in this month?', 'fh_metric', 'briefs.received'],
                 ['Which teams got the most briefs?', 'fh_metric_breakdown', 'briefs.received', 'team'],
-                ['List the open-house registrations.', 'fh_metric_records', 'open_house.registrations'],
+                ['List the Buyer Form registrations.', 'fh_metric_records', 'open_house.registrations'],
+                ['How many buyer briefs and how many seller briefs came in this month?', 'fh_metric', 'briefs.buyer'],
             ],
             'see_also' => ['leads', 'agents'],
         ];
@@ -336,9 +337,9 @@ final class SiteKnowledge
 
         return [
             'how' => [
-                'A lead is a client who asked about a listing, messaged an agent directly, sent a Buyer & Seller Link brief or registered at an open house.',
+                'A lead is a client who asked about a listing, messaged an agent directly, sent a Buyer & Seller Link brief or registered through an agent\'s Buyer Form.',
                 'A chat lead reaches an agent when a listing inquiry is approved, or when a client messages the agent directly.',
-                'A chat lead is answered when someone on the agent\'s side replies in the FH chat. Calls, texts and WhatsApp cannot be seen. One with no reply after 24 hours counts as never answered.',
+                'A chat lead is answered when a person on the agent\'s side replies in the FH chat (the assistant\'s automatic messages do not count). Calls, texts and WhatsApp cannot be seen. One with no reply after 24 hours counts as never answered.',
                 'Leads that went to an agent who did nothing on FH in the same days are counted on their own ("Leads to agents not on FH").',
                 'Where to see them: Listing Inquiries and Messages (chat leads), Unanswered Inquiries (approved inquiries with no reply), Buyer & Seller Leads (briefs), and the AI Report\'s Leads and inquiries page.',
                 'Only a buyer\'s brief is graded: '.$grades.'.',
@@ -443,8 +444,8 @@ final class SiteKnowledge
                 'Unanswered Inquiries lists accepted listing inquiries that nobody on our side has answered. Our side is the agent, a team leader or an admin; the assistant\'s automatic messages do not count.',
                 'Its filters: All; Unanswered (the assistant already gave the client the office number); Active agents; Inactive agents (the owner never logged in, or has not logged in or been active for the assistant\'s "inactive after" days, '.$ai['inactive_agent_days'].' by default).',
                 'Inquiry FH Assistant (System Settings) starts '.($ai['enabled'] ? 'on' : 'off').'; an admin turns it on or off. When on, it posts a first reply right after approval. If the agent has not answered after '.$ai['escalation_after_minutes'].' minutes (the default), it gives the client the office number, in office hours only.',
-                'A hanging inquiry is one over 24 hours old that is waiting for approval, was never answered, or has a client waiting for a reply.',
-                'An inquiry counts as answered only when someone replied in the FH chat. Calls, texts and WhatsApp cannot be seen.',
+                'A hanging inquiry is one over 24 hours old that is waiting for approval, was never answered, or has a client waiting for a reply. One that reached the agent less than 24 hours ago with no reply yet is not hanging: it is counted apart, as waiting under a day, and becomes never answered at 24 hours.',
+                'An inquiry counts as answered only when a person replied in the FH chat: the agent, a team leader or an admin. The assistant\'s automatic messages do not count, as on the Unanswered Inquiries page. Calls, texts and WhatsApp cannot be seen.',
                 'A person can open up to '.ChatRateLimitService::DAILY_LIMIT.' new conversations a day.',
                 'The inbox groups conversations by person or by listing.',
             ],
@@ -462,6 +463,7 @@ final class SiteKnowledge
                 ['What is the median time to a first reply?', 'fh_metric', 'inquiries.first_reply_minutes'],
                 ['Which inquiries are waiting for approval?', 'fh_metric_records', 'inquiries.pending_now'],
                 ['Which inquiries did the agent never answer?', 'fh_metric_records', 'inquiries.hanging.no_reply'],
+                ['How many inquiries reached an agent less than a day ago and have no reply yet?', 'fh_metric', 'inquiries.waiting.under_24h'],
             ],
             'see_also' => ['leads', 'inbox'],
         ];
@@ -509,6 +511,7 @@ final class SiteKnowledge
             'how' => [
                 'An audit gives a listing one of four statuses. Verified: audited and passed, but not every checklist item was confirmed. Fully Verified: every item confirmed, with the gold badge. Flagged: issues found, and the agent is told to fix them. Pending Re-audit: waiting to be checked again. A listing never audited is Not Audited.',
                 'Audit Listings (Listings & Projects) is the queue. The tiles Not Audited, Pending Re-audit, Verified and Flagged open the same page with the audit status fixed.',
+                'The Not Audited tile lists listings with no audit result and an approved Authority to Sell, and audit.queue is exactly that count. The "Not audited" and "Not verified" numbers in the catalog count every listing with no audit result, whatever its Authority to Sell, so they are larger.',
                 'An admin audits any listing. A team leader audits their team\'s listings, and a secretary those of agents in their region.',
                 'An audit can carry notes and a checklist, and is recorded in System Logs under Audit Listings. Verified and Flagged email the agent and send a push; Fully Verified sends a push only. An agent whose account is switched off is not notified.',
                 'A listing goes to Pending Re-audit when its agent edits it while it is flagged, when its agent changes the price of a Verified or Fully Verified listing, or when its ATS expires (a daily check moves Verified and Fully Verified listings with an expired ATS).',
@@ -524,7 +527,8 @@ final class SiteKnowledge
                 ['Audit Insights', '/admin/insights-analytics/audit-insights', 'every listing by audit status, ATS and dates'],
             ],
             'ask' => [
-                ['How many listings are not audited yet?', 'fh_metric', 'audit.not_audited'],
+                ['How many listings are waiting in the audit queue (the Not Audited tile)?', 'fh_metric', 'audit.queue'],
+                ['How many listings have never been audited, whatever their ATS?', 'fh_metric', 'audit.not_audited'],
                 ['Which teams have the most flagged listings?', 'fh_metric_breakdown', 'audit.flagged', 'team'],
                 ['Which Authority to Sell expires in the next 30 days?', 'fh_metric_records', 'ats.expiring_30d'],
                 ['Which listings wait to be audited again?', 'fh_metric_records', 'audit.pending_review'],
@@ -636,9 +640,9 @@ final class SiteKnowledge
         return [
             'how' => [
                 'Days are '.ReportRange::TZ.' calendar days, both ends included. With no dates a number covers the last 30 days, and a range can be at most '.ReportRange::MAX_DAYS.' days.',
-                'Some numbers are measured over the days asked. Others are "as of now", such as live listings, hanging inquiries and the audit and ATS counts, and do not change with the days.',
+                'Some numbers are measured over the days asked. Others are "as of now", such as live listings, hanging inquiries and the audit and ATS counts, and do not change with the days. Only the first kind can be compared with the span just before: asking an "as of now" number to compare answers compare_status "not_applicable" with a note, and to see how it moved you ask for it again with the earlier dates.',
                 'Data starts on different days: '.implode('; ', $since).'. A range that starts earlier is marked partial.',
-                '"Answered" means someone replied in the FH chat. Calls, texts and WhatsApp cannot be seen, so replies can be undercounted.',
+                '"Answered" means a person replied in the FH chat (the assistant\'s automatic messages do not count). Calls, texts and WhatsApp cannot be seen, so replies can be undercounted.',
                 'A deal is a listing marked sold, rented or leased with a deal date. FH records no bookings.',
                 'A figure in the AI Report is the figure fh_metric gives for the same days.',
                 'Every number has an id such as inquiries.hanging.total. fh_metrics_catalog lists them with what each one counts. A number can be split by '.self::splits().', where the number allows it. fh_lookup finds the id of a '.self::lookupKinds().' from part of its name.',
@@ -669,6 +673,7 @@ final class SiteKnowledge
                 'System Logs has four tabs: Overview, All Logs, Security Events and Management. A log row says who did what, in a category such as Listings, Audit Listings, Agents, Inquiries, Auth, Mailer, System or Security. Management shows log storage, clears old logs and exports them as CSV or JSON.',
                 'System Settings has these cards: System Maintenance (website maintenance, mobile app maintenance and a forced app update), Pasalo Financing Rates, Inquiries Approver, Partner Listings Feed, Inquiry FH Assistant, SEO Manager, Email Health, Listing Map Provider, AI access (MCP) and App Versions.',
                 'SEO Manage is reached from System Settings. Its tiles: Website Analytics, Overview, Facilities, Scan Candidates, Jobs & Schedule and Barangays.',
+                'An admin\'s AI can read both when their switches are on (fh_system_status is with More answers, fh_activity with Leads and inquiries). fh_system_status says how the website is doing: whether the website or the app is in maintenance, whether outgoing messages are going out and why not, the inquiry approver and the Filipino Homes Assistant (their rules and last run), whether the queue is being worked, and what the AI may do. fh_activity reads the activity log: who did what, by days, category, person or record, and what an AI did through a confirmed change. Neither shows emails, IP addresses, phone numbers or what a change set a field to (status and price say from what to what); the switches themselves are moved on System Settings.',
                 'Only admins open these pages.',
             ],
             'pages' => [
@@ -680,6 +685,8 @@ final class SiteKnowledge
             'ask' => [
                 ['How many agents are active right now?', 'fh_metric', 'agents.headcount'],
                 ['What needs my attention today?', 'fh_today'],
+                ['Is everything running: emails, the queue, maintenance?', 'fh_system_status'],
+                ['Who changed that listing\'s price?', 'fh_activity'],
             ],
             'see_also' => ['ai', 'agents'],
         ];
@@ -745,9 +752,9 @@ final class SiteKnowledge
                 'fh_clients: the client journey, repeat inquiries and what a missed reply costs (the Client Insights numbers).',
                 'fh_events: the company events, with how many signed up and each one\'s public page. With the "Changes" switch on, fh_event_prepare saves a new event hidden, with registration closed (the person adds its photo and publishes it on the Events page), or prepares a change to an event, which the person confirms on the website after seeing each field before and after; nothing changes until they do. It cannot delete an event or show who signed up.',
                 'fh_site_guide: how the website works (this guide). fh_guide says what can be asked of the numbers.',
-                'fh_find: finds an agent, listing, team or event by name and gives the link to its page. fh_today: a one-call morning check.',
+                'fh_find: finds an agent, listing, team or event by name and gives the link to its page. fh_today: a one-call morning check. fh_system_status: how the website is doing (maintenance, outgoing messages, the approver and the assistant, the queue, the AI switches).',
                 implode(', ', $more->tools()).' open with the "'.$more->title().'" switch (System Settings > AI access: Off, Admins only or Everyone). They are not listed while it is Off. Their answers link to the page on the website.',
-                implode(', ', $records->tools()).' open with the "'.$records->title().'" switch (the same card). fh_leads lists the buyer and seller leads, newest first, with the buyer\'s grade, and opens one. fh_agents shows agents\' status, who has been away 30 or 45 days and who is waiting to be reactivated, or one agent in full. fh_inquiries lists the inquiries waiting for approval and the ones nobody has answered, and opens one thread without marking it read. fh_listings opens one listing in full, or ranks the most viewed and the most inquired. Each record has a link; a contact block says only what is on file and the best time.',
+                implode(', ', $records->tools()).' open with the "'.$records->title().'" switch (the same card). fh_leads lists the buyer and seller leads, newest first, with the buyer\'s grade, and opens one. fh_agents shows agents\' status, who has been away 30 or 45 days and who is waiting to be reactivated, or one agent in full. fh_inquiries lists the inquiries waiting for approval and the ones nobody has answered, and opens one thread without marking it read. fh_listings opens one listing in full, or ranks the most viewed and the most inquired. fh_activity says who did what on the website (the activity log; no email rows, IP addresses or field values). Each record has a link; a contact block says only what is on file and the best time.',
                 implode(', ', array_filter(Capability::Actions->tools(), fn (string $tool): bool => str_starts_with($tool, 'fh_'))).' open with the "'.Capability::Actions->title().'" switch (the same card). fh_agent_status_prepare only prepares: it sets one agent\'s status (active, inactive, resigned, deactivated or terminated) for an admin to confirm on the website, where the page shows the status before and after, how many public listings leave or come back and how many inquiries are still waiting for a reply, with one button. Nothing changes until the admin presses it, and it runs what the Agents page\'s own status menu runs, so deactivated is only for an agent who has been away for '.User::DORMANT_DAYS.' days. It is refused for an admin and for the admin\'s own profile. fh_inquiry_moderation_prepare only prepares too: it accepts or rejects up to ten inquiries that wait for approval (the ones fh_inquiries lists as pending_approval), and the admin confirms on the website, where the page lists each inquiry and says that an accepted one reaches its agent and a rejected one does not; it runs what the Accept and Reject buttons of Listing Inquiries run. fh_reactivation_prepare prepares approving or declining one deactivated agent\'s request to be switched back on (fh_agents shows the request\'s id), for an admin to confirm on the website: the page shows what the agent wrote, the status and the request before and after, how many public listings come back and that the approval email is sent, and runs what the Reactivation Requests page\'s own Approve and Decline buttons run. A decline may carry a note the agent sees, and clears a request even when the agent is no longer deactivated. fh_actions only reads: it says whether each prepared change is still waiting for the admin, was made, was cancelled, ran out or could not be made, so that Claude can tell what happened after the admin has been to the website.',
                 'No answer shows email addresses or phone numbers.',
             ],

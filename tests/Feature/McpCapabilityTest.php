@@ -65,7 +65,7 @@ class McpCapabilityTest extends TestCase
     {
         $this->assertSame([Capability::More, Capability::Records, Capability::Actions], Capability::shippedOnes());
         $this->assertSame(['fh_agent_status_prepare', 'fh_inquiry_moderation_prepare', 'fh_reactivation_prepare', 'fh_event_prepare', 'fh_actions', 'my_event_prepare', 'event_cover_upload_link', 'event_cover_photo', 'event_cover_from_app', 'my_save_reply_draft', 'my_listing_change_prepare', 'my_actions'], Capability::Actions->tools());
-        $this->assertSame(['fh_site_guide', 'fh_find', 'fh_today'], Capability::More->tools());
+        $this->assertSame(['fh_site_guide', 'fh_find', 'fh_today', 'fh_system_status'], Capability::More->tools());
         $this->assertSame('fhmcp.cap.more', Capability::More->key());
         $this->assertSame('More answers', Capability::More->title());
 

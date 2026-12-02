@@ -144,10 +144,9 @@ abstract class ListingInsightsService
             ->join('categories', 'categories.id', '=', 'listings.category_id')
             ->join('properties', 'properties.id', '=', 'listings.property_id')
             ->whereNull('listings.deleted_at')
-            ->whereNull('properties.deleted_at')
-            // Exclude listings whose property was marked deleted (status, not soft-delete).
-            ->where('properties.status', '!=', 'deleted')
-            ->whereIn('categories.name', self::STANDARD_CATEGORIES);
+            ->whereNull('properties.deleted_at');
+
+        $this->limitToStandardListings($query);
 
         if ($this->agentIds !== null) {
             $query->whereIn('listings.agent_id', $this->agentIds);
@@ -156,6 +155,18 @@ abstract class ListingInsightsService
         $this->applyDateScope($query);
 
         return $query;
+    }
+
+    /**
+     * What counts as a listing in the insights and the report: not one whose property was marked deleted
+     * (status, not soft-delete), and only the standard categories. A service whose subject is the admin
+     * listing pages' own scope (every listing they list) overrides this to leave both out.
+     */
+    protected function limitToStandardListings($query): void
+    {
+        $query
+            ->where('properties.status', '!=', 'deleted')
+            ->whereIn('categories.name', self::STANDARD_CATEGORIES);
     }
 
     /** The location chain: project path first, else property → barangay → city → province. */

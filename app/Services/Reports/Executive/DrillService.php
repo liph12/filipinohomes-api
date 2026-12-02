@@ -41,7 +41,7 @@ final class DrillService
         $perPage = max(1, min(self::MAX_PER_PAGE, $perPage));
         $page = max(1, $page);
 
-        $cacheKey = 'exec-report:v1:drill:'.$range->key().':'.sha1(json_encode([$key, $filters, $page, $perPage, $sort, $dir]));
+        $cacheKey = 'exec-report:'.MetricRegistry::CACHE_VERSION.':drill:'.$range->key().':'.sha1(json_encode([$key, $filters, $page, $perPage, $sort, $dir]));
         // An "as of now" list (hanging inquiries, dormant agents) moves with
         // the clock even for a past range, so it never keeps past 10 minutes.
         $ttl = $def['as_of'] === 'now' ? min(600, $range->ttl($now)) : $range->ttl($now);
@@ -142,13 +142,14 @@ final class DrillService
 
     /**
      * When a hanging inquiry started waiting, per bucket: the moderation queue
-     * since it arrived; "never answered" since it reached the agent; "client
-     * waiting" since the client's last message; "gone quiet" since the agent
-     * side's last message.
+     * since it arrived; "never answered" (and the same inside its first 24
+     * hours) since it reached the agent; "client waiting" since the client's
+     * last message; "gone quiet" since the agent side's last message.
      */
     private const WAITING_SINCE = "CASE t.bucket
         WHEN 'pending_review' THEN t.conversation_created_at
         WHEN 'no_reply' THEN COALESCE(t.reviewed_at, t.conversation_created_at)
+        WHEN 'waiting_new' THEN COALESCE(t.reviewed_at, t.conversation_created_at)
         WHEN 'client_waiting' THEN t.last_client_at
         WHEN 'stalled' THEN t.last_side_at
         ELSE t.received_at END";
@@ -165,7 +166,7 @@ final class DrillService
                 // Longest waiting first.
                 ? ['waiting' => ['ld.since', 'asc'], 'received' => ['ld.at', 'desc']]
                 : ['received' => ['ld.at', 'desc']],
-            $def['family'] === 'lifecycle' && str_starts_with($key, 'inquiries.hanging.'), $key === 'inquiries.stalled' => [
+            $def['family'] === 'lifecycle' && str_starts_with($key, 'inquiries.hanging.'), $key === 'inquiries.waiting.under_24h', $key === 'inquiries.stalled' => [
                 // Longest waiting first: the earliest "waiting since".
                 'waiting' => [self::WAITING_SINCE, 'asc'],
                 'received' => ['t.received_at', 'desc'],

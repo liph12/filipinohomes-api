@@ -15,8 +15,11 @@ use Illuminate\Support\Facades\DB;
  *               inquiries the rest of the report counts)
  *   direct      a client messaged the agent straight from their profile or
  *               My Page (`chats` type `agent`; type_id is the agent's USER id)
- *   brief       a client filled in the agent's Buyer & Seller Link brief
- *   open_house  a client registered through the agent's Buyer Form
+ *   brief       a client filled in a Buyer & Seller Link brief (an agent's, or
+ *               an admin's own link), a buyer's or a seller's
+ *   open_house  a client registered through the agent's Buyer Form — the key
+ *               is the stored name; the words for it are "Buyer Form
+ *               registration"
  *
  * Each source becomes rows of `lead_key` (record id × 10 + source digit, so
  * keys never collide across sources), `source`, `agent_id`, `office` (the
@@ -27,9 +30,13 @@ use Illuminate\Support\Facades\DB;
  *
  * Clients only, as with inquiries: a message or registration from an agent or
  * admin account is a colleague, not a lead. Briefs carry no user, so every
- * brief on an agent's link counts; one from an admin's own link has no agent
- * and is left out. Registrations on a deleted Buyer Form still count — the
- * client did register.
+ * brief on a link counts. One from an admin's own link has no agent row: it is
+ * a lead of the company, kept with a null `agent_id` and `office`. So it is in
+ * the totals and under "No office region", but under no agent and no team —
+ * "No team" is agents who have no team, and this lead has no agent; the
+ * `team_id` and `agent_id` filters and the per-agent and per-team folds leave
+ * it out, and a breakdown by team or agent reports it as `unattributed`.
+ * Registrations on a deleted Buyer Form still count — the client did register.
  *
  * A user can own two agent rows (agents.user_id isn't unique), so a direct
  * message is credited through one derived table: each user's lowest live
@@ -43,7 +50,7 @@ final class LeadQueries
         'listing' => 'Asked about a listing',
         'direct' => 'Messaged the agent',
         'brief' => 'Buyer & Seller Link',
-        'open_house' => 'Open-house registration',
+        'open_house' => 'Buyer Form registration',
     ];
 
     /** Lead counts per agent that select each bucket of the `leads` drill filter. */
@@ -65,6 +72,8 @@ final class LeadQueries
             'direct.answered' => DB::query()->fromSub($this->direct($range, $now), 'ld')->where('ld.answered', 1),
             'direct.waiting' => DB::query()->fromSub($this->direct($range, $now), 'ld')->where('ld.waiting', 1),
             'briefs.received' => DB::query()->fromSub($this->briefs($range), 'ld'),
+            'briefs.buyer' => DB::query()->fromSub($this->briefs($range, 'buyer'), 'ld'),
+            'briefs.seller' => DB::query()->fromSub($this->briefs($range, 'seller'), 'ld'),
             'open_house.registrations' => DB::query()->fromSub($this->openHouse($range), 'ld'),
             'leads.all' => DB::query()->fromSub($this->all($range, $now), 'ld'),
             'leads.reached' => DB::query()->fromSub($this->chat($range, $now, 'reached'), 'ld'),
@@ -72,6 +81,8 @@ final class LeadQueries
             'leads.waiting' => DB::query()->fromSub($this->chat($range, $now, 'waiting'), 'ld'),
             'leads.to_idle_agents' => DB::query()->fromSub($this->all($range, $now), 'ld')
                 ->leftJoinSub($this->busyAgents($range), 'busy', 'busy.agent_id', '=', 'ld.agent_id')
+                // A lead with no agent (a brief on an admin's own link) went to no agent at all, idle or not.
+                ->whereNotNull('ld.agent_id')
                 ->whereNull('busy.agent_id'),
         };
 
@@ -185,13 +196,19 @@ final class LeadQueries
             ->selectRaw('CASE WHEN dmr2.chat_id IS NULL AND dmc.created_at <= ? THEN dmc.created_at END as since', [$h24]);
     }
 
-    /** Buyer & Seller Link briefs sent to an agent's link in the range. */
-    public function briefs(ReportRange $range): Builder
+    /**
+     * Buyer & Seller Link briefs sent to any link in the range — or, with $kind,
+     * only the buyers' or the sellers'. An admin's own link has no agent row
+     * (client_briefs.agent_id is null), so the agent is joined LEFT: an inner
+     * join dropped those briefs from every total.
+     */
+    public function briefs(ReportRange $range, ?string $kind = null): Builder
     {
         return DB::table('client_briefs as cb')
-            ->join('agents as ba', 'ba.id', '=', 'cb.agent_id')
+            ->leftJoin('agents as ba', 'ba.id', '=', 'cb.agent_id')
             ->where('cb.created_at', '>=', $range->fromUtc())
             ->where('cb.created_at', '<', $range->toUtc())
+            ->when($kind !== null, fn (Builder $q) => $q->where('cb.kind', $kind))
             ->select([
                 DB::raw('cb.id * 10 + '.self::SOURCES['brief'].' as lead_key'),
                 DB::raw("'brief' as source"),

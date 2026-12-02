@@ -2,6 +2,13 @@
 
 namespace App\Mcp\Servers;
 
+use App\Mcp\Prompts\Admin\MorningCheck;
+use App\Mcp\Prompts\Admin\QuietAgentsReview;
+use App\Mcp\Prompts\Admin\SellerLeadReview;
+use App\Mcp\Prompts\Admin\WeeklyOwnerReport;
+use App\Mcp\Prompts\Agent\FindForAClient;
+use App\Mcp\Prompts\Agent\NewListingFromFlyer;
+use App\Mcp\Prompts\Agent\ReplyToMyInquiries;
 use App\Mcp\Support\McpInstructions;
 use App\Mcp\Support\McpUrl;
 use App\Mcp\Support\RecordedCallTool;
@@ -14,6 +21,7 @@ use App\Mcp\Tools\Actions\MyActions;
 use App\Mcp\Tools\Actions\MyEventPrepare;
 use App\Mcp\Tools\Actions\MyListingChangePrepare;
 use App\Mcp\Tools\Actions\MySaveReplyDraft;
+use App\Mcp\Tools\Admin\FhActivity;
 use App\Mcp\Tools\Admin\FhAgents;
 use App\Mcp\Tools\Admin\FhAiVisibility;
 use App\Mcp\Tools\Admin\FhClients;
@@ -29,6 +37,7 @@ use App\Mcp\Tools\Admin\FhMetricBreakdown;
 use App\Mcp\Tools\Admin\FhMetricRecords;
 use App\Mcp\Tools\Admin\FhMetricsCatalog;
 use App\Mcp\Tools\Admin\FhSiteGuide;
+use App\Mcp\Tools\Admin\FhSystemStatus;
 use App\Mcp\Tools\Admin\FhToday;
 use App\Mcp\Tools\Admin\FhTraffic;
 use App\Mcp\Tools\Agent\MyEvents;
@@ -69,21 +78,24 @@ use Laravel\Mcp\Server\Tool;
 use ReflectionClass;
 
 /**
- * Filipino Homes as Claude sees it: forty read-only tools: seventeen for admins (company-wide, fh_*: website
- * traffic, AI visibility, the client journey, the company events and a guide among them, and seven more behind two
- * switches, below), thirteen for agents (their own work and their own events, my_*, six of them behind the records switch) and
- * nine for team leaders (their team and its members, team_*, three of them behind it), each role with a guide to what it can ask. An admin or an agent is shown their own, a team leader the agent tools
- * (but not my_guide) and the team six (McpTool::shouldRegister), whatever the model asks for.
+ * Filipino Homes as Claude sees it: tools for admins (company-wide, fh_*: the numbers, website traffic, AI visibility, the
+ * client journey, the company events and a guide among them, and more behind the switches, below), for agents (their own
+ * work and their own events, my_*, some behind the records switch) and for team leaders (their team and its members, team_*,
+ * some behind it), each role with a guide to what it can ask. An admin or an agent is shown their own, a team leader the
+ * agent tools (but not my_guide) and the team ones (McpTool::shouldRegister), whatever the model asks for. The list of what a
+ * person is offered is the one tools/list gives them; tests/Feature/FhMcpTest holds the count of every tool the server has.
  *
- * Three of the admin tools are opened by a capability switch (Capability::More, "More answers" in System Settings >
+ * Four of the admin tools are opened by a capability switch (Capability::More, "More answers" in System Settings >
  * AI access): fh_site_guide, the guide to how the website works; fh_find, which finds an agent, a listing, a team or
- * a company event by name and says where to open it; and fh_today, the morning check. Each is listed, and callable,
+ * a company event by name and says where to open it; fh_today, the morning check; and fh_system_status, how the website
+ * is doing (maintenance, outgoing messages, the queue, the AI switches). Each is listed, and callable,
  * only while that switch lets the person's role in (CapabilitySwitch), and they are off until someone turns it on.
  * They only read, every link is built by McpLinks, and none gives a contact detail, a photo or an avatar.
  *
- * Four more are opened by the "Leads and inquiries" switch (Capability::Records): fh_leads (buyer and seller leads),
- * fh_agents (agents' status and activity), fh_inquiries (the inquiry queues, and one thread) and fh_listings (one
- * listing in full, and the most viewed and most inquired). They read the records themselves, so they are held to the
+ * Five more are opened by the "Leads and inquiries" switch (Capability::Records): fh_leads (buyer and seller leads),
+ * fh_agents (agents' status and activity), fh_inquiries (the inquiry queues, and one thread), fh_listings (one
+ * listing in full, and the most viewed and most inquired) and fh_activity (who did what: System Logs, without the mail
+ * rows, IP addresses or field values). They read the records themselves, so they are held to the
  * hardest rules: no contact detail is ever selected (a contact block says what is on file), what a client or an agent
  * wrote comes boxed as data (ClientText), a thread is read without being marked read, and the Listing and Property
  * models, which write when they are read, are not used.
@@ -133,12 +145,16 @@ class FilipinoHomesServer extends Server
         FhSiteGuide::class,
         FhFind::class,
         FhToday::class,
+        // How the website is doing (maintenance, outgoing messages, the approver and the assistant, the queue, the AI switches); behind the "More answers" switch (Capability::More).
+        FhSystemStatus::class,
         // Buyer and seller leads, behind the "Leads and inquiries" switch (Capability::Records).
         FhLeads::class,
         FhListings::class,
         // Behind the Leads and inquiries switch (Capability::Records): the agents' status and activity.
         FhAgents::class,
         FhInquiries::class,
+        // Who did what on the website (System Logs, without email rows, IP addresses or field values); behind the Leads and inquiries switch (Capability::Records).
+        FhActivity::class,
         FhEvents::class,
         // Company events for an admin: a new one saved hidden, or a change prepared for the person to confirm; behind the Changes switch (Capability::Actions).
         FhEventPrepare::class,
@@ -189,6 +205,24 @@ class FilipinoHomesServer extends Server
         FhReactivationPrepare::class,
         MySaveReplyDraft::class,
         MyListingChangePrepare::class,
+    ];
+
+    /**
+     * Ready-made requests a person picks in their AI's menu, each shown only to a person who is offered every tool it names
+     * (Prompts/McpPrompt): the morning check, the weekly owner report, a seller lead review and a quiet agents review for an
+     * admin; replying to inquiries, finding listings for a client and a listing from a flyer for an agent or a team leader.
+     * They are text the person sends: nothing in them reads, writes or runs anything by itself.
+     *
+     * @var array<int, class-string<\Laravel\Mcp\Server\Prompt>>
+     */
+    protected array $prompts = [
+        MorningCheck::class,
+        WeeklyOwnerReport::class,
+        SellerLeadReview::class,
+        QuietAgentsReview::class,
+        ReplyToMyInquiries::class,
+        FindForAClient::class,
+        NewListingFromFlyer::class,
     ];
 
     /** The "Add cover photo" box Claude shows in the chat (an MCP App; it turns on the server's UI extension). */

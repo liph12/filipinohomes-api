@@ -75,6 +75,46 @@ class ReportQueries extends ListingInsightsService
     }
 
     /**
+     * The audit queue, as the admin Audit Listings page's "Not Audited" tile counts it: listings with no
+     * verification status and an approved Authority to Sell (`ats_status = 'approve'`), every one that page lists —
+     * not deleted, whatever the category or status (the page filters neither; the report's other listing
+     * numbers keep to the three standard categories and leave out a property marked deleted). It is the page's
+     * own query (ListingController::allListings with verification_status=unverified and ats_status=approved),
+     * so the tile and this number cannot differ.
+     */
+    public function auditQueue(): Builder
+    {
+        return $this->everyListingBase()->whereNull('listings.verification_status')->where('properties.ats_status', 'approve');
+    }
+
+    /**
+     * listingBase() with the scope of the admin listing pages (every listing that is not deleted) instead of the
+     * report's lens (three categories, no property marked deleted). For the audit queue, and for looking up the
+     * details of listings already chosen: the record a drill lists must not vanish because of a lens its number
+     * does not use.
+     */
+    private function everyListingBase(): Builder
+    {
+        $this->everyListing = true;
+
+        try {
+            return $this->listingBase();
+        } finally {
+            $this->everyListing = false;
+        }
+    }
+
+    /** True only while everyListingBase() builds its base. */
+    private bool $everyListing = false;
+
+    protected function limitToStandardListings($query): void
+    {
+        if (! $this->everyListing) {
+            parent::limitToStandardListings($query);
+        }
+    }
+
+    /**
      * Listings ADDED in the range — `listings.created_at` inside the Manila
      * days, the Listings Heatmap's exact meaning of a dated range
      * (ListingHeatmapService::whereAddedDuring()).
@@ -127,13 +167,20 @@ class ReportQueries extends ListingInsightsService
      *
      * One row per chat. Message facts come from a single grouped pass over the
      * range's messages (no per-row subquery), using the
-     * messages(conversation_id, created_at) index. "Agent side" is anyone but
-     * the client — the agent, a team leader or an admin answering for them —
-     * as Client Insights counts a reply.
+     * messages(conversation_id, created_at) index. "Agent side" is a person
+     * who is not the client — the agent, a team leader or an admin answering
+     * for them — and NOT the Filipinohomes Assistant: its automatic messages
+     * (`messages.automated`) are no answer, by the one rule the admin
+     * Unanswered Inquiries page, Client Insights and the assistant itself use
+     * (UnansweredInquiryService: "not written by the client and not
+     * automated"). So `last_side_*` is the last person's message, and an
+     * inquiry only the assistant has written back to is still unanswered.
      *
      * Buckets, mutually exclusive, all measured at $now:
      *   pending_review — still waiting for moderation after 24 h;
-     *   no_reply       — reached its agent, nobody has answered for 24 h;
+     *   no_reply       — reached its agent, no person has answered for 24 h;
+     *   waiting_new    — the same, but it reached its agent under 24 h ago
+     *                    (not yet hanging: `no_reply` after the 24 hours);
      *   client_waiting — the client wrote last and has waited 24 h (the
      *                    "ghosted" rule of ReviewEligibilityService);
      *   stalled        — the agent side wrote last and the client has been
@@ -159,6 +206,9 @@ class ReportQueries extends ListingInsightsService
             ->groupBy('c.chat_id')
             ->select('c.chat_id', DB::raw('MAX(c.id) as cid'));
 
+        // A message from someone on the agent's side who is a person: not the client, not the assistant.
+        $person = 'm.user_id <> ch2.user_id AND m.automated = 0';
+
         $messages = DB::table('messages as m')
             ->join('conversations as c2', 'c2.id', '=', 'm.conversation_id')
             ->join('chats as ch2', 'ch2.id', '=', 'c2.chat_id')
@@ -171,9 +221,9 @@ class ReportQueries extends ListingInsightsService
                 'm.conversation_id',
                 DB::raw('MAX(CASE WHEN m.user_id = ch2.user_id THEN m.id END) as last_client_id'),
                 DB::raw('MAX(CASE WHEN m.user_id = ch2.user_id THEN m.created_at END) as last_client_at'),
-                DB::raw('MAX(CASE WHEN m.user_id <> ch2.user_id THEN m.id END) as last_side_id'),
-                DB::raw('MAX(CASE WHEN m.user_id <> ch2.user_id THEN m.created_at END) as last_side_at'),
-                DB::raw('MIN(CASE WHEN m.user_id = c2.agent_user_id THEN m.created_at END) as first_agent_at'),
+                DB::raw("MAX(CASE WHEN {$person} THEN m.id END) as last_side_id"),
+                DB::raw("MAX(CASE WHEN {$person} THEN m.created_at END) as last_side_at"),
+                DB::raw('MIN(CASE WHEN m.user_id = c2.agent_user_id AND m.automated = 0 THEN m.created_at END) as first_agent_at'),
             );
 
         $h24 = $now->copy()->subDay()->utc()->format('Y-m-d H:i:s');
@@ -209,6 +259,7 @@ class ReportQueries extends ListingInsightsService
                 WHEN cv.status = 'pending' AND cv.created_at <= ? THEN 'pending_review'
                 WHEN cv.status = 'accepted' AND cv.agent_user_id IS NOT NULL AND agg.last_side_id IS NULL
                      AND COALESCE(cv.reviewed_at, cv.created_at) <= ? THEN 'no_reply'
+                WHEN cv.status = 'accepted' AND cv.agent_user_id IS NOT NULL AND agg.last_side_id IS NULL THEN 'waiting_new'
                 WHEN cv.status = 'accepted' AND agg.last_side_id IS NOT NULL AND agg.last_client_id > agg.last_side_id
                      AND agg.last_client_at <= ? AND sc.id IS NULL THEN 'client_waiting'
                 WHEN cv.status = 'accepted' AND agg.last_side_id > COALESCE(agg.last_client_id, 0)
@@ -423,7 +474,7 @@ class ReportQueries extends ListingInsightsService
             return collect();
         }
 
-        return $this->listingBase()
+        return $this->everyListingBase()
             ->whereIn('listings.id', $ids)
             ->get([
                 'listings.id', 'listings.name', 'listings.slug', 'listings.code', 'listings.price',

@@ -38,7 +38,7 @@ abstract class GuideTool extends ReportTool
      */
     private const TOPICS = [
         'inquiries' => ['Inquiries', ['inquiries.'], [
-            'company' => ['Unanswered inquiries by team this month', 'What is our median first-reply time this month vs last month?', 'Which inquiries are still waiting for approval?'],
+            'company' => ['Unanswered inquiries by team this month', 'How many inquiries did we get this month vs last month?', 'Which inquiries are still waiting for approval?'],
             'team' => ['Unanswered inquiries by member this month', 'What is my team\'s median first-reply time?', 'Which of my team\'s inquiries have no reply after a day?'],
             'own' => ['How many inquiries did I get this month?', 'Which of my inquiries have no reply yet?', 'What is my median first-reply time?'],
         ]],
@@ -210,7 +210,7 @@ abstract class GuideTool extends ReportTool
             'splits' => $splits,
             'sections' => array_values(array_filter($sections, fn (array $s): bool => $s['examples'] !== [] || $s['covers'] !== [])),
             'for_any_number' => [
-                'compare it with the period just before ("vs last month")',
+                'compare it with the period just before ("vs last month") when it is counted over the days; a number that is "as of now" (live listings, hanging inquiries, audit counts) cannot be set beside an earlier span, so ask for it again with the earlier dates',
                 'split it by '.implode(', ', array_map('strtolower', $splits)),
                 'list the records behind it (which listings, inquiries or agents)',
             ],

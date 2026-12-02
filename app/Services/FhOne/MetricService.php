@@ -130,6 +130,10 @@ final class MetricService
                 'change_pct' => $stat['change_pct'],
                 'partial' => $stat['previous_partial'],
             ] : null,
+            // Whether the span before was asked for and given: not_requested | applied | not_applicable (a number
+            // measured as of now has no earlier span; `compare` stays null and the note says why).
+            'compare_status' => $stat['compare_status'] ?? ($compare ? 'applied' : 'not_requested'),
+            'compare_note' => $stat['compare_note'] ?? null,
             'range' => $range->toArray(),
             'filters' => (object) $filters,
             'filter_labels' => (object) $this->drill->filterLabels($filters),
@@ -207,7 +211,7 @@ final class MetricService
 
         // The same number asked for twice at once (two pages, a batch and a single call) is worked out once:
         // the second waits for the first and reads what it kept.
-        return SingleFlight::remember('fhone:v1:'.$kind.':'.sha1(json_encode($parts)), $seconds, function () use ($build): array {
+        return SingleFlight::remember('fhone:'.MetricRegistry::CACHE_VERSION.':'.$kind.':'.sha1(json_encode($parts)), $seconds, function () use ($build): array {
             $now = Carbon::now();
 
             return $build($now) + ['generated_at' => $now->copy()->setTimezone(ReportRange::TZ)->toIso8601String()];

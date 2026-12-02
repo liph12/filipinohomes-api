@@ -52,8 +52,8 @@ enum Capability: string
     public function summary(): string
     {
         return match ($this) {
-            self::More => 'How the website works, finding an agent, listing, team or event by name, and a one-call morning check. Every answer links to the page on the website.',
-            self::Records => 'Buyer and seller leads, agents\' status, inquiries and listings, each with a link to the record, and an agent\'s own inbox, leads and listings. Contact details stay hidden. Claude only: another AI is not offered it.',
+            self::More => 'How the website works, finding an agent, listing, team or event by name, a one-call morning check, and how the website is doing (maintenance, outgoing messages, the queue, the AI switches). Every answer links to the page on the website.',
+            self::Records => 'Buyer and seller leads, agents\' status, inquiries and listings, each with a link to the record, who did what on the website (the activity log, without emails or IP addresses), and an agent\'s own inbox, leads and listings. Contact details stay hidden. Claude only: another AI is not offered it.',
             self::Actions => 'Preparing a change that the person confirms on the website: an agent\'s status, an event, inquiries to accept or reject, an agent\'s reactivation request, a listing\'s status, visibility or price; and a reply to an inquiry that the agent sends themselves. Nothing changes until they do. The ones that work from a list also need Leads and inquiries. Claude only.',
         };
     }
@@ -66,9 +66,9 @@ enum Capability: string
     public function tools(): array
     {
         return match ($this) {
-            self::More => ['fh_site_guide', 'fh_find', 'fh_today'],
+            self::More => ['fh_site_guide', 'fh_find', 'fh_today', 'fh_system_status'],
             self::Records => [
-                'fh_leads', 'fh_agents', 'fh_inquiries', 'fh_listings',
+                'fh_leads', 'fh_agents', 'fh_inquiries', 'fh_listings', 'fh_activity',
                 // An agent's own, and a team leader's team (Everyone opens them to agents and team leaders).
                 'my_today', 'my_inbox', 'my_leads', 'my_listings', 'my_find_listings', 'my_market_prices',
                 'team_today', 'team_inbox', 'team_listings',

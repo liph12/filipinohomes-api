@@ -27,7 +27,7 @@ use Illuminate\Support\Facades\Log;
  */
 final class ExecutiveReportService
 {
-    public const CACHE_PREFIX = 'exec-report:v1:summary:';
+    public const CACHE_PREFIX = 'exec-report:'.MetricRegistry::CACHE_VERSION.':summary:';
 
     private const MAX_TTL = 1800;
 

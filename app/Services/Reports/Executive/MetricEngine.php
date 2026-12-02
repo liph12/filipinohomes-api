@@ -81,6 +81,8 @@ final class MetricEngine
             'audit.flagged' => [$this->q->listingBase()->where('listings.verification_status', 'flagged'), 'listings.id'],
             'audit.pending_review' => [$this->q->listingBase()->where('listings.verification_status', 'pending_review'), 'listings.id'],
             'audit.unverified' => [$this->q->listingBase()->whereNull('listings.verification_status'), 'listings.id'],
+            // The Audit Listings page's Not Audited tile, not this lens: see ReportQueries::auditQueue().
+            'audit.queue' => [$this->q->auditQueue(), 'listings.id'],
             // An ATS counts only when one was uploaded (has_ats_files): every property starts with ats_status
             // 'approve' by default, so the status alone would call nearly every listing approved. Same rule
             // as the ATS counts on Listings by Province / by City.
@@ -221,6 +223,7 @@ final class MetricEngine
             'inquiries.first_reply_minutes' => $life->where('t.reached_agent', 1)->whereNotNull('t.first_agent_at'),
             'inquiries.hanging.pending_review' => $life->where('t.bucket', 'pending_review'),
             'inquiries.hanging.no_reply' => $life->where('t.bucket', 'no_reply'),
+            'inquiries.waiting.under_24h' => $life->where('t.bucket', 'waiting_new'),
             'inquiries.hanging.client_waiting' => $life->where('t.bucket', 'client_waiting'),
             'inquiries.hanging.total' => $life->whereIn('t.bucket', self::HANGING),
             'inquiries.stalled' => $life->where('t.bucket', 'stalled'),

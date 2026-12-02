@@ -220,6 +220,7 @@ trait CreatesExecutiveReportTables
             $table->string('type')->default('text');
             $table->text('body')->nullable();
             $table->string('status')->default('active');
+            $table->boolean('automated')->default(false); // posted by the Filipinohomes Assistant, not a person
             $table->timestamps();
         });
         Schema::create('favorites', function (Blueprint $table) {
@@ -380,7 +381,7 @@ trait CreatesExecutiveReportTables
 
     /**
      * A listing inquiry: the client's chat, its conversation and messages.
-     * $messages = [[userId, 'Manila time', 'body', status?], …].
+     * $messages = [[userId, 'Manila time', 'body', status?, automated?], …].
      */
     protected function makeInquiry(int $listingId, int $clientId, string $received, array $conversation = [], array $messages = []): int
     {
@@ -400,6 +401,7 @@ trait CreatesExecutiveReportTables
                 'user_id' => $m[0],
                 'body' => $m[2] ?? 'Hello',
                 'status' => $m[3] ?? 'active',
+                'automated' => $m[4] ?? false,
                 'created_at' => $this->utc($m[1]),
                 'updated_at' => $this->utc($m[1]),
             ]);
@@ -464,7 +466,7 @@ trait CreatesExecutiveReportTables
      * hanging bucket, a sold claim with a lead that came in after it, and the
      * other lead sources: an answered and an unanswered direct message (plus
      * one from a fellow agent, not a lead), a brief (plus one on an admin's
-     * link) and an open-house registration (plus one by an agent).
+     * link) and a Buyer Form registration (plus one by an agent).
      *
      * @return array<string, int> ids by name (a1…a6 agents, s1 the admin's agent row, u1/u3/u6 users,
      *                            c1…c4 clients, alpha/bravo/charlie teams, mantra, L1…L10 listings,
@@ -572,7 +574,7 @@ trait CreatesExecutiveReportTables
         // A brief on a1's link, and one on an admin's own link (no agent).
         $this->makeBrief($a1, '2026-11-07 12:00', 'buyer', 'Ana Buyer');
         $this->makeBrief(null, '2026-11-07 13:00');
-        // A client registered at a3's open house; an agent's registration is no lead.
+        // A client registered through a3's Buyer Form; an agent's registration is no lead.
         $this->makeRegistration($a3, $c2, '2026-11-08 10:00');
         $this->makeRegistration($a3, $u4, '2026-11-08 11:00');
 

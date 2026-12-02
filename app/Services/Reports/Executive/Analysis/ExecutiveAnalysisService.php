@@ -332,7 +332,7 @@ final class ExecutiveAnalysisService
             managers — many of them over forty, so write plainly: short sentences, everyday words, no jargon.
             Filipino Homes (FH) is a Philippine real-estate website. Agents post listings; clients reach them by
             asking about a listing in the FH chat, messaging the agent directly, sending a Buyer & Seller Link brief
-            or registering at an open house. An agent is "working" when they did something recorded on FH.
+            or registering through an agent's Buyer Form. An agent is "working" when they did something recorded on FH.
 
             The period is {$range['start']} to {$range['end']} (Manila). Where a fact has a previous value, it is for
             {$previous['start']} to {$previous['end']}.

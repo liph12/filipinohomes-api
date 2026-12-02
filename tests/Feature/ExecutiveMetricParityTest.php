@@ -222,13 +222,15 @@ class ExecutiveMetricParityTest extends TestCase
         $this->assertSame(2, $value('direct.received'));
         $this->assertSame(1, $value('direct.answered'));
         $this->assertSame(1, $value('direct.waiting'));
-        $this->assertSame(1, $value('briefs.received'));          // the admin's own link has no agent
+        $this->assertSame(2, $value('briefs.received'));          // a1's link, and the admin's own link (no agent: counted, under no agent or team)
+        $this->assertSame(2, $value('briefs.buyer'));
+        $this->assertSame(0, $value('briefs.seller'));
         $this->assertSame(1, $value('open_house.registrations')); // an agent registering is no lead
-        $this->assertSame(10, $value('leads.all'));               // 6 inquiries + 2 messages + a brief + a registration
+        $this->assertSame(11, $value('leads.all'));               // 6 inquiries + 2 messages + 2 briefs + a registration
         $this->assertSame(7, $value('leads.reached'));            // 5 inquiries reached their agent + 2 messages
         $this->assertSame(4, $value('leads.answered'));           // 3 inquiries + 1 message
         $this->assertSame(2, $value('leads.waiting'));            // L4's inquiry and the message to a6
-        $this->assertSame(1, $value('leads.to_idle_agents'));     // a6 did nothing in the range
+        $this->assertSame(1, $value('leads.to_idle_agents'));     // a6 did nothing in the range; the admin link's brief went to no agent
 
         // a1: 3 inquiries + a message + a brief; a3: 2 inquiries + a registration; a2 and a6: one each.
         $this->assertSame(4, $value('agents.with_leads'));

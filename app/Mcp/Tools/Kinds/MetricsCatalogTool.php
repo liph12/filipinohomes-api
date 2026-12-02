@@ -61,7 +61,7 @@ abstract class MetricsCatalogTool extends ReportTool
             'count' => count($metrics),
             'metrics' => $metrics,
             'trust' => $catalog['trust'] ?? null,
-            'measured' => '"range" numbers count the days asked for; "now" numbers are as of this moment, whatever the days.',
+            'measured' => '"range" numbers count the days asked for; "now" numbers are as of this moment, whatever the days. Only a "range" number can be compared with the span before it: asking a "now" number to compare answers compare_status "not_applicable" and a note, and no earlier value.',
             // Website traffic is not a catalog number (it has no team, agent or listing to filter by): it has its own tool.
             ...($policy->role() === McpRole::Admin
                 ? ['website_traffic' => 'Website visitors, traffic sources (google, facebook, direct, chatgpt...), referral sites and visitor locations are not in this catalog: use fh_traffic. For AI assistants viewing, crawling and sending people to the site (AI visibility), use fh_ai_visibility. For the client journey, clients who inquired more than once, inquiries per client and what a missed reply costs, use fh_clients.']

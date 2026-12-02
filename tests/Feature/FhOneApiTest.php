@@ -487,7 +487,7 @@ class FhOneApiTest extends TestCase
         $this->api('metrics/listings.live', $this->dated())->assertOk();
 
         $range = $this->range();
-        $name = 'fhone:v1:value:'.sha1(json_encode(['listings.live', $range->key(), [], false])).':build';
+        $name = 'fhone:'.MetricRegistry::CACHE_VERSION.':value:'.sha1(json_encode(['listings.live', $range->key(), [], false])).':build';
 
         // Nobody is left holding it: another build of the same number starts at once.
         $lock = Cache::lock($name, 5);
@@ -752,7 +752,14 @@ class FhOneApiTest extends TestCase
                 }
 
                 $this->assertSame($response->json('total'), $response->json('cells_total') + $response->json('unattributed'), "{$metric['id']} by {$by}");
-                $response->assertJsonPath('reconciled', true);
+
+                // Reconciled unless some records have no agent: a brief on an admin's own link is in the number and in
+                // no team and no agent, and the response says how many (`unattributed`) instead of hiding it.
+                $response->assertJsonPath('reconciled', $response->json('unattributed') === 0);
+                if ($response->json('unattributed') > 0) {
+                    $this->assertContains($metric['id'], ['leads.all', 'briefs.received', 'briefs.buyer', 'briefs.seller'], "{$metric['id']} by {$by}");
+                    $this->assertContains($by, ['team', 'agent'], "{$metric['id']} by {$by}");
+                }
             }
         }
 

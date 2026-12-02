@@ -29,6 +29,11 @@ final class ReportContext
     /** "As of now" agent sets that still depend on the range (the range's leads, waiting now). */
     private const RANGE_BOUND_NOW = ['agents.unanswered'];
 
+    /** `compare_status` of a stat that was asked to compare and cannot (the metric is measured as of now, not over the dates). */
+    public const COMPARE_NOT_APPLICABLE = 'not_applicable';
+
+    public const COMPARE_NOTE = 'Not compared: this number is measured as of now, not over the dates, so there is no earlier span to set beside it. To see how it moved, ask for it again with the earlier dates.';
+
     private array $memo = [];
 
     public function __construct(
@@ -53,7 +58,10 @@ final class ReportContext
 
     /**
      * A metric's tile: value, definition, flags — and, when $compare and the
-     * metric is measured over the range, the previous period's value.
+     * metric is measured over the range, the previous period's value. When
+     * $compare and the metric is measured as of now, there is nothing to put
+     * beside it: the tile says so (`compare_status` / `compare_note`) instead of
+     * leaving the caller to wonder where the comparison went.
      */
     public function stat(string $key, bool $compare = false): array
     {
@@ -83,6 +91,10 @@ final class ReportContext
             $stat['previous'] = $before;
             $stat['change_pct'] = self::changePct($value, $before);
             $stat['previous_partial'] = MetricRegistry::partial($key, $previous);
+        } elseif ($compare) {
+            // Asked for, and said so rather than skipped: a number measured as of now has no "span before".
+            $stat['compare_status'] = self::COMPARE_NOT_APPLICABLE;
+            $stat['compare_note'] = self::COMPARE_NOTE;
         }
 
         return $stat;
@@ -141,6 +153,7 @@ final class ReportContext
             'inquiries.answered' => $reached->filter(fn ($r) => $r->last_side_at !== null)->count(),
             'inquiries.hanging.pending_review' => $rows->where('bucket', 'pending_review')->count(),
             'inquiries.hanging.no_reply' => $rows->where('bucket', 'no_reply')->count(),
+            'inquiries.waiting.under_24h' => $rows->where('bucket', 'waiting_new')->count(),
             'inquiries.hanging.client_waiting' => $rows->where('bucket', 'client_waiting')->count(),
             'inquiries.hanging.total' => $rows->whereIn('bucket', MetricEngine::HANGING)->count(),
             'inquiries.stalled' => $rows->where('bucket', 'stalled')->count(),

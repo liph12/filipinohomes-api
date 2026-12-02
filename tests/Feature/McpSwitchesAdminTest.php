@@ -128,7 +128,7 @@ class McpSwitchesAdminTest extends TestCase
         $this->assertSame('more', $rows[0]['key']);
         $this->assertSame('More answers', $rows[0]['title']);
         $this->assertSame('off', $rows[0]['mode']);
-        $this->assertSame(['fh_site_guide', 'fh_find', 'fh_today'], $rows[0]['tools']);
+        $this->assertSame(['fh_site_guide', 'fh_find', 'fh_today', 'fh_system_status'], $rows[0]['tools']);
         $this->assertSame(1, $rows[0]['calls_7d'], 'only its own tools, only the last seven days, and not a call to a tool that was not offered');
         $this->assertNotSame('', $rows[0]['summary']);
         $this->assertSame(Capability::Actions->tools(), $rows[2]['tools']);
