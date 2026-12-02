@@ -123,10 +123,26 @@ final class ZonalValueTest extends TestCase
         $this->withoutMiddleware()->getJson('/api/zonal/summary?province=Cebu')->assertStatus(422);
     }
 
-    public function test_an_upstream_failure_is_a_null_not_an_error(): void
+    public function test_an_upstream_failure_is_a_null_that_is_not_remembered(): void
     {
-        Http::fake($this->facets() + ['zonal.test/api/partner/zonal-summary*' => Http::response(['message' => 'Invalid API key'], 403)]);
+        Http::fake($this->facets() + ['zonal.test/api/partner/zonal-summary*' => Http::sequence()
+            ->push(['message' => 'Invalid API key'], 403)
+            ->push($this->summary()),
+        ]);
 
         $this->withoutMiddleware()->getJson('/api/zonal/summary?province=Cebu&city=Cebu%20City&barangay=Lahug')->assertOk()->assertJsonPath('zonal', null);
+        $this->withoutMiddleware()->getJson('/api/zonal/summary?province=Cebu&city=Cebu%20City&barangay=Lahug')->assertOk()->assertJsonPath('zonal.barangay', 'LAHUG');
+    }
+
+    public function test_a_true_miss_is_remembered(): void
+    {
+        $empty = $this->summary();
+        $empty['count'] = 0;
+        $empty['barangays'] = [];
+        Http::fake($this->facets() + ['zonal.test/api/partner/zonal-summary*' => Http::response($empty)]);
+
+        $this->withoutMiddleware()->getJson('/api/zonal/summary?province=Cebu&city=Cebu%20City&barangay=Lahug')->assertOk()->assertJsonPath('zonal', null);
+        $this->withoutMiddleware()->getJson('/api/zonal/summary?province=Cebu&city=Cebu%20City&barangay=Lahug')->assertOk()->assertJsonPath('zonal', null);
+        $this->assertSame(1, collect(Http::recorded())->filter(fn ($pair) => str_contains($pair[0]->url(), 'zonal-summary'))->count());
     }
 }

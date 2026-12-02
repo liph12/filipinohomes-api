@@ -16,7 +16,8 @@ use Illuminate\Support\Str;
  * The partner API matches place names exactly as the BIR tables spell them
  * (CEBU CITY, NCR, PARAÑAQUE CITY, STA. FE), so resolve() first maps our own
  * province / city / barangay names onto theirs using the public name lists
- * (cached a week). Summaries are cached a day per place, misses six hours.
+ * (cached a week). Summaries are cached a day per place, true misses six
+ * hours; an upstream error is never cached, so a bad hour hides nothing for long.
  * Server-to-server only: ZONAL_PARTNER_KEY never reaches a browser, and
  * without it summary() is null and the feature stays hidden. Never throws.
  */
@@ -91,6 +92,9 @@ final class ZonalValueService
             }
 
             $summary = $this->fetchSummary($place);
+            if ($summary === false) {
+                return null; // upstream trouble: not remembered, the next request tries again
+            }
             Cache::put($cacheKey, $summary ?? 'none', now()->addHours($summary === null ? 6 : $this->cacheHours));
 
             return $summary;
@@ -167,9 +171,12 @@ final class ZonalValueService
     }
 
     /**
+     * The summary for a place: null when the BIR tables have nothing for it (cached as
+     * a miss), false when the partner API didn't answer properly (never cached).
+     *
      * @param  array{province: string, city: string, barangay: ?string}  $place
      */
-    private function fetchSummary(array $place): ?array
+    private function fetchSummary(array $place): array|false|null
     {
         $query = ['province' => $place['province'], 'city' => $place['city']];
         if ($place['barangay'] !== null) {
@@ -186,11 +193,14 @@ final class ZonalValueService
         if (! $response->ok()) {
             Log::warning('zonal.summary.http', ['status' => $response->status(), 'place' => $place, 'body' => mb_substr($response->body(), 0, 200)]);
 
-            return null;
+            return false;
         }
 
         $data = $response->json();
-        if (! is_array($data) || ! ($data['ok'] ?? false) || (int) ($data['count'] ?? 0) < 1) {
+        if (! is_array($data) || ! ($data['ok'] ?? false)) {
+            return false;
+        }
+        if ((int) ($data['count'] ?? 0) < 1) {
             return null;
         }
 
