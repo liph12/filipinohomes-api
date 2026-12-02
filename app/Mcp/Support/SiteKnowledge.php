@@ -728,7 +728,7 @@ final class SiteKnowledge
 
         return [
             'how' => [
-                'These tools are read-only and for admins. Agents have my_* tools (their own numbers) and team leaders team_* tools (their team\'s). No tool changes or deletes anything, runs a query or reaches a file.',
+                'These tools are for admins, and all but two only read. Agents have my_* tools (their own numbers and events) and team leaders team_* tools (their team\'s). No tool deletes anything, runs a query or reaches a file; the only changes are company events (below), when that is switched on.',
                 'fh_guide: what an admin can ask of the numbers, by topic, with example questions.',
                 'fh_metrics_catalog: the numbers FH can report, each with its id, what it counts, and the filters and splits it takes.',
                 'fh_metric: one company number for some days, optionally with the span before it.',
@@ -738,6 +738,7 @@ final class SiteKnowledge
                 'fh_traffic: website visitors and where they came from (the Audience Insights numbers).',
                 'fh_ai_visibility: how AI assistants see and send people to the website (the AI Visibility numbers).',
                 'fh_clients: the client journey, repeat inquiries and what a missed reply costs (the Client Insights numbers).',
+                'fh_events: the company events, with how many signed up and each one\'s public page. fh_create_event and fh_update_event create and edit them exactly like the dashboard\'s event form, only while event writes are switched on (FH_MCP_EVENT_WRITES on the server); Claude repeats the details first. They cannot delete an event, add photos or show who signed up.',
                 'fh_site_guide: how the website works (this guide). fh_guide says what can be asked of the numbers.',
                 'fh_find: finds an agent, listing, team or event by name and gives the link to its page. fh_today: a one-call morning check.',
                 implode(', ', $more->tools()).' open with the "'.$more->title().'" switch (System Settings > AI access: Off, Admins only or Everyone). They are not listed while it is Off. Their answers link to the page on the website.',
