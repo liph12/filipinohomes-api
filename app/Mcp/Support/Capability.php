@@ -54,12 +54,12 @@ enum Capability: string
         return match ($this) {
             self::More => 'How the website works, finding an agent, listing, team or event by name, and a one-call morning check. Every answer links to the page on the website.',
             self::Records => 'Buyer and seller leads, agents\' status, inquiries and listings, each with a link to the record, and an agent\'s own inbox, leads and listings. Contact details stay hidden. Claude only: another AI is not offered it.',
-            self::Actions => 'Preparing a change (an event, an agent\'s status, a listing\'s price) that the person confirms on the website. Nothing changes until they do.',
+            self::Actions => 'Preparing a change (an agent\'s status, an event) that the person confirms on the website, and a reply to an inquiry that the agent sends themselves. Nothing changes until they do.',
         };
     }
 
     /**
-     * The tools it opens (by name). Empty until the first one is built.
+     * The tools it opens (by name).
      *
      * @return list<string>
      */
@@ -73,6 +73,9 @@ enum Capability: string
                 'my_today', 'my_inbox', 'my_leads', 'my_listings', 'my_find_listings', 'my_market_prices',
                 'team_today', 'team_inbox', 'team_listings',
             ],
+            // What is prepared for a person to confirm on the website (an agent's status, an event), and a reply the agent sends
+            // from the inquiry's own message box.
+            self::Actions => ['fh_agent_status_prepare', 'fh_event_prepare', 'fh_actions', 'my_event_prepare', 'event_cover_upload_link', 'my_save_reply_draft', 'my_actions'],
             default => [],
         };
     }

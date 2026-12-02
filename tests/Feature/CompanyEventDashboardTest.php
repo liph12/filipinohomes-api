@@ -12,7 +12,7 @@ use Tests\TestCase;
 
 /**
  * The dashboard's event form (POST/PATCH /admin/events) after it moved onto CompanyEventWriter, the
- * path Claude's fh_create_event / fh_update_event share: same required fields, defaults, Manila wall
+ * path Claude's event tools share (EventPreparer, EventChangeAction): same required fields, defaults, Manila wall
  * clocks stored as UTC, one link per title, and the end-before-start message.
  */
 class CompanyEventDashboardTest extends TestCase

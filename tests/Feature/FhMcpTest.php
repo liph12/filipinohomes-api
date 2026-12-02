@@ -8,24 +8,21 @@ use App\Mcp\Policies\McpPolicy;
 use App\Mcp\Policies\TeamLeaderPolicy;
 use App\Mcp\Servers\FilipinoHomesServer;
 use App\Mcp\Support\Asks;
+use App\Mcp\Support\Capability;
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpKeys;
 use App\Mcp\Support\McpOutput;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Tools\Actions\ActionTool;
 use App\Mcp\Tools\Drafts\SaveListingDraft;
 use App\Mcp\Tools\FhTool;
 use App\Mcp\Tools\McpTool;
-use App\Mcp\Tools\Write\EventCoverUploadLink;
-use App\Mcp\Tools\Write\FhCreateEvent;
-use App\Mcp\Tools\Write\FhUpdateEvent;
-use App\Mcp\Tools\Write\MyCreateEvent;
-use App\Mcp\Tools\Write\MyUpdateEvent;
-use App\Models\CompanyEvent;
 use App\Models\McpKey;
+use App\Models\Setting;
 use App\Models\User;
 use App\Services\Audience\AiVisibilityService;
 use App\Services\Audience\TrafficSourceService;
-use App\Services\Events\CompanyEventWriter;
+use App\Services\McpCapabilities\CapabilitySwitch;
 use App\Services\User\ClientInsightsService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
@@ -398,7 +395,7 @@ class FhMcpTest extends TestCase
             ->assertOk()
             ->assertJsonPath('result.serverInfo.name', 'Filipino Homes');
 
-        // It can see what exists (all twenty-two read-only ones; the event writers are off), to add the connector...
+        // It can see what exists (all twenty-two read-only ones; the tools that prepare changes are off), to add the connector...
         $everything = [...self::ADMIN_TOOLS, ...self::AGENT_TOOLS, ...self::TEAM_TOOLS];
         sort($everything);
         $this->assertSame($everything, collect($this->rpc('tools/list')->assertOk()->json('result.tools'))->pluck('name')->sort()->values()->all());
@@ -763,272 +760,70 @@ class FhMcpTest extends TestCase
         $this->assertNotNull($this->rpc('tools/call', ['name' => 'my_guide', 'arguments' => (object) []], $this->adminKey)->json('error'));
     }
 
-    // ── The one exception: company events ──────────────────────────────────
+    // ── Company events: the read tools (the tools that prepare changes are EventPrepareTest's) ──────────
 
-    public function test_the_event_tools_write_and_are_off_unless_switched_on(): void
+    /** An event row, as the dashboard's form would leave it. */
+    private function makeEvent(string $title, int $createdBy, array $more = []): int
+    {
+        return DB::table('company_events')->insertGetId($more + [
+            'title' => $title, 'slug' => \Illuminate\Support\Str::slug($title), 'place' => 'Cebu', 'starts_at' => '2026-12-10 01:00:00', 'timezone' => 'Asia/Manila',
+            'status' => 'active', 'is_public' => 1, 'registration_open' => 1, 'created_by' => $createdBy, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    public function test_the_event_tools_that_save_are_off_unless_changes_is_switched_on_and_the_old_direct_writers_are_gone(): void
     {
         foreach ((new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'] as $class) {
             $readOnly = app($class)->annotations()['readOnlyHint'];
-            $this->assertSame(! in_array($class, [SaveListingDraft::class, FhCreateEvent::class, FhUpdateEvent::class, MyCreateEvent::class, MyUpdateEvent::class, EventCoverUploadLink::class], true), $readOnly, $class);
+            $this->assertSame($class !== SaveListingDraft::class && ! is_subclass_of($class, ActionTool::class), $readOnly, $class);
         }
 
-        // Off (the default): not listed, refused if named, nothing written.
-        $this->assertNotContains('fh_create_event', $this->toolsFor($this->adminKey));
-        $this->assertNotNull($this->rpc('tools/call', ['name' => 'fh_create_event', 'arguments' => (object) ['title' => 'X', 'place' => 'Y', 'starts_at' => '2026-12-05T18:00']], $this->adminKey)->json('error'));
+        // Off (the default): not listed, refused if named, nothing saved.
+        $this->assertNotContains('fh_event_prepare', $this->toolsFor($this->adminKey));
+        $this->assertNotNull($this->rpc('tools/call', ['name' => 'fh_event_prepare', 'arguments' => (object) ['title' => 'X', 'place' => 'Y', 'starts_at' => '2026-12-05T18:00']], $this->adminKey)->json('error'));
         $this->assertSame(0, DB::table('company_events')->count());
 
-        // On: listed for an admin, marked as changing data; never for an agent.
-        config(['fhmcp.event_writes' => true]);
+        // On: listed for an admin, marked as not read-only; never for an agent, who has their own.
+        Setting::set(Capability::Actions->key(), CapabilitySwitch::ON);
         $tools = collect($this->rpc('tools/list', [], $this->adminKey)->json('result.tools'))->keyBy('name');
-        $this->assertFalse($tools['fh_create_event']['annotations']['readOnlyHint']);
-        $this->assertFalse($tools['fh_create_event']['annotations']['destructiveHint']);
-        $this->assertTrue($tools['fh_update_event']['annotations']['destructiveHint'], 'an edit changes what is there');
-        $this->assertNotContains('fh_create_event', $this->toolsFor($this->a1Key), 'an agent has their own, not the admin\'s');
-        $this->assertContains('my_create_event', $this->toolsFor($this->a1Key));
-        $this->assertNotNull($this->rpc('tools/call', ['name' => 'fh_create_event', 'arguments' => (object) ['title' => 'X', 'place' => 'Y', 'starts_at' => '2026-12-05T18:00']], $this->a1Key)->json('error'));
+        $this->assertFalse($tools['fh_event_prepare']['annotations']['readOnlyHint']);
+        $this->assertFalse($tools['fh_event_prepare']['annotations']['destructiveHint']);
+        $this->assertNotContains('fh_event_prepare', $this->toolsFor($this->a1Key), 'an agent has their own, not the admin\'s');
+        $this->assertContains('my_event_prepare', $this->toolsFor($this->a1Key));
+        $this->assertNotContains('my_event_prepare', $this->toolsFor($this->adminKey));
+        $this->assertNotNull($this->rpc('tools/call', ['name' => 'fh_event_prepare', 'arguments' => (object) ['title' => 'X', 'place' => 'Y', 'starts_at' => '2026-12-05T18:00']], $this->a1Key)->json('error'));
         $this->assertSame(0, DB::table('company_events')->count());
-    }
 
-    public function test_an_admin_creates_an_event_exactly_like_the_dashboard_form(): void
-    {
-        config(['fhmcp.event_writes' => true]);
-        // Every save goes through the dashboard's writer, labelled as Claude's: that label is the activity
-        // log's "source" (auditing itself is off in the console, where tests run).
-        $sources = [];
-        $this->app->extend(CompanyEventWriter::class, function (CompanyEventWriter $real) use (&$sources) {
-            return new class($real, $sources) extends CompanyEventWriter
-            {
-                public function __construct(private CompanyEventWriter $real, private array &$sources) {}
-
-                public function create(array $input, ?int $userId, string $source): CompanyEvent
-                {
-                    $this->sources[] = $source;
-
-                    return $this->real->create($input, $userId, $source);
-                }
-            };
-        });
-
-        // Only the required fields: the form's defaults fill the rest.
-        $made = $this->tool('fh_create_event', ['title' => 'Year-end Party', 'place' => 'Radisson Blu Cebu', 'starts_at' => '2026-12-19T18:00'], $this->adminKey);
-        $this->assertFalse($made['is_error'], $made['text']);
-        $this->assertSame('2026-12-19 18:00', $made['data']['event']['starts']);
-        $this->assertTrue($made['data']['event']['shown_on_public_site'], 'reported as saved, with the form\'s default');
-        $this->assertTrue($made['data']['event']['accepting_registrations']);
-        $this->assertStringEndsWith('/events/year-end-party', $made['data']['event']['public_page']);
-
-        // No cover photo yet, and Claude cannot upload one: the answer carries the link that opens this event in the
-        // admin's dashboard at its photos. Once it has a photo, that one is the cover.
-        $madeId = $made['data']['event']['id'];
-        $this->assertFalse($made['data']['event']['has_cover_photo']);
-        $this->assertStringEndsWith("/admin/events?edit={$madeId}&photos=1", $made['data']['event']['add_cover_photo']);
-        $this->assertStringContainsString('add_cover_photo', $made['data']['event']['cover_photo']);
-        DB::table('company_event_photos')->insert(['company_event_id' => $madeId, 'image_url' => 'https://cdn.test/a.jpg', 'thumb_url' => 'https://cdn.test/a-t.jpg', 's3_key' => 'events/a.jpg', 'sort_order' => 1, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
-        $listed = collect($this->tool('fh_events', [], $this->adminKey)['data']['events'])->firstWhere('id', $madeId);
-        $this->assertTrue($listed['has_cover_photo']);
-        DB::table('company_event_photos')->delete();
-
-        $row = DB::table('company_events')->first();
-        $this->assertSame('Year-end Party', $row->title);
-        $this->assertSame('year-end-party', $row->slug);
-        $this->assertSame('2026-12-19 10:00:00', $row->starts_at, 'stored UTC, from a Manila wall clock');
-        $this->assertSame('Asia/Manila', $row->timezone);
-        $this->assertSame('active', $row->status);
-        $this->assertEquals(1, $row->is_public, 'shown on the public site, the form\'s default');
-        $this->assertEquals(1, $row->registration_open, 'accepting registrations, the form\'s default');
-        $this->assertNull($row->capacity);
-        $this->assertSame($this->id['admin'], (int) $row->created_by);
-        $this->assertSame(['claude_mcp'], $sources, 'on the activity log as coming from Claude');
-
-        // The optional fields, as the form takes them.
-        $this->tool('fh_create_event', ['title' => 'Year-end Party', 'place' => 'Online', 'starts_at' => '2026-12-20T09:00', 'ends_at' => '2026-12-20T11:30', 'description' => 'Second run', 'capacity' => 150, 'is_public' => false, 'registration_open' => false], $this->adminKey);
-        $second = DB::table('company_events')->orderByDesc('id')->first();
-        $this->assertSame('year-end-party-2', $second->slug, 'a new link, never someone else\'s');
-        $this->assertSame(150, (int) $second->capacity);
-        $this->assertEquals(0, $second->is_public);
-        $this->assertSame('2026-12-20 03:30:00', $second->ends_at);
-
-        // The form's rules: the required fields, a real time, an end after the start. Nothing is saved.
-        foreach ([
-            [['place' => 'Cebu', 'starts_at' => '2026-12-05T18:00'], 'title'],
-            [['title' => 'A', 'place' => 'Cebu', 'starts_at' => 'next friday'], 'starts'],
-            [['title' => 'A', 'place' => 'Cebu', 'starts_at' => '2026-12-05T18:00', 'ends_at' => '2026-12-05T17:00'], 'end time must be after'],
-            [['title' => 'A', 'place' => 'Cebu', 'starts_at' => '2026-12-05T18:00', 'capacity' => 0], 'capacity'],
-        ] as [$arguments, $says]) {
-            $refused = $this->tool('fh_create_event', $arguments, $this->adminKey);
-            $this->assertTrue($refused['is_error'], json_encode($arguments));
-            $this->assertStringContainsStringIgnoringCase($says, $refused['text']);
+        // The four tools that wrote an event straight away (and the flag that opened them) are replaced, not kept beside these.
+        $names = FilipinoHomesServer::toolNames();
+        foreach (['fh_create_event', 'fh_update_event', 'my_create_event', 'my_update_event'] as $old) {
+            $this->assertNotContains($old, $names);
         }
-        $this->assertSame(2, DB::table('company_events')->count());
+        $this->assertNull(config('fhmcp.event_writes'));
     }
 
-    public function test_an_admin_edits_only_what_they_name_and_cannot_delete(): void
+    public function test_an_agent_lists_only_their_own_events_and_an_admin_every_one(): void
     {
-        config(['fhmcp.event_writes' => true]);
-        $id = $this->tool('fh_create_event', ['title' => 'Open House', 'place' => 'Cebu Office', 'starts_at' => '2026-12-05T18:00', 'capacity' => 50], $this->adminKey)['data']['event']['id'];
+        $company = $this->makeEvent('Company Summit', $this->id['admin']);
+        $mine = $this->makeEvent('Open House Mandaue', $this->id['u1']);
+        DB::table('company_event_photos')->insert(['company_event_id' => $mine, 'image_url' => 'https://cdn.test/a.jpg', 'thumb_url' => 'https://cdn.test/a-t.jpg', 's3_key' => 'events/a.jpg', 'sort_order' => 1, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
 
-        $edited = $this->tool('fh_update_event', ['event_id' => $id, 'starts_at' => '2026-12-05T19:00', 'registration_open' => false, 'capacity' => null], $this->adminKey);
-        $this->assertFalse($edited['is_error'], $edited['text']);
-        $this->assertSame(['starts_at', 'registration_open', 'capacity'], $edited['data']['changed']);
-
-        $row = DB::table('company_events')->find($id);
-        $this->assertSame('Open House', $row->title, 'untouched');
-        $this->assertSame('Cebu Office', $row->place, 'untouched');
-        $this->assertSame('open-house', $row->slug, 'the link never changes');
-        $this->assertSame('2026-12-05 11:00:00', $row->starts_at);
-        $this->assertEquals(0, $row->registration_open);
-        $this->assertNull($row->capacity);
-        $this->assertEquals(1, $row->is_public);
-
-        foreach ([
-            [['event_id' => 999, 'title' => 'X'], 'no event with id'],
-            [['event_id' => $id], 'nothing to change'],
-            [['event_id' => $id, 'ends_at' => '2026-12-05T10:00'], 'end time must be after'],
-        ] as [$arguments, $says]) {
-            $refused = $this->tool('fh_update_event', $arguments, $this->adminKey);
-            $this->assertTrue($refused['is_error'], json_encode($arguments));
-            $this->assertStringContainsStringIgnoringCase($says, $refused['text']);
-        }
-
-        // A deleted event is out of reach, and no tool deletes one.
-        DB::table('company_events')->where('id', $id)->update(['status' => 'deleted']);
-        $this->assertTrue($this->tool('fh_update_event', ['event_id' => $id, 'title' => 'Back'], $this->adminKey)['is_error']);
-        $this->assertEmpty(array_filter($this->toolsFor($this->adminKey), fn (string $name) => str_contains($name, 'delete')));
-    }
-
-    public function test_an_edit_reports_the_cover_photo_once_the_event_has_one(): void
-    {
-        config(['fhmcp.event_writes' => true]);
-        $id = $this->tool('my_create_event', ['title' => 'Open House', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00'], $this->a1Key)['data']['event']['id'];
-        $this->assertFalse($this->tool('my_update_event', ['event_id' => $id, 'capacity' => 40], $this->a1Key)['data']['event']['has_cover_photo']);
-
-        // Added in the dashboard (the link's page): the first photo is the cover.
-        DB::table('company_event_photos')->insert(['company_event_id' => $id, 'image_url' => 'https://cdn.test/a.jpg', 'thumb_url' => 'https://cdn.test/a-t.jpg', 's3_key' => 'events/a.jpg', 'sort_order' => 1, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
-        $edited = $this->tool('my_update_event', ['event_id' => $id, 'capacity' => 50], $this->a1Key);
-        $this->assertFalse($edited['is_error'], $edited['text']);
-        $this->assertTrue($edited['data']['event']['has_cover_photo']);
-    }
-
-    public function test_a_cover_photo_comes_from_a_public_link_or_the_upload_link(): void
-    {
-        config(['fhmcp.event_writes' => true]);
-        \Illuminate\Support\Facades\Storage::fake('s3');
-        // The fetching itself (only public https images) is RemoteImageTest's; here, what the tools do with it.
-        $this->app->bind(\App\Services\Events\RemoteImage::class, fn () => new class extends \App\Services\Events\RemoteImage
-        {
-            public function fetch(string $url): \Illuminate\Http\UploadedFile
-            {
-                if (! str_contains($url, 'good')) {
-                    throw new \RuntimeException('That link is not a JPG, PNG or WebP image.');
-                }
-                $path = tempnam(sys_get_temp_dir(), 'evtest');
-                imagejpeg(imagecreatetruecolor(400, 300), $path);
-
-                return new \Illuminate\Http\UploadedFile($path, 'cover.jpg', 'image/jpeg', null, true);
-            }
-        });
-
-        $made = $this->tool('my_create_event', ['title' => 'Open House', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00', 'cover_photo_url' => 'https://cdn.example.com/good.jpg'], $this->a1Key);
-        $this->assertFalse($made['is_error'], $made['text']);
-        $this->assertSame('saved', $made['data']['cover_photo_from_link']);
-        $this->assertTrue($made['data']['event']['has_cover_photo']);
-        $id = $made['data']['event']['id'];
-
-        // A link that does not work: the event is saved all the same, and Claude is told why and to give the upload link.
-        $other = $this->tool('my_create_event', ['title' => 'Seminar', 'place' => 'Cebu', 'starts_at' => '2026-12-14T09:00', 'cover_photo_url' => 'https://www.facebook.com/photo/123'], $this->a1Key);
-        $this->assertFalse($other['is_error'], $other['text']);
-        $this->assertStringStartsWith('not saved: That link is not a JPG', $other['data']['cover_photo_from_link']);
-        $this->assertStringContainsString('add_cover_photo', $other['data']['cover_photo_from_link']);
-        $this->assertFalse($other['data']['event']['has_cover_photo']);
-
-        // Only an https link is taken at all; and a new photo by edit replaces the one it had (one per event).
-        $this->assertTrue($this->tool('my_update_event', ['event_id' => $id, 'cover_photo_url' => 'http://cdn.example.com/good.jpg'], $this->a1Key)['is_error']);
-        $swap = $this->tool('my_update_event', ['event_id' => $id, 'cover_photo_url' => 'https://cdn.example.com/good-2.jpg'], $this->a1Key);
-        $this->assertSame([[], 'saved'], [$swap['data']['changed'], $swap['data']['cover_photo_from_link']]);
-        $this->assertSame(1, DB::table('company_event_photos')->where('company_event_id', $id)->where('status', 'active')->count());
-        $this->assertSame(2, DB::table('company_event_photos')->where('company_event_id', $id)->count(), 'the old one is hidden, not erased');
-    }
-
-    public function test_a_photo_attached_in_the_chat_is_sent_once_to_a_one_time_address(): void
-    {
-        config(['fhmcp.event_writes' => true, 'app.url' => 'https://api.test']);
-        \Illuminate\Support\Facades\Storage::fake('s3');
-        $mine = $this->tool('my_create_event', ['title' => 'Open House', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00'], $this->a1Key)['data']['event']['id'];
-        $company = $this->tool('fh_create_event', ['title' => 'Summit', 'place' => 'Manila', 'starts_at' => '2026-12-10T09:00'], $this->adminKey)['data']['event']['id'];
-
-        // Only for an event the person may edit; the address is the API's, good for 15 minutes.
-        $this->assertTrue($this->tool('event_cover_upload_link', ['event_id' => $company], $this->a1Key)['is_error']);
-        $given = $this->tool('event_cover_upload_link', ['event_id' => $mine], $this->a1Key);
-        $this->assertFalse($given['is_error'], $given['text']);
-        $this->assertMatchesRegularExpression('#^https://api\.test/mcp/uploads/event-cover/[A-Za-z0-9]{48}$#', $given['data']['upload_url']);
-        $this->assertSame(15, $given['data']['expires_in_minutes']);
-        $this->assertStringEndsWith("/agent/events?edit={$mine}&photos=1", $given['data']['if_it_does_not_work']);
-        $path = parse_url($given['data']['upload_url'], PHP_URL_PATH);
-
-        // What the sandbox does: send the file. Saved as the event's one photo, by the person the address was made for.
-        $this->post($path, ['photo' => \Illuminate\Http\UploadedFile::fake()->image('cover.jpg', 800, 600)])->assertCreated()->assertJsonPath('saved', true);
-        $row = DB::table('company_event_photos')->where('company_event_id', $mine)->where('status', 'active')->first();
-        $this->assertNotNull($row);
-        $this->assertSame($this->id['u1'], (int) $row->created_by);
-
-        // Once only.
-        $this->post($path, ['photo' => \Illuminate\Http\UploadedFile::fake()->image('again.jpg', 800, 600)])->assertNotFound();
-
-        // Not an image: refused, and that address is spent (Claude asks for a new one).
-        $next = parse_url($this->tool('event_cover_upload_link', ['event_id' => $mine], $this->a1Key)['data']['upload_url'], PHP_URL_PATH);
-        $this->post($next, ['photo' => \Illuminate\Http\UploadedFile::fake()->create('notes.pdf', 10, 'application/pdf')])->assertStatus(422);
-        $this->post($next, ['photo' => \Illuminate\Http\UploadedFile::fake()->image('c.jpg', 800, 600)])->assertNotFound();
-
-        // A made-up or expired address does nothing.
-        $this->post('/mcp/uploads/event-cover/'.str_repeat('a', 48), ['photo' => \Illuminate\Http\UploadedFile::fake()->image('x.jpg')])->assertNotFound();
-        $late = parse_url($this->tool('event_cover_upload_link', ['event_id' => $mine], $this->a1Key)['data']['upload_url'], PHP_URL_PATH);
-        $this->travel(16)->minutes();
-        $this->post($late, ['photo' => \Illuminate\Http\UploadedFile::fake()->image('y.jpg')])->assertNotFound();
-        $this->travelBack();
-
-        // An address made while the person could edit the event is refused once they no longer can.
-        $handed = parse_url($this->tool('event_cover_upload_link', ['event_id' => $mine], $this->a1Key)['data']['upload_url'], PHP_URL_PATH);
-        DB::table('company_events')->where('id', $mine)->update(['created_by' => $this->id['u3']]);
-        $this->post($handed, ['photo' => \Illuminate\Http\UploadedFile::fake()->image('z.jpg')])->assertForbidden();
-        $this->assertSame(1, DB::table('company_event_photos')->where('company_event_id', $mine)->where('status', 'active')->count());
-
-        // Off with the switch, like the other event tools.
-        config(['fhmcp.event_writes' => false]);
-        $this->assertNotContains('event_cover_upload_link', $this->toolsFor($this->a1Key));
-    }
-
-    public function test_an_agent_creates_events_and_edits_only_their_own(): void
-    {
-        config(['fhmcp.event_writes' => true]);
-        $companyEvent = $this->tool('fh_create_event', ['title' => 'Company Summit', 'place' => 'Manila', 'starts_at' => '2026-12-10T09:00'], $this->adminKey)['data']['event']['id'];
-
-        // An agent's event: the same form and defaults, live on the public site, theirs.
-        $made = $this->tool('my_create_event', ['title' => 'Open House Mandaue', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00', 'capacity' => 30], $this->a1Key);
-        $this->assertFalse($made['is_error'], $made['text']);
-        $mine = $made['data']['event']['id'];
-        $this->assertTrue($made['data']['event']['shown_on_public_site']);
-        $this->assertSame($this->id['u1'], (int) DB::table('company_events')->where('id', $mine)->value('created_by'));
-        $this->assertStringEndsWith("/agent/events?edit={$mine}&photos=1", $made['data']['event']['add_cover_photo'], 'the cover is added in their own dashboard');
-
-        // They see and edit their own; the company's or another agent's is as good as not there.
-        $this->assertSame([$mine], array_column($this->tool('my_events', [], $this->a1Key)['data']['events'], 'id'));
-        $this->assertFalse($this->tool('my_update_event', ['event_id' => $mine, 'registration_open' => false], $this->a1Key)['is_error']);
-        $theirs = $this->tool('my_update_event', ['event_id' => $companyEvent, 'title' => 'Hijacked'], $this->a1Key);
-        $this->assertTrue($theirs['is_error']);
-        $this->assertStringContainsString('no event with id', $theirs['text']);
-        $this->assertSame('Company Summit', DB::table('company_events')->where('id', $companyEvent)->value('title'));
+        $own = $this->tool('my_events', [], $this->a1Key);
+        $this->assertSame([$mine], array_column($own['data']['events'], 'id'));
+        $this->assertTrue($own['data']['events'][0]['has_cover_photo']);
+        $this->assertStringEndsWith("/agent/events?edit={$mine}&photos=1", $own['data']['events'][0]['add_cover_photo'], 'the photo is added in their own dashboard');
         $this->assertSame([], $this->tool('my_events', [], $this->a3Key)['data']['events'], 'a3 sees none of a1\'s');
-        $this->assertTrue($this->tool('my_update_event', ['event_id' => $mine, 'title' => 'Mine now'], $this->a3Key)['is_error']);
 
-        // An admin still sees and edits every event.
-        $this->assertEqualsCanonicalizing([$companyEvent, $mine], array_column($this->tool('fh_events', [], $this->adminKey)['data']['events'], 'id'));
-        $this->assertFalse($this->tool('fh_update_event', ['event_id' => $mine, 'place' => 'Mandaue City'], $this->adminKey)['is_error']);
+        $this->assertEqualsCanonicalizing([$company, $mine], array_column($this->tool('fh_events', [], $this->adminKey)['data']['events'], 'id'));
+
+        // A deleted event is out of both lists.
+        DB::table('company_events')->where('id', $company)->update(['status' => 'deleted']);
+        $this->assertSame([$mine], array_column($this->tool('fh_events', [], $this->adminKey)['data']['events'], 'id'));
     }
 
     public function test_the_events_list_counts_sign_ups_but_never_shows_who(): void
     {
-        config(['fhmcp.event_writes' => true]);
-        $id = $this->tool('fh_create_event', ['title' => 'Seminar', 'place' => 'Davao', 'starts_at' => '2026-12-12T09:00'], $this->adminKey)['data']['event']['id'];
+        $id = $this->makeEvent('Seminar', $this->id['admin']);
         DB::table('company_event_registrations')->insert(['company_event_id' => $id, 'name' => 'Juan Dela Cruz', 'phone' => '09171234567', 'email' => 'juan@example.com', 'address' => 'Cebu City', 'created_at' => now(), 'updated_at' => now()]);
 
         $list = $this->tool('fh_events', [], $this->adminKey);
@@ -1038,28 +833,8 @@ class FhMcpTest extends TestCase
         $this->assertStringNotContainsString('Juan', $list['text']);
         $this->assertStringNotContainsString('juan@', $list['text']);
 
-        // An agent has no events tool at all.
+        // An agent has no events tool of the admin's at all.
         $this->assertNotNull($this->rpc('tools/call', ['name' => 'fh_events', 'arguments' => (object) []], $this->a1Key)->json('error'));
-    }
-
-    public function test_an_event_write_changes_only_the_event_and_its_activity_log(): void
-    {
-        config(['fhmcp.event_writes' => true]);
-        $writes = [];
-        DB::listen(function ($query) use (&$writes): void {
-            if (preg_match('/^\s*(insert|update|delete|replace)\b/i', $query->sql) === 1) {
-                $writes[] = $query->sql;
-            }
-        });
-        $before = $this->rows();
-
-        $id = $this->tool('fh_create_event', ['title' => 'Launch', 'place' => 'Cebu', 'starts_at' => '2026-12-01T10:00'], $this->adminKey)['data']['event']['id'];
-        $this->tool('fh_update_event', ['event_id' => $id, 'place' => 'Mandaue'], $this->adminKey);
-
-        foreach ($writes as $sql) {
-            $this->assertMatchesRegularExpression('/\b(company_events|audits|mcp_calls|mcp_keys)\b/', $sql, 'an event write touched something else: '.$sql);
-        }
-        $this->assertSame($before, $this->rows());
     }
 
     // ── Nothing it hands out carries a person's contact details ─────────────
@@ -1199,18 +974,6 @@ class FhMcpTest extends TestCase
                 continue;
             }
 
-            // The event writers (Tools/Write) may change something, but only by handing the form to
-            // CompanyEventWriter, the dashboard's own path (create, update, and a cover photo from a public link):
-            // take those calls out and nothing else may write.
-            if (str_starts_with($file->getRelativePathname(), 'Tools/Write/')) {
-                $this->assertMatchesRegularExpression('/CompanyEventWriter|extends (FhWriteTool|CreateEventTool|UpdateEventTool)\b/', $file->getContents(), $file->getRelativePathname());
-                $code = preg_replace('/\$this->writer\(\)->(create|update|coverFromUrl|coverUploadUrl)\(/', '', $file->getContents());
-                $this->assertDoesNotMatchRegularExpression($forbidden, $code, $file->getRelativePathname().' writes other than through CompanyEventWriter');
-                $scanned++;
-
-                continue;
-            }
-
             $scanned++;
             $this->assertDoesNotMatchRegularExpression($forbidden, $file->getContents(), $file->getRelativePathname().' has code that can write, run or reach out');
         }
@@ -1291,14 +1054,15 @@ class FhMcpTest extends TestCase
     {
         $tools = (new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'];
 
-        $this->assertCount(46, $tools);
+        $this->assertCount(48, $tools);
 
         foreach ($tools as $class) {
             $this->assertTrue(is_subclass_of($class, McpTool::class), "{$class} does not run through McpTool, so it would skip the checks every tool gets");
 
-            // A tool that writes is a decision somebody made on purpose, and is named here. See FhMcpListingDraftsTest,
-            // and the event tests below for the four that create and edit company events.
-            if (! in_array($class, [SaveListingDraft::class, FhCreateEvent::class, FhUpdateEvent::class, MyCreateEvent::class, MyUpdateEvent::class, EventCoverUploadLink::class], true)) {
+            // A tool that writes is a decision somebody made on purpose, and is named here (or is built on ActionTool: it saves a
+            // change for a person to confirm and changes nothing itself; a new event is the one it saves at once, hidden, through
+            // EventPreparer, outside this code). See FhMcpListingDraftsTest and EventPrepareTest.
+            if ($class !== SaveListingDraft::class && ! is_subclass_of($class, ActionTool::class)) {
                 $this->assertTrue(is_subclass_of($class, FhTool::class), "{$class} does not extend FhTool, so it would not be read-only by construction");
             }
         }

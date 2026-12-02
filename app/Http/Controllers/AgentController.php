@@ -13,7 +13,8 @@ use App\Models\LoginLog;
 use App\Models\TeamAgent;
 use App\Models\User;
 use App\Services\Agent\AgentCachePurger;
-use App\Services\Agent\AgentStatusEffects;
+use App\Services\Agent\AgentStatusChanger;
+use App\Services\Agent\AgentStatusRefused;
 use App\Services\AuditMailService;
 use Carbon\Carbon;
 use App\Services\Listing\PartnerFeedService;
@@ -1068,39 +1069,13 @@ class AgentController extends Controller
         $validated = $request->validate([
             'status' => 'required|in:'.implode(',', Agent::STATUSES),
         ]);
-        $old = $agent->status;
 
-        if ($validated['status'] === 'deactivated') {
-            $dormantDays = User::DORMANT_DAYS;
-            $threshold = Carbon::now()->subDays($dormantDays);
-
-            $hasUser = User::where('id', $agent->user_id)->exists();
-            $isDormant = User::where('id', $agent->user_id)->dormantSince($threshold)->exists();
-
-            if ($hasUser && ! $isDormant) {
-                return response()->json([
-                    'message' => "This agent has been active within the last {$dormantDays} days, so they can't be marked as deactivated. Use \"Inactive\" instead.",
-                ], 422);
-            }
-        }
-
-        // First-class audit: a readable summary + a distinct source so an admin
-        // status change stands out in the activity log and is separable from a
-        // generic profile edit or the dormancy auto-deactivation. The owen-it
-        // 'updated' event still records the old→new status diff in
-        // old_values/new_values; this only adds the human-readable label. No
-        // audit row is written when the status is unchanged (nothing dirty).
-        $agent->auditDescription = "Status: {$old} → {$validated['status']}";
-        $agent->auditSource = 'admin_status_dropdown';
-        $agent->update(['status' => $validated['status']]);
-
-        $statusChanged = $old !== $validated['status'];
-
-        // A status flip changes whether this agent's profile/listings are
-        // publicly visible at all (see show()) and whether they appear in the
-        // /agents directory. Only a real change purges and pings.
-        if ($statusChanged) {
-            app(AgentStatusEffects::class)->afterChange($agent);
+        // The rule (deactivation only for a dormant agent) and the change itself are AgentStatusChanger's, which a
+        // change Claude prepared and an admin confirmed runs too.
+        try {
+            app(AgentStatusChanger::class)->change($agent, $validated['status']);
+        } catch (AgentStatusRefused $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
         }
 
         return response()->json(['data' => new AgentResource($agent)]);

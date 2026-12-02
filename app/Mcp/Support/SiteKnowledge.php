@@ -704,7 +704,7 @@ final class SiteKnowledge
                 'System Settings has an "AI access (MCP)" card. Its switches are each '.$modes.': who may connect their own AI, ChatGPT\'s own switch, and Claude preparing listings. Admins also make keys for people there (a key is shown once, when it is made) and see every connection and every call an AI made.',
                 implode(' ', $switches),
                 'An admin\'s AI sees the whole company. An agent\'s sees only that agent\'s own numbers, and a team leader\'s also their team\'s. ChatGPT cannot use a key: people connect it from AI Connections.',
-                'An AI cannot change or delete anything. The one thing Claude can save is a prepared listing, which the agent finishes on the website.',
+                'An AI cannot delete anything, and cannot change anything by itself. Claude can save a prepared listing, which the agent finishes on the website, and, with the "Changes" switch on, an event saved hidden or a change that a person confirms on the website.',
             ],
             'pages' => [
                 ['AI Report', '/admin/insights-analytics/ai-report', 'the hub: the summary and the five topics'],
@@ -733,7 +733,7 @@ final class SiteKnowledge
 
         return [
             'how' => [
-                'These tools are for admins, and all but two only read. Agents have my_* tools (their own numbers and events) and team leaders team_* tools (their team\'s). No tool deletes anything, runs a query or reaches a file; the only changes are company events (below), when that is switched on.',
+                'These tools are for admins, and all but two only read. Agents have my_* tools (their own numbers and events) and team leaders team_* tools (their team\'s). No tool deletes anything, runs a query or reaches a file; the only things they save are the changes prepared under the "Changes" switch (company events below), which a person confirms on the website.',
                 'fh_guide: what an admin can ask of the numbers, by topic, with example questions.',
                 'fh_metrics_catalog: the numbers FH can report, each with its id, what it counts, and the filters and splits it takes.',
                 'fh_metric: one company number for some days, optionally with the span before it.',
@@ -743,11 +743,12 @@ final class SiteKnowledge
                 'fh_traffic: website visitors and where they came from (the Audience Insights numbers).',
                 'fh_ai_visibility: how AI assistants see and send people to the website (the AI Visibility numbers).',
                 'fh_clients: the client journey, repeat inquiries and what a missed reply costs (the Client Insights numbers).',
-                'fh_events: the company events, with how many signed up and each one\'s public page. fh_create_event and fh_update_event create and edit them exactly like the dashboard\'s event form, only while event writes are switched on (FH_MCP_EVENT_WRITES on the server); Claude repeats the details first, asks for a cover photo, takes it from a public link to the image or gives the link that opens the event in the dashboard to upload it (a photo pasted in the chat cannot be sent). They cannot delete an event or show who signed up.',
+                'fh_events: the company events, with how many signed up and each one\'s public page. With the "Changes" switch on, fh_event_prepare saves a new event hidden, with registration closed (the person adds its photo and publishes it on the Events page), or prepares a change to an event, which the person confirms on the website after seeing each field before and after; nothing changes until they do. It cannot delete an event or show who signed up.',
                 'fh_site_guide: how the website works (this guide). fh_guide says what can be asked of the numbers.',
                 'fh_find: finds an agent, listing, team or event by name and gives the link to its page. fh_today: a one-call morning check.',
                 implode(', ', $more->tools()).' open with the "'.$more->title().'" switch (System Settings > AI access: Off, Admins only or Everyone). They are not listed while it is Off. Their answers link to the page on the website.',
                 implode(', ', $records->tools()).' open with the "'.$records->title().'" switch (the same card). fh_leads lists the buyer and seller leads, newest first, with the buyer\'s grade, and opens one. fh_agents shows agents\' status, who has been away 30 or 45 days and who is waiting to be reactivated, or one agent in full. fh_inquiries lists the inquiries waiting for approval and the ones nobody has answered, and opens one thread without marking it read. fh_listings opens one listing in full, or ranks the most viewed and the most inquired. Each record has a link; a contact block says only what is on file and the best time.',
+                implode(', ', array_filter(Capability::Actions->tools(), fn (string $tool): bool => str_starts_with($tool, 'fh_'))).' open with the "'.Capability::Actions->title().'" switch (the same card). fh_agent_status_prepare only prepares: it sets one agent\'s status (active, inactive, resigned, deactivated or terminated) for an admin to confirm on the website, where the page shows the status before and after, how many public listings leave or come back and how many inquiries are still waiting for a reply, with one button. Nothing changes until the admin presses it, and it runs what the Agents page\'s own status menu runs, so deactivated is only for an agent who has been away for '.User::DORMANT_DAYS.' days. It is refused for an admin and for the admin\'s own profile. fh_actions only reads: it says whether each prepared change is still waiting for the admin, was made, was cancelled, ran out or could not be made, so that Claude can tell what happened after the admin has been to the website.',
                 'No answer shows email addresses or phone numbers.',
             ],
             'pages' => [

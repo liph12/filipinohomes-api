@@ -817,7 +817,6 @@ class AgentGuideTest extends TestCase
     public function test_the_tools_topic_says_which_tools_are_open_to_this_person_right_now_and_why_the_others_are_not(): void
     {
         $this->openTheSite();
-        config(['fhmcp.event_writes' => false]);
 
         $closed = $this->tool('my_guide', ['topic' => 'tools'], $this->agentKey)['data']['how'];
         $text = implode(' ', $closed);
@@ -825,25 +824,21 @@ class AgentGuideTest extends TestCase
         $this->assertStringContainsString('Open to you right now:', $text);
         $this->assertStringContainsString('my_metric (', $text);
         $this->assertStringContainsString('Not open to you right now:', $text);
-        $this->assertStringContainsString('my_create_event, my_update_event need event writes switched on for the server', $text);
+        $this->assertStringContainsString('my_event_prepare, my_save_reply_draft, my_actions need the "'.Capability::Actions->title().'" switch set to Everyone (Claude only)', $text);
         $this->assertStringContainsString('save_listing_draft, my_listing_drafts need the "Claude prepares listings" switch set to Everyone (Claude only)', $text);
         $this->assertMatchesRegularExpression('/Open to you right now:[^.]*my_guide/', $text);
-        $this->assertDoesNotMatchRegularExpression('/Open to you right now:[^;]*my_create_event/', $text);
+        $this->assertDoesNotMatchRegularExpression('/Open to you right now:[^.]*my_event_prepare/', $text);
 
         // The switches move the answer, and the tool list agrees with it (the draft tools build their schema from tables
         // this fixture does not have, so for them the answer alone is checked).
-        config(['fhmcp.event_writes' => true]);
+        CapabilitySwitch::set(Capability::Actions, CapabilitySwitch::ON);
 
         $open = implode(' ', $this->tool('my_guide', ['topic' => 'tools'], $this->agentKey)['data']['how']);
         $listed = $this->toolsFor($this->agentKey);
 
-        $this->assertStringContainsString('my_create_event (', $open);
-        $this->assertStringContainsString('my_update_event (', $open);
+        $this->assertStringContainsString('my_event_prepare (', $open);
         $this->assertStringContainsString('save_listing_draft, my_listing_drafts need the "Claude prepares listings" switch', $open);
-
-        foreach (['my_create_event', 'my_update_event'] as $name) {
-            $this->assertContains($name, $listed);
-        }
+        $this->assertContains('my_event_prepare', $listed);
 
         DraftSwitch::set(DraftSwitch::ON);
 
@@ -851,7 +846,7 @@ class AgentGuideTest extends TestCase
 
         $this->assertStringContainsString('save_listing_draft (', $open);
         $this->assertStringContainsString('my_listing_drafts (', $open);
-        $this->assertStringNotContainsString('need event writes', $open);
+        $this->assertStringNotContainsString('my_event_prepare need', $open);
         $this->assertStringNotContainsString('need the "Claude prepares listings"', $open);
     }
 
@@ -897,7 +892,7 @@ class AgentGuideTest extends TestCase
     public function test_every_tool_named_in_any_topic_is_a_tool_the_server_has(): void
     {
         $this->openTheSite();
-        config(['fhmcp.event_writes' => true]);
+        CapabilitySwitch::set(Capability::Actions, CapabilitySwitch::ON);
         DraftSwitch::set(DraftSwitch::ON);
         $server = FilipinoHomesServer::toolNames();
 

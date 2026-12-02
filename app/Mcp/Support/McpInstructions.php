@@ -55,14 +55,24 @@ final class McpInstructions
         Your team: team_today is the morning brief for the team, team_inbox the team's inquiries that need a reply, and team_listings the team's listings that need attention, each with the member it belongs to.
         TEXT;
 
-    /** Company events, when config('fhmcp.event_writes') is on: an admin's tools edit any event. */
+    /** The rules of every change that is prepared, while the "Changes" switch lets an admin in. */
+    private const CHANGES_ADMIN = <<<'TEXT'
+        Changes: fh_agent_status_prepare sets an agent's status (active, inactive, resigned, deactivated or terminated), one agent at a time, only when the admin asks for it (fh_find gives the agent's id). It is refused for an admin, for the admin's own profile, and for deactivated unless the agent has been away for 45 days (use inactive then). Nothing you prepare changes anything. The admin opens the link from the answer, reads what will happen on the Filipino Homes website, and presses the button there. Give them the link and say what it will do; never say it was done. When they come back and say they confirmed it, or ask what happened, call fh_actions and say only what it says: a change is made only when its status is done, waiting means they have not pressed the button yet. Never ask for a confirmation in the chat: the button is on the website.
+        TEXT;
+
+    /** The same for an agent or a team leader. */
+    private const CHANGES_OWN = <<<'TEXT'
+        Changes: my_save_reply_draft saves a reply you wrote for one of the agent's own inquiries (the chat_id from my_inbox) as a draft: you cannot send it. The agent opens the link, reads and edits the reply in the inquiry's message box, and presses Send on the website. Nothing you prepare changes anything or reaches a client by itself: give the person the link, say what it will do, and never say a reply was sent or a change was made. When they come back and say it is done, or ask what happened, call my_actions and say only what it says: a change is made only when its status is done, and a reply draft is done once the agent has sent it. Never ask for a confirmation in the chat: the button is on the website.
+        TEXT;
+
+    /** Company events, while the "Changes" switch lets this person in: an admin's tool is for any event. */
     private const EVENTS_ADMIN = <<<'TEXT'
-        Company events: you can create and edit company events exactly like the dashboard's event form: fh_create_event and fh_update_event, for any event (fh_events lists them, with their ids). Before you create or change one, repeat the details back to the person and wait for their OK. Times are Manila wall clocks. Ask for a cover photo too (an event has one photo, its cover), and tell the person it can be done either way: they send a public link to the image and you pass it as cover_photo_url, or they click the add_cover_photo link from the answer, which opens the event in their dashboard to upload the photo from their device. If they attach the photo here and you can run code, call event_cover_upload_link and send the file to the address it gives from your sandbox; if you cannot run code, find the file or reach the address, give them the add_cover_photo link instead. If the answer says the photo from the link was not saved, say why and give the add_cover_photo link. You cannot delete an event or see who signed up: those are done in the dashboard's Events page.
+        Company events: fh_events lists them (with their ids). fh_event_prepare either saves a NEW event (leave event_id out) or prepares a change to an existing one (give its event_id, and only the fields to change). A new event is saved at once, but it is hidden from the public site and closed to registrations: the person adds its photo (an event has one, its cover) and publishes it on the website, with the link from the answer. A change is only prepared: nothing changes until the person opens the link from the answer and presses the button on the Filipino Homes website, so never say an event was changed until they have confirmed it. Before you save or prepare anything, repeat the details back and wait for the person's OK. Times are wall clocks, YYYY-MM-DDTHH:MM, in Manila time unless the event has another time zone. The cover photo of an event that is still hidden (one you just saved): if the person attached the photo here and you can run code, call event_cover_upload_link with the event's id and send the file to the address it gives from your sandbox; if you cannot run code, find the file or reach the address, give them the link from the answer, where they add the photo. The photo of a public event, and any photo you only have a link to, is added or changed by the person in the event's editor: the server never fetches an image from a link. You cannot delete an event, change the photo of a public one or see who signed up: those are done on the dashboard's Events page.
         TEXT;
 
     /** Company events for an agent or a team leader: their own only. */
     private const EVENTS_OWN = <<<'TEXT'
-        Your events: you can create company events and edit the ones this person created, exactly like the dashboard's event form: my_create_event and my_update_event (my_events lists theirs, with their ids). They go live on the public site as the form does. Before you create or change one, repeat the details back to the person and wait for their OK. Times are Manila wall clocks. Ask for a cover photo too (an event has one photo, its cover), and tell the person it can be done either way: they send a public link to the image and you pass it as cover_photo_url, or they click the add_cover_photo link from the answer, which opens the event in their dashboard to upload the photo from their device. If they attach the photo here and you can run code, call event_cover_upload_link and send the file to the address it gives from your sandbox; if you cannot run code, find the file or reach the address, give them the add_cover_photo link instead. If the answer says the photo from the link was not saved, say why and give the add_cover_photo link. You cannot edit anyone else's event, delete one or see who signed up: sign-ups are in the dashboard's Events page.
+        Your events: my_events lists the events this person created (with their ids). my_event_prepare either saves a NEW event (leave event_id out) or prepares a change to one of theirs (give its event_id, and only the fields to change). A new event is saved at once, but it is hidden from the public site and closed to registrations: the person adds its photo (an event has one, its cover) and publishes it on the website, with the link from the answer. A change is only prepared: nothing changes until the person opens the link from the answer and presses the button on the Filipino Homes website, so never say an event was changed until they have confirmed it. Before you save or prepare anything, repeat the details back and wait for the person's OK. Times are wall clocks, YYYY-MM-DDTHH:MM, in Manila time unless the event has another time zone. The cover photo of an event that is still hidden (one you just saved): if the person attached the photo here and you can run code, call event_cover_upload_link with the event's id and send the file to the address it gives from your sandbox; if you cannot run code, find the file or reach the address, give them the link from the answer, where they add the photo. The photo of a public event, and any photo you only have a link to, is added or changed by the person in the event's editor: the server never fetches an image from a link. You cannot change anyone else's event, delete one, change the photo of a public one or see who signed up: sign-ups are on the dashboard's Events page.
         TEXT;
 
     /** The records paragraph for a role whose "Leads and inquiries" switch is open: the admin's, or the agent's own (and a team leader's team). */
@@ -91,16 +101,16 @@ final class McpInstructions
         // The admin's extra tools (Capability::More) are told of only to an admin they are open to.
         $more = $role === McpRole::Admin && CapabilitySwitch::allows(Capability::More, $role) ? "\n\n".self::MORE : '';
         $more .= self::recordsFor($role);
-        // The event tools, while config('fhmcp.event_writes') is on (FhWriteTool::open()).
-        $events = (bool) config('fhmcp.event_writes')
-            ? "\n\n".($role === McpRole::Admin ? self::EVENTS_ADMIN : self::EVENTS_OWN)
+        // The event tool, while the Changes switch lets this person in (ActionTool::open()).
+        $events = CapabilitySwitch::allows(Capability::Actions, $role)
+            ? "\n\n".($role === McpRole::Admin ? self::CHANGES_ADMIN : self::CHANGES_OWN)."\n\n".($role === McpRole::Admin ? self::EVENTS_ADMIN : self::EVENTS_OWN)
             : '';
-        $eventsNote = $events === '' ? '' : ' Company events are the other exception (below).';
+        $eventsNote = $events === '' ? '' : ' What you prepare under Changes (below) is the other exception: it waits for the person to confirm it on the website, or is a draft the agent sends.';
 
         if (! DraftOwner::mayPrepare($user, $role)) {
             $text = $events === '' ? self::BASE : str_replace(
                 'What you cannot do: change, create, delete, send or approve anything.',
-                'What you cannot do: change, create, delete, send or approve anything, except company events (below).',
+                'What you cannot do: change, create, delete, send or approve anything, except what is described below under Changes: it waits for the person to confirm it on the website, a new event is saved hidden, and a reply is a draft the agent sends.',
                 self::BASE,
             );
 

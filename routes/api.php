@@ -575,6 +575,16 @@ Route::middleware('strip.tags')->group(function () {
             Route::get('/listing-drafts/{id}', [\App\Http\Controllers\ListingDraftController::class, 'show'])->where('id', '[A-Za-z]{32}');
             Route::delete('/listing-drafts/{id}', [\App\Http\Controllers\ListingDraftController::class, 'destroy'])->where('id', '[A-Za-z]{32}');
 
+            // The changes Claude prepared for this person to confirm on the website (docs/mcp.md, "Changes"). Never a
+            // 401 for one that is missing, over or not theirs to confirm: the website signs a person out on one.
+            Route::prefix('mcp/actions')->group(function () {
+                Route::get('/', [\App\Http\Controllers\Mcp\ActionController::class, 'index']);
+                Route::get('/{id}', [\App\Http\Controllers\Mcp\ActionController::class, 'show'])->where('id', '[A-Za-z0-9]{32}');
+                Route::post('/{id}/confirm', [\App\Http\Controllers\Mcp\ActionController::class, 'confirm'])->where('id', '[A-Za-z0-9]{32}')->middleware('throttle:10,1,mcp-action-confirm');
+                Route::post('/{id}/decline', [\App\Http\Controllers\Mcp\ActionController::class, 'decline'])->where('id', '[A-Za-z0-9]{32}')->middleware('throttle:20,1,mcp-action-decline');
+                Route::post('/{id}/used', [\App\Http\Controllers\Mcp\ActionController::class, 'used'])->where('id', '[A-Za-z0-9]{32}')->middleware('throttle:30,1,mcp-action-used');
+            });
+
             Route::prefix('mcp/connect')->group(function () {
                 Route::get('/status', [\App\Http\Controllers\Mcp\ConnectController::class, 'status']);
                 Route::get('/requests/{handle}', [\App\Http\Controllers\Mcp\ConnectController::class, 'describe'])->where('handle', '[A-Za-z0-9]{43}');

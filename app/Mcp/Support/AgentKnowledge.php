@@ -88,8 +88,9 @@ final class AgentKnowledge
         'my_metric_records' => ['agent', 'the records behind a number, a page at a time'],
         'my_lookup' => ['agent', 'the id of a place, project or property type from part of its name'],
         'my_events' => ['agent', 'the events you created'],
-        'my_create_event' => ['agent', 'create an event, like the Events page'],
-        'my_update_event' => ['agent', 'change one of your events'],
+        'my_event_prepare' => ['agent', 'save a new event hidden, or prepare a change to one of yours that you confirm on the website'],
+        'my_save_reply_draft' => ['agent', 'a reply to one of your inquiries, saved as a draft you read, edit and send on the website'],
+        'my_actions' => ['agent', 'what became of the changes and reply drafts prepared for you: waiting, made, cancelled or run out'],
         'save_listing_draft' => ['agent', 'prepare a listing from a flyer or description, to finish on the website'],
         'my_listing_drafts' => ['agent', 'your prepared listings and what each still needs'],
         'my_inbox' => ['agent', 'what needs a reply, what is unread, and one thread'],
@@ -405,6 +406,7 @@ final class AgentKnowledge
                 'When the Inquiry FH Assistant is on, it posts a first reply right after approval. If you have not answered after '.$assistant.' minutes (the default), it gives the client the office number, in office hours only.',
                 $leader ? 'As a team leader you also approve your members\' pending inquiries, in Team Inquiries (see team).' : null,
                 self::line('my_inbox', 'my_inbox lists what needs a reply and what is unread, and opens one thread without marking it read.'),
+                self::line('my_save_reply_draft', 'my_save_reply_draft saves a reply Claude wrote for one of your inquiries as a draft. It is not sent: you open the link, the reply is in the message box of that inquiry, and you read it, edit it and press Send on the website.'),
             ],
             'pages' => [
                 ['My Inquiries', '/agent/listing-inquiries', 'clients\' inquiries on your listings', ['tab' => 'inquiries', 'scope' => 'mine']],
@@ -495,7 +497,7 @@ final class AgentKnowledge
                 'An event card has: who signed up (a list, a CSV and a printable attendance sheet), a QR code for the public page, a raffle drawn from the people who signed up, and edit. An admin deletes an event; you do not.',
                 'The raffle is not saved: its winners are gone when the window closes. A cover photo can be a JPEG, PNG or WebP of up to 15 MB.',
                 self::line('my_events', 'my_events lists your events with when and where, whether they are public, seats and how many signed up (not who).'),
-                self::line('my_create_event', 'my_create_event and my_update_event create and edit your events like the Events page, only while event writes are switched on for the server; Claude repeats the details first and asks for a cover photo.'),
+                self::line('my_event_prepare', 'my_event_prepare saves a new event hidden, with registration closed, and prepares a change to one of your events: a new event is saved at once, but you add its photo and publish it on the Events page, and a change waits for you to open the link and press the button on the website, where you see each field before and after. Claude repeats the details first, and nothing changes until you confirm.'),
             ],
             'pages' => [
                 ['Events', '/agent/events', 'create and edit your events; sign-ups, QR code, raffle'],
@@ -503,7 +505,7 @@ final class AgentKnowledge
             ],
             'ask' => [
                 ['What events do I have coming up?', 'my_events'],
-                ['Create an event: Open House at Mandaue, Dec 13 2026, 9am to 4pm.', 'my_create_event'],
+                ['Save an event: Open House at Mandaue, Dec 13 2026, 9am to 4pm.', 'my_event_prepare'],
             ],
             'see_also' => ['resources', 'overview'],
         ];
@@ -588,8 +590,8 @@ final class AgentKnowledge
                 'What Claude can do for you is in your tools (see tools): '.($leader ? 'the my_ ones are your own work, the team_ ones your team\'s' : 'the my_ ones are your own work').'. It can read your numbers, and your records: your inbox, your leads and your listings.',
                 'The records open with the "'.$records->title().'" switch, which an admin sets in System Settings > AI access; for an agent or a team leader it has to be set to '.self::EVERYONE.'. They are Claude\'s alone: another AI is not offered them. A record comes with a link to its page on the website, and never with a phone number or an email address.',
                 'Claude can prepare a listing from a flyer or a description. It is not a listing: only you see it, and you finish it on the website (photos, ATS file, map pin) and press Create. That is the "'.self::PREPARES.'" switch.',
-                'When event writes are switched on for the server, Claude can create your events and edit the ones you made.',
-                'Everything else Claude only reads. It cannot publish a listing, change or delete one, reply to a client, or show anyone\'s phone number or email address.',
+                'With the "'.Capability::Actions->title().'" switch on (an admin sets it, and for an agent or a team leader it has to be set to '.self::EVERYONE.'), Claude can save a new event for you hidden, with registration closed (you add the photo and publish it on the website), and prepare a change to one of your events, which waits for you to open the link and press the button on the website. It can also write a reply to one of your inquiries as a draft: you open the link, read it in the inquiry\'s message box, edit it and press Send yourself. my_actions tells Claude what became of them.',
+                'Everything else Claude only reads. It cannot publish a listing, change or delete one, send a reply to a client by itself, or show anyone\'s phone number or email address.',
             ],
             'pages' => [
                 ['AI page', '/agent/ai-connections', 'connect Claude, and your prepared listings'],
@@ -627,7 +629,7 @@ final class AgentKnowledge
             'how' => [
                 $open === [] ? 'No tool is open to you right now.' : 'Open to you right now: '.implode('; ', $open).'.',
                 $not === [] ? null : 'Not open to you right now: '.implode('; ', $not).'.',
-                'They only read, except the prepared listing (it saves a listing only you can see) and your own events when event writes are on. None shows a phone number or an email address: a record has a link to its page on the website.',
+                'They only read, except the prepared listing (it saves a listing only you can see), my_event_prepare, which saves a new event hidden and prepares a change to one of your events for you to confirm on the website, and my_save_reply_draft, which keeps a reply for you to read, edit and send yourself. my_actions reads what became of them. None shows a phone number or an email address: a record has a link to its page on the website.',
             ],
             'pages' => [
                 ['AI page', '/agent/ai-connections', 'connect Claude, and your prepared listings'],
@@ -753,7 +755,6 @@ final class AgentKnowledge
 
         return match ($name) {
             'save_listing_draft', 'my_listing_drafts' => 'the "'.self::PREPARES.'" switch set to '.self::EVERYONE.' (Claude only)',
-            'my_create_event', 'my_update_event' => 'event writes switched on for the server',
             default => 'a switch an admin has not turned on for you',
         };
     }

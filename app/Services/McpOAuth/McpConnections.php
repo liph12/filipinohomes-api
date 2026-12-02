@@ -4,6 +4,7 @@ namespace App\Services\McpOAuth;
 
 use App\Models\McpConnection;
 use App\Models\User;
+use App\Services\AiActions\PendingActions;
 use App\Services\ExpoPushService;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -42,6 +43,12 @@ final class McpConnections
 
         $connection->forceFill(['revoked_at' => now(), 'revoked_by' => $by?->id, 'revoked_reason' => $reason])->save();
         Log::info('fhmcp.connection.ended', ['connection' => $connection->id, 'user' => $connection->user_id, 'reason' => $reason, 'by' => $by?->id]);
+
+        // What the AI prepared through it and nobody has confirmed is not left waiting, unless the person has only signed in again from the
+        // same app (the connection was replaced by a newer one, and what it prepared is still theirs to confirm).
+        if ($reason !== self::REPLACED) {
+            PendingActions::cancelPreparedThrough(connectionId: (int) $connection->id);
+        }
     }
 
     /** Ends every connection the person still has. Never the reason what called it fails (the sign-out itself has already happened). */

@@ -5,6 +5,12 @@ namespace App\Mcp\Servers;
 use App\Mcp\Support\McpInstructions;
 use App\Mcp\Support\McpUrl;
 use App\Mcp\Support\RecordedCallTool;
+use App\Mcp\Tools\Actions\FhActions;
+use App\Mcp\Tools\Actions\FhAgentStatusPrepare;
+use App\Mcp\Tools\Actions\FhEventPrepare;
+use App\Mcp\Tools\Actions\MyActions;
+use App\Mcp\Tools\Actions\MyEventPrepare;
+use App\Mcp\Tools\Actions\MySaveReplyDraft;
 use App\Mcp\Tools\Admin\FhAgents;
 use App\Mcp\Tools\Admin\FhAiVisibility;
 use App\Mcp\Tools\Admin\FhClients;
@@ -46,11 +52,7 @@ use App\Mcp\Tools\TeamLeader\TeamMetricRecords;
 use App\Mcp\Tools\TeamLeader\TeamMetricsCatalog;
 use App\Mcp\Tools\TeamLeader\TeamRoster;
 use App\Mcp\Tools\TeamLeader\TeamToday;
-use App\Mcp\Tools\Write\EventCoverUploadLink;
-use App\Mcp\Tools\Write\FhCreateEvent;
-use App\Mcp\Tools\Write\FhUpdateEvent;
-use App\Mcp\Tools\Write\MyCreateEvent;
-use App\Mcp\Tools\Write\MyUpdateEvent;
+use App\Mcp\Tools\Actions\EventCoverUploadLink;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Laravel\Mcp\Schema\Icon;
@@ -90,18 +92,19 @@ use ReflectionClass;
  * writes, and my_listing_drafts, which reads. A prepared listing is not a listing:
  * nothing public shows it, and the agent publishes it on the website.
  *
- * And four that create and edit company events, exactly like the dashboard's event
- * form (CompanyEventWriter), off unless config('fhmcp.event_writes') is on:
- * fh_create_event / fh_update_event (an admin, any event) and my_create_event /
- * my_update_event (an agent or team leader, only the events they created). They
- * cannot delete an event, add photos or see who signed up (Tools/Write).
+ * And two for company events, behind the "Changes" switch (Capability::Actions), built on ActionTool:
+ * fh_event_prepare (an admin, any event) and my_event_prepare (an agent or team leader, only the events
+ * they created). A new event is saved at once but hidden and closed to registrations; a change to an
+ * event that exists is only prepared, and the person confirms it on the website, where the dashboard's
+ * own form service (CompanyEventWriter) makes it. They cannot delete an event or see who signed up
+ * (Tools/Actions, Services/AiActions/EventPreparer).
  *
  * What is NOT here is the point. There is no tool that publishes, deletes, sends
  * or runs anything, no way to reach the database, a file or a server, and no
  * generic "run this" tool to add one through. A request to delete the tables has
  * nothing to call. Adding a tool is a code change that has to pass
  * tests/Feature/FhMcpTest (which reads the tools' code for anything that writes,
- * and lists the five that may write by name). See docs/mcp.md.
+ * and lists the ones that may save something by name, or build them on ActionTool). See docs/mcp.md.
  */
 #[Name('Filipino Homes')]
 #[Version('1.0.0')]
@@ -131,10 +134,9 @@ class FilipinoHomesServer extends Server
         FhAgents::class,
         FhInquiries::class,
         FhEvents::class,
-        // Company events, created and edited like the dashboard's form; only while config('fhmcp.event_writes') is on.
-        FhCreateEvent::class,
-        FhUpdateEvent::class,
-        // A one-time address for an event's cover photo, for a photo attached in the chat (Claude's sandbox sends it).
+        // Company events for an admin: a new one saved hidden, or a change prepared for the person to confirm; behind the Changes switch (Capability::Actions).
+        FhEventPrepare::class,
+        // A one-time address for the cover photo of an event that is still hidden, for a photo attached in the chat (Claude's sandbox sends it).
         EventCoverUploadLink::class,
         MyMetricsCatalog::class,
         MyMetric::class,
@@ -145,9 +147,8 @@ class FilipinoHomesServer extends Server
         MyEvents::class,
         // An agent's (and a team leader's) own listings that need attention; behind the Leads and inquiries switch (Capability::Records).
         MyListings::class,
-        // An agent's (and a team leader's) own events; only while config('fhmcp.event_writes') is on.
-        MyCreateEvent::class,
-        MyUpdateEvent::class,
+        // An agent's (and a team leader's) own events, the same two things; behind the Changes switch (Capability::Actions).
+        MyEventPrepare::class,
         TeamRoster::class,
         TeamMetricsCatalog::class,
         TeamMetric::class,
@@ -171,6 +172,11 @@ class FilipinoHomesServer extends Server
         MyLeads::class,
         MyToday::class,
         TeamToday::class,
+        // Behind the "Changes" switch (Capability::Actions): prepared for a person to confirm on the website, or (a reply) sent by the agent.
+        FhActions::class,
+        MyActions::class,
+        FhAgentStatusPrepare::class,
+        MySaveReplyDraft::class,
     ];
 
     /** @var list<string>|null */

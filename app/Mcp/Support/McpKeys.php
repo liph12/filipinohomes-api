@@ -4,6 +4,7 @@ namespace App\Mcp\Support;
 
 use App\Models\McpKey;
 use App\Models\User;
+use App\Services\AiActions\PendingActions;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -99,6 +100,8 @@ final class McpKeys
     {
         if ($key->revoked_at === null) {
             $key->forceFill(['revoked_at' => now()] + ($by === null ? [] : ['revoked_by' => $by->id]))->save();
+            // What it prepared and nobody has confirmed is not left waiting for a button.
+            PendingActions::cancelPreparedThrough(keyId: (int) $key->id);
         }
     }
 }

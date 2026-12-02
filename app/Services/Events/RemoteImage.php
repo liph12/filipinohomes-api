@@ -12,7 +12,7 @@ use RuntimeException;
 use Throwable;
 
 /**
- * An image fetched from a link someone gave (Claude's cover_photo_url), as an upload the event photo pipeline takes.
+ * An image fetched from a link someone gave (Claude's cover_photo_link), as an upload the event photo pipeline takes.
  *
  * A link from outside is a request the server makes on someone's say-so, so it is held to the narrowest thing that
  * works for "a photo that is online":

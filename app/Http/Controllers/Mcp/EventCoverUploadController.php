@@ -48,7 +48,8 @@ class EventCoverUploadController extends Controller
 
         // Checked again now, not only when the address was made: an agent switched off, or no longer the event's
         // owner, cannot use an address made earlier.
-        if ($event === null || $role === null || ($role !== McpRole::Admin && (int) $event->created_by !== (int) $user->id)) {
+        // And the event has to be hidden still: a photo on a public event is a change people see, made on the website.
+        if ($event === null || $role === null || $event->is_public || ($role !== McpRole::Admin && (int) $event->created_by !== (int) $user->id)) {
             return response()->json(['message' => 'This upload address is no longer valid for that event.'], 403);
         }
 

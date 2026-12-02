@@ -54,11 +54,6 @@ return [
     // default: a key-less request is a plain 401.
     'open_handshake' => (bool) env('FH_MCP_OPEN_HANDSHAKE', false),
 
-    // The one thing Claude may change: an admin creating and editing company events
-    // (fh_create_event, fh_update_event — the dashboard's event form). Off by default: while it is
-    // off the two tools are not listed and refuse if named, and the server is wholly read-only.
-    'event_writes' => (bool) env('FH_MCP_EVENT_WRITES', false),
-
     // Where a one-time cover photo upload address points (POST /mcp/uploads/event-cover/{token}): the API itself, not
     // the website, so a large photo does not pass through the website's request limits. APP_URL unless set.
     'upload_url' => env('FH_MCP_UPLOAD_URL'),
@@ -101,6 +96,17 @@ return [
         'more' => env('FH_MCP_CAP_MORE', 'off'),
         'records' => env('FH_MCP_CAP_RECORDS', 'off'),
         'actions' => env('FH_MCP_CAP_ACTIONS', 'off'),
+    ],
+
+    // Changes the AI prepares for a person to confirm on the website (docs/mcp.md, "Changes").
+    'actions' => [
+        // How long a prepared change waits for its person, and how many may wait at once.
+        'expires_hours' => (int) env('FH_MCP_ACTION_EXPIRES_HOURS', 24),
+        'waiting_max' => (int) env('FH_MCP_ACTION_WAITING_MAX', 10),
+        // Reply drafts one person may have prepared in a day.
+        'reply_drafts_per_day' => (int) env('FH_MCP_REPLY_DRAFTS_PER_DAY', 30),
+        // New events (saved hidden) one person may save from here in a rolling 24 hours.
+        'event_saves_per_day' => (int) env('FH_MCP_EVENT_SAVES_PER_DAY', 10),
     ],
 
     // How many days what the server was asked stays on record (the activity list), before fhmcp:prune deletes it.

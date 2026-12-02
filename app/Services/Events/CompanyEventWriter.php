@@ -11,13 +11,14 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
 /**
  * Creating and editing a company event, in one place for the dashboard's event manager
- * (CompanyEventController) and Claude (the MCP's fh_create_event / fh_update_event), so both take the
- * same fields, the same rules and the same defaults and leave the same row behind.
+ * (CompanyEventController) and for what Claude prepares for a person (AiActions\EventPreparer, Kinds\EventChangeAction),
+ * so both take the same fields, the same rules and the same defaults and leave the same row behind.
  *
  * The form: title, place and start (a wall clock, Y-m-dTH:i, in the event's timezone — Asia/Manila
  * unless said) are required to create; end, description, "show on the public site" (default on),
@@ -64,7 +65,7 @@ class CompanyEventWriter
         ]));
         $event->auditSource = $source;
         $event->save();
-        $this->purger->purgeCompanyEvents($event->slug);
+        $this->refreshPublicPages($event);
 
         return $event;
     }
@@ -79,13 +80,13 @@ class CompanyEventWriter
         $event->fill($this->prepare($input, creating: false, event: $event));
         $event->auditSource = $source;
         $event->save();
-        $this->purger->purgeCompanyEvents($event->slug);
+        $this->refreshPublicPages($event);
 
         return $event;
     }
 
     /**
-     * The event's cover photo from a public link to the image (Claude's cover_photo_url): fetched under RemoteImage's
+     * The event's cover photo from a public link to the image (Claude's cover_photo_link): fetched under RemoteImage's
      * rules, then checked and stored exactly like a dashboard upload, replacing the photo the event had (one per event).
      *
      * @throws RuntimeException with a message that can be told to the person; the event is left as it was
@@ -110,7 +111,7 @@ class CompanyEventWriter
     public function coverFromUpload(CompanyEvent $event, UploadedFile $file, ?int $userId): CompanyEventPhoto
     {
         $photo = $this->photos->store($event, $file, $userId);
-        $this->purger->purgeCompanyEvents($event->slug);
+        $this->refreshPublicPages($event);
 
         return $photo;
     }
@@ -154,6 +155,17 @@ class CompanyEventWriter
     private static function uploadKey(string $token): string
     {
         return 'events:cover-upload:'.hash('sha256', $token);
+    }
+
+    /**
+     * Refreshes the public events pages. Inside a transaction (a prepared change that the person confirmed is made in one) it
+     * waits for the commit, so the site never reads the row as it was; outside one, as on the dashboard, it is at once.
+     */
+    private function refreshPublicPages(CompanyEvent $event): void
+    {
+        $slug = $event->slug;
+
+        DB::afterCommit(fn () => $this->purger->purgeCompanyEvents($slug));
     }
 
     /**

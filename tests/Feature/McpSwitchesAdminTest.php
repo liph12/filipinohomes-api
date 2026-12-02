@@ -114,8 +114,12 @@ class McpSwitchesAdminTest extends TestCase
 
         $rows = $this->getJson('/api/admin/mcp-capabilities')->assertOk()->json('data');
 
-        // Only what has a tool built on it: changes is not listed until it has one.
-        $this->assertSame(['more', 'records'], array_column($rows, 'key'));
+        // Each capability that has a tool built on it (all three do now).
+        $this->assertSame(['more', 'records', 'actions'], array_column($rows, 'key'));
+        $this->assertSame('Changes', $rows[2]['title']);
+        $this->assertSame(Capability::Actions->tools(), $rows[2]['tools']);
+        $this->assertSame('off', $rows[2]['mode']);
+        $this->assertSame(0, $rows[2]['calls_7d']);
         $this->assertSame('Leads and inquiries', $rows[1]['title']);
         $this->assertSame(Capability::Records->tools(), $rows[1]['tools']);
         $this->assertContains('my_inbox', $rows[1]['tools']);
@@ -127,6 +131,9 @@ class McpSwitchesAdminTest extends TestCase
         $this->assertSame(['fh_site_guide', 'fh_find', 'fh_today'], $rows[0]['tools']);
         $this->assertSame(1, $rows[0]['calls_7d'], 'only its own tools, only the last seven days, and not a call to a tool that was not offered');
         $this->assertNotSame('', $rows[0]['summary']);
+        $this->assertSame(Capability::Actions->tools(), $rows[2]['tools']);
+        $this->assertContains('fh_agent_status_prepare', $rows[2]['tools']);
+        $this->assertSame('off', $rows[2]['mode']);
     }
 
     public function test_an_admin_moves_a_switch_and_it_is_on_record_once_per_move(): void
@@ -149,17 +156,17 @@ class McpSwitchesAdminTest extends TestCase
         $this->assertStringContainsString('from Admins only to Everyone', (string) $rows[1]->description);
     }
 
-    public function test_an_unknown_capability_one_with_no_tool_yet_and_a_mode_nobody_knows_are_refused(): void
+    public function test_an_unknown_capability_and_a_mode_nobody_knows_are_refused(): void
     {
         $this->as($this->id['admin']);
 
         $this->putJson('/api/admin/mcp-capabilities/nonsense', ['mode' => 'on'])->assertNotFound();
-        $this->putJson('/api/admin/mcp-capabilities/actions', ['mode' => 'on'])->assertNotFound();
         $this->putJson('/api/admin/mcp-capabilities/more', ['mode' => 'everybody'])->assertUnprocessable();
         $this->putJson('/api/admin/mcp-capabilities/more', [])->assertUnprocessable();
 
         $this->assertSame('off', CapabilitySwitch::mode(Capability::More));
         $this->assertSame('off', CapabilitySwitch::mode(Capability::Records));
+        $this->assertSame('off', CapabilitySwitch::mode(Capability::Actions));
         $this->assertSame([], $this->audits());
     }
 

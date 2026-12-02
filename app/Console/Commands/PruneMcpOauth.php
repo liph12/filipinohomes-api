@@ -6,14 +6,17 @@ use App\Models\McpCall;
 use App\Models\McpConnection;
 use App\Models\McpOauthRequest;
 use App\Models\McpOauthToken;
+use App\Services\AiActions\PendingActions;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Clears out what signing Claude in leaves behind: sign-in requests that were
  * never answered or never finished, tokens that were spent or ran out long ago,
  * and connections that ended or expired months ago. It also clears the activity
  * list: what the server was asked stays on record for config fhmcp.calls_keep_days
- * (90 days). Safe to run twice, and from two servers at once: it only ever deletes
+ * (90 days), and the changes Claude prepared that were made, cancelled or ran out
+ * long ago. Safe to run twice, and from two servers at once: it only ever deletes
  * what is already dead or old.
  */
 class PruneMcpOauth extends Command
@@ -46,7 +49,17 @@ class PruneMcpOauth extends Command
             $calls += $batch;
         } while ($batch === 1000);
 
-        $this->info("Deleted {$requests} sign-in requests, {$tokens} token pairs, {$connections} connections and {$calls} old calls.");
+        // What was prepared for a person to confirm: what ran out is marked so, and what has been over for three months goes.
+        // The table may not be there yet on a server that has not migrated.
+        $changes = 0;
+
+        if (Schema::hasTable('mcp_pending_actions')) {
+            $actions = app(PendingActions::class);
+            $actions->sweep();
+            $changes = $actions->prune(90);
+        }
+
+        $this->info("Deleted {$requests} sign-in requests, {$tokens} token pairs, {$connections} connections, {$calls} old calls and {$changes} old changes.");
 
         return self::SUCCESS;
     }

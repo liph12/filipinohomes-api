@@ -2,6 +2,7 @@
 
 namespace App\Auditing;
 
+use App\Services\AiActions\AiAction;
 use OwenIt\Auditing\Auditable as AuditableTrait;
 
 /**
@@ -49,6 +50,14 @@ trait LogsActivity
         $data['source']        = $this->resolveAuditSource($request);
         $data['subject_label'] = $this->resolveAuditLabel();
         $data['description']   = $this->auditDescription ?? null;
+
+        // A change a person confirmed that an AI prepared (AiActions\AiAction::run) is tagged, and says so in words.
+        // The source is left as the service set it: other code reads some of them (Agent::ADMIN_STATUS_SOURCES).
+        $aiAction = AiAction::current();
+        if ($aiAction !== null) {
+            $data['tags']        = 'ai_action';
+            $data['description'] = trim(($data['description'] ?? '').' · '.AiAction::note($aiAction), ' ·');
+        }
 
         // Snapshot user identity (so renames/role changes don't rewrite history)
         $user = $request ? $request->user() : null;

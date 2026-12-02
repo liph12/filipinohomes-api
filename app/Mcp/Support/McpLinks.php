@@ -118,6 +118,18 @@ final class McpLinks
         return self::portal($role, 'events?edit='.$eventId.'&photos=1');
     }
 
+    /** The page where the person confirms a change Claude prepared: it shows what will happen, from live data, and one button. */
+    public static function confirmAction(string $publicId): string
+    {
+        return self::site('connect/action?id='.rawurlencode($publicId));
+    }
+
+    /** The page that opens the inquiry a reply draft is for, with the draft already in the composer (the agent presses Send). */
+    public static function replyDraft(string $publicId): string
+    {
+        return self::site('connect/reply?draft='.rawurlencode($publicId));
+    }
+
     /** The admin's page for teams (Agents & Teams > Teams). */
     public static function adminTeams(): string
     {

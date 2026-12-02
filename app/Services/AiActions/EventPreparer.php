@@ -1,0 +1,277 @@
+<?php
+
+namespace App\Services\AiActions;
+
+use App\Mcp\Support\ClientText;
+use App\Mcp\Support\McpActor;
+use App\Mcp\Support\McpLinks;
+use App\Mcp\Support\McpRole;
+use App\Mcp\Support\Refusal;
+use App\Models\CompanyEvent;
+use App\Models\McpPendingAction;
+use App\Models\User;
+use App\Services\AiActions\Kinds\EventChangeAction;
+use App\Services\AiActions\Kinds\EventCreateAction;
+use App\Services\Events\CompanyEventWriter;
+use Carbon\Carbon;
+use Illuminate\Support\Arr;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * What the event tools do (fh_event_prepare, my_event_prepare), kept out of app/Mcp because it writes: a tool only
+ * hands over what it was asked and tells the answer.
+ *
+ *  - A NEW event is saved at once, but never public and never open to registrations, because nobody but its owner can
+ *    see it: the person adds its photo and publishes it on the website. It goes through CompanyEventWriter as the person,
+ *    and a done row of it is kept (PendingActions::runNow), which is also what the limit on how many a person may save in
+ *    a day is counted from.
+ *  - A CHANGE to an event that exists is only proposed (PendingActions::propose): the person reads it, before and after,
+ *    on the confirm page and presses the button (EventChangeAction). That includes making it public or opening
+ *    registrations, which is the part everyone can see.
+ *
+ * An admin may do either for any event; an agent or a team leader only for the events they created (the rule of
+ * CompanyEventController::mustManage), and an event that is not theirs is answered like one that does not exist.
+ */
+final class EventPreparer
+{
+    /** What the audit says made it: the labels the dashboard's own form uses. */
+    private const SOURCE_ADMIN = 'admin_company_events';
+
+    private const SOURCE_AGENT = 'agent_company_events';
+
+    /** The flags of the form that a new event does not take from here. */
+    private const NOT_FOR_A_NEW_EVENT = ['is_public', 'registration_open'];
+
+    /** How long an identical save is taken for the same call again. */
+    private const REPEAT_MINUTES = 5;
+
+    public function __construct(private readonly PendingActions $actions, private readonly CompanyEventWriter $writer) {}
+
+    public static function savesPerDay(): int
+    {
+        return (int) config('fhmcp.actions.event_saves_per_day', 10);
+    }
+
+    /**
+     * Saves a new event hidden, with registration closed.
+     *
+     * @param  array<string, mixed>  $fields  the form's fields (is_public and registration_open are not taken)
+     * @return array{event: array<string, mixed>, action: McpPendingAction, open_to_finish: string, notes: list<string>}
+     *
+     * @throws ValidationException when the form's rules say no (nothing is saved)
+     * @throws Refusal when the person has saved as many as are allowed in a day
+     */
+    public function saveHidden(McpActor $actor, array $fields): array
+    {
+        $notes = [];
+
+        if (array_intersect(self::NOT_FOR_A_NEW_EVENT, array_keys($fields)) !== []) {
+            $notes[] = 'New events are saved hidden with registration closed, so is_public and registration_open were not used. Publish the event and open registration on the website.';
+        }
+
+        $fields = self::normalize(Arr::except($fields, self::NOT_FOR_A_NEW_EVENT));
+
+        // The form's own rules (everything required to create), before anything is saved or counted.
+        $this->writer->prepare($fields, creating: true);
+        $this->mayStillSave($actor->user);
+
+        $role = $actor->role;
+        $action = $this->actions->runNow(
+            $actor->user, $role, EventCreateAction::KEY, $fields, 'event', null,
+            function (McpPendingAction $running) use ($actor, $fields, $role): array {
+                // The count again, now that this row is in it and the person's own row is locked: two saves at once cannot both slip under the limit.
+                User::query()->whereKey($actor->user->id)->lockForUpdate()->first(['id']);
+
+                // The same call twice (a retry, or two at once) is one event: what was saved a moment ago is not saved again.
+                $again = McpPendingAction::query()->where('user_id', $actor->user->id)->where('kind', EventCreateAction::KEY)->where('id', '!=', $running->id)
+                    ->where('created_at', '>', now()->subMinutes(self::REPEAT_MINUTES))->get()->first(fn (McpPendingAction $earlier): bool => (array) $earlier->payload === $fields);
+
+                if ($again !== null) {
+                    throw new Refusal('An event with exactly these details was saved a moment ago (id '.$again->record_id.'), so nothing new was saved. Change a detail if a second event is meant.');
+                }
+
+                if ($this->savedToday($actor->user) > self::savesPerDay()) {
+                    throw $this->overTheLimit();
+                }
+
+                $event = $this->writer->create($fields + ['is_public' => false, 'registration_open' => false], $actor->user->id, $this->source($role));
+
+                return [
+                    'message' => 'Saved "'.$event->title.'" hidden, with registration closed. Add its photo and publish it on the Events page.',
+                    'link' => McpLinks::eventPhotos($role, (int) $event->id),
+                    'record_id' => (int) $event->id,
+                ];
+            },
+            $actor->key,
+            $actor->connection,
+        );
+
+        $event = CompanyEvent::query()->findOrFail($action->record_id);
+
+        return [
+            'event' => $this->describe($event),
+            'action' => $action,
+            'open_to_finish' => McpLinks::eventPhotos($role, (int) $event->id),
+            'notes' => $notes,
+        ];
+    }
+
+    /**
+     * Prepares a change to an event for the person to confirm. Nothing is changed.
+     *
+     * @param  array<string, mixed>  $fields  only the form's fields to change
+     * @return array{action: McpPendingAction, preview: Preview, event: array<string, mixed>}
+     *
+     * @throws ValidationException when a rule of the form says no
+     * @throws Refusal when there is no such event for this person, or nothing would change
+     */
+    public function propose(McpActor $actor, int $eventId, array $fields): array
+    {
+        $event = $this->manageable($actor, $eventId);
+        $fields = self::normalize(Arr::only($fields, array_keys(EventChangeAction::FIELDS)));
+
+        if ($fields === []) {
+            throw new Refusal('Nothing to change: name at least one field to change.');
+        }
+
+        // The same rules as the form, against the event as it is now (an end before the start is refused here too).
+        $this->writer->prepare($fields, creating: false, event: $event);
+        $changed = EventChangeAction::changed($event, $fields);
+
+        if ($changed === []) {
+            throw new Refusal('Nothing to change: the event already has these values.');
+        }
+
+        // What the answer says is worked out before the change is saved, so that a failure here leaves nothing waiting that the
+        // caller was told was not prepared.
+        $kind = ActionKinds::for(EventChangeAction::KEY);
+        $preview = $kind->preview(new McpPendingAction(['user_id' => $actor->user->id, 'role' => $actor->role->value, 'kind' => EventChangeAction::KEY, 'record_type' => 'event', 'record_id' => (int) $event->id, 'payload' => $changed]), $actor->user);
+        $described = $this->describe($event);
+
+        $action = $this->actions->propose($actor->user, $actor->role, EventChangeAction::KEY, $changed, 'event', (int) $event->id, $actor->key, $actor->connection);
+
+        return ['action' => $action, 'preview' => $preview, 'event' => $described];
+    }
+
+    /**
+     * A one-time address for the cover photo of an event that is still hidden. Only a hidden one: a photo on a public event is a
+     * change people see, and those are made on the website, in the event's editor.
+     *
+     * @return array{event_id: int, upload_url: string, editor_link: string}
+     *
+     * @throws Refusal when there is no such event for this person, or it is already public
+     */
+    public function coverUploadLink(McpActor $actor, int $eventId): array
+    {
+        $event = $this->manageable($actor, $eventId);
+        $editor = McpLinks::eventPhotos($actor->role, (int) $event->id);
+
+        if ($event->is_public) {
+            throw new Refusal('That event is already on the public site, so its photo is changed in the event\'s editor, not from here: '.$editor);
+        }
+
+        return ['event_id' => (int) $event->id, 'upload_url' => $this->writer->coverUploadUrl($event, (int) $actor->user->id), 'editor_link' => $editor];
+    }
+
+    /**
+     * A live event this person may manage: any for an admin, their own for an agent or a team leader. Anything else is
+     * answered as an event that is not there, so nobody learns of other people's events.
+     *
+     * @throws Refusal
+     */
+    private function manageable(McpActor $actor, int $eventId): CompanyEvent
+    {
+        $event = CompanyEvent::live()->find($eventId);
+
+        if ($event === null || ($actor->role !== McpRole::Admin && (int) $event->created_by !== (int) $actor->user->id)) {
+            throw new Refusal("There is no event with id {$eventId} that you can change. The events tool lists the ones you can.");
+        }
+
+        return $event;
+    }
+
+    /**
+     * The form's values as the dashboard would have them: text trimmed, and an empty one as nothing (the dashboard turns
+     * an empty box into null before the rules run), a number as a number and a flag as a flag.
+     *
+     * @param  array<string, mixed>  $fields
+     * @return array<string, mixed>
+     *
+     * @throws ValidationException for a title, place or start that is empty
+     */
+    private static function normalize(array $fields): array
+    {
+        foreach ($fields as $name => $value) {
+            if (is_string($value) && ! in_array($name, ['is_public', 'registration_open'], true)) {
+                $value = trim($value);
+                $fields[$name] = $value === '' ? null : $value;
+            }
+        }
+
+        // A flag is a flag whichever way it was written (true, 1, "1"): the rule lets those through, and what follows (the
+        // button's label, the preview) reads it as one.
+        foreach (['is_public', 'registration_open'] as $flag) {
+            if (array_key_exists($flag, $fields)) {
+                $fields[$flag] = filter_var($fields[$flag], FILTER_VALIDATE_BOOLEAN);
+            }
+        }
+
+        foreach (['title' => 'title', 'place' => 'place', 'starts_at' => 'start time'] as $name => $label) {
+            if (array_key_exists($name, $fields) && $fields[$name] === null) {
+                throw ValidationException::withMessages([$name => "The {$label} cannot be empty."]);
+            }
+        }
+
+        return $fields;
+    }
+
+    /** How many events this person has saved from here in the last 24 hours, by the rows kept of them. */
+    private function savedToday(User $person): int
+    {
+        return McpPendingAction::query()->where('user_id', $person->id)->where('kind', EventCreateAction::KEY)->where('created_at', '>', now()->subDay())->count();
+    }
+
+    private function mayStillSave(User $person): void
+    {
+        if ($this->savedToday($person) >= self::savesPerDay()) {
+            throw $this->overTheLimit();
+        }
+    }
+
+    private function overTheLimit(): Refusal
+    {
+        return new Refusal('This person has already saved '.self::savesPerDay().' events from here in the last 24 hours. More can be saved tomorrow, or on the Events page of the website.');
+    }
+
+    private function source(McpRole $role): string
+    {
+        return $role === McpRole::Admin ? self::SOURCE_ADMIN : self::SOURCE_AGENT;
+    }
+
+    /**
+     * The event as the tool answers: its values in words (times as the dashboard shows them), registrations closed and
+     * hidden when it was just made, and no public page until it is published.
+     *
+     * @return array<string, mixed>
+     */
+    private function describe(CompanyEvent $event): array
+    {
+        $tz = $event->timezone ?: 'Asia/Manila';
+        $wall = fn (?Carbon $at): ?string => $at?->clone()->setTimezone($tz)->format('Y-m-d H:i');
+
+        return [
+            'id' => (int) $event->id,
+            'title' => (string) $event->title,
+            'place' => (string) $event->place,
+            'starts' => $wall($event->starts_at),
+            'ends' => $wall($event->ends_at),
+            'times' => $tz === 'Asia/Manila' ? 'Manila time' : $tz,
+            // Written by an agent: boxed, and cut, as every text someone wrote is when it goes to the AI.
+            'description' => ClientText::fence($event->description, 400, 'an agent'),
+            'seats' => $event->capacity,
+            'shown_on_public_site' => (bool) $event->is_public,
+            'accepting_registrations' => (bool) $event->registration_open,
+            'has_photo' => $event->livePhotos()->exists(),
+        ];
+    }
+}

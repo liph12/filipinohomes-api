@@ -165,16 +165,16 @@ abstract class GuideTool extends ReportTool
 
         if ($role !== McpRole::Admin) {
             // An agent's (and a team leader's) own company events.
-            $writes = (bool) config('fhmcp.event_writes');
+            $changes = CapabilitySwitch::allows(Capability::Actions, $role);
             $sections[] = [
                 'title' => 'Your events',
-                'tools' => $writes ? ['my_events', 'my_create_event', 'my_update_event'] : ['my_events'],
+                'tools' => $changes ? ['my_events', 'my_event_prepare'] : ['my_events'],
                 'covers' => array_merge(
                     ['the company events you created: when and where, shown on the public site or not, accepting registrations, seats, how many signed up (not who)'],
-                    $writes ? ['creating an event, like the dashboard\'s form: title, place and start; end, description, seats, public and registrations optional', 'editing your own events (not deleting them; sign-ups are in your dashboard\'s Events page)', 'a cover photo: send Claude a public link to the image, or use the link Claude gives you to upload it in your dashboard'] : [],
+                    $changes ? ['saving a new event, hidden and closed to registrations: title, place and start; end, description and seats optional (you add its photo and publish it on the website)', 'preparing a change to one of your events, which you confirm on the website after seeing it before and after (not deleting them; sign-ups are in your dashboard\'s Events page)'] : [],
                 ),
-                'examples' => $writes
-                    ? ['What events do I have coming up?', 'Create an event: Open House at Mandaue, Dec 13 2026 9am to 4pm, 30 seats', 'Close registrations for my Open House']
+                'examples' => $changes
+                    ? ['What events do I have coming up?', 'Save an event: Open House at Mandaue, Dec 13 2026 9am to 4pm, 30 seats', 'Prepare closing registrations for my Open House']
                     : ['What events do I have coming up?', 'How many people signed up for my next event?'],
             ];
         }
@@ -225,18 +225,18 @@ abstract class GuideTool extends ReportTool
     /** The admin's tools that are not catalog numbers. @return list<array<string, mixed>> */
     private function companyOnlySections(): array
     {
-        $writes = (bool) config('fhmcp.event_writes');
+        $changes = CapabilitySwitch::allows(Capability::Actions, McpRole::Admin);
 
         return [
             [
                 'title' => 'Company events',
-                'tools' => $writes ? ['fh_events', 'fh_create_event', 'fh_update_event'] : ['fh_events'],
+                'tools' => $changes ? ['fh_events', 'fh_event_prepare'] : ['fh_events'],
                 'covers' => array_merge(
                     ['the company events: when and where, shown on the public site or not, accepting registrations, seats, how many signed up (not who)'],
-                    $writes ? ['creating an event, like the dashboard\'s form: title, place and start; end, description, seats, public and registrations optional', 'editing an event\'s details (not deleting it)', 'a cover photo: send Claude a public link to the image, or use the link Claude gives you to upload it in your dashboard'] : [],
+                    $changes ? ['saving a new event, hidden and closed to registrations: title, place and start; end, description and seats optional (its photo is added and it is published on the website)', 'preparing a change to an event, which the person confirms on the website after seeing it before and after (not deleting it)'] : [],
                 ),
-                'examples' => $writes
-                    ? ['What events are coming up?', 'Create an event: Year-end party, Dec 19 2026 6pm, Radisson Blu Cebu, 150 seats', 'Move the Year-end party to 7pm and close registrations']
+                'examples' => $changes
+                    ? ['What events are coming up?', 'Save an event: Year-end party, Dec 19 2026 6pm, Radisson Blu Cebu, 150 seats', 'Prepare moving the Year-end party to 7pm and closing registrations']
                     : ['What events are coming up?', 'How many people signed up for our next event?'],
             ],
             [
