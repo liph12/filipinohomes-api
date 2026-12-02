@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
@@ -65,6 +67,20 @@ class CompanyEventDashboardTest extends TestCase
             ->assertJsonPath('data.title', 'Open House')
             ->assertJsonPath('data.registration_open', false)
             ->assertJsonPath('data.starts_at_local', '2026-12-05T18:00');
+    }
+
+    public function test_an_event_has_one_photo_and_a_new_one_replaces_it(): void
+    {
+        Storage::fake('s3');
+        $id = $this->postJson('/api/admin/events', ['title' => 'Open House', 'place' => 'Cebu', 'starts_at' => '2026-12-05T18:00'])->json('data.id');
+
+        $first = $this->postJson('/api/admin/events/photos', ['event_id' => $id, 'photo' => UploadedFile::fake()->image('a.jpg', 800, 600)])->assertCreated()->json('data.id');
+        $second = $this->postJson('/api/admin/events/photos', ['event_id' => $id, 'photo' => UploadedFile::fake()->image('b.jpg', 800, 600)])->assertCreated()->json('data.id');
+
+        $live = DB::table('company_event_photos')->where('company_event_id', $id)->where('status', 'active')->pluck('id')->all();
+        $this->assertSame([(int) $second], array_map('intval', $live), 'only the new one is the event\'s photo');
+        $this->assertSame('deleted', DB::table('company_event_photos')->where('id', $first)->value('status'), 'the old one is hidden, not erased');
+        $this->assertCount(1, $this->getJson('/api/admin/events')->json('data.0.photos'));
     }
 
     public function test_an_agent_manages_their_own_events_in_their_dashboard_and_nobody_elses(): void

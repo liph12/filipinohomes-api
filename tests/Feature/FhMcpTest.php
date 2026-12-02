@@ -816,6 +816,17 @@ class FhMcpTest extends TestCase
         $this->assertTrue($made['data']['event']['accepting_registrations']);
         $this->assertStringEndsWith('/events/year-end-party', $made['data']['event']['public_page']);
 
+        // No cover photo yet, and Claude cannot upload one: the answer carries the link that opens this event in the
+        // admin's dashboard at its photos. Once it has a photo, that one is the cover.
+        $madeId = $made['data']['event']['id'];
+        $this->assertFalse($made['data']['event']['has_cover_photo']);
+        $this->assertStringEndsWith("/admin/events?edit={$madeId}&photos=1", $made['data']['event']['add_cover_photo']);
+        $this->assertStringContainsString('add_cover_photo', $made['data']['event']['cover_photo']);
+        DB::table('company_event_photos')->insert(['company_event_id' => $madeId, 'image_url' => 'https://cdn.test/a.jpg', 'thumb_url' => 'https://cdn.test/a-t.jpg', 's3_key' => 'events/a.jpg', 'sort_order' => 1, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+        $listed = collect($this->tool('fh_events', [], $this->adminKey)['data']['events'])->firstWhere('id', $madeId);
+        $this->assertTrue($listed['has_cover_photo']);
+        DB::table('company_event_photos')->delete();
+
         $row = DB::table('company_events')->first();
         $this->assertSame('Year-end Party', $row->title);
         $this->assertSame('year-end-party', $row->slug);
@@ -884,6 +895,59 @@ class FhMcpTest extends TestCase
         $this->assertEmpty(array_filter($this->toolsFor($this->adminKey), fn (string $name) => str_contains($name, 'delete')));
     }
 
+    public function test_an_edit_reports_the_cover_photo_once_the_event_has_one(): void
+    {
+        config(['fhmcp.event_writes' => true]);
+        $id = $this->tool('my_create_event', ['title' => 'Open House', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00'], $this->a1Key)['data']['event']['id'];
+        $this->assertFalse($this->tool('my_update_event', ['event_id' => $id, 'capacity' => 40], $this->a1Key)['data']['event']['has_cover_photo']);
+
+        // Added in the dashboard (the link's page): the first photo is the cover.
+        DB::table('company_event_photos')->insert(['company_event_id' => $id, 'image_url' => 'https://cdn.test/a.jpg', 'thumb_url' => 'https://cdn.test/a-t.jpg', 's3_key' => 'events/a.jpg', 'sort_order' => 1, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+        $edited = $this->tool('my_update_event', ['event_id' => $id, 'capacity' => 50], $this->a1Key);
+        $this->assertFalse($edited['is_error'], $edited['text']);
+        $this->assertTrue($edited['data']['event']['has_cover_photo']);
+    }
+
+    public function test_a_cover_photo_comes_from_a_public_link_or_the_upload_link(): void
+    {
+        config(['fhmcp.event_writes' => true]);
+        \Illuminate\Support\Facades\Storage::fake('s3');
+        // The fetching itself (only public https images) is RemoteImageTest's; here, what the tools do with it.
+        $this->app->bind(\App\Services\Events\RemoteImage::class, fn () => new class extends \App\Services\Events\RemoteImage
+        {
+            public function fetch(string $url): \Illuminate\Http\UploadedFile
+            {
+                if (! str_contains($url, 'good')) {
+                    throw new \RuntimeException('That link is not a JPG, PNG or WebP image.');
+                }
+                $path = tempnam(sys_get_temp_dir(), 'evtest');
+                imagejpeg(imagecreatetruecolor(400, 300), $path);
+
+                return new \Illuminate\Http\UploadedFile($path, 'cover.jpg', 'image/jpeg', null, true);
+            }
+        });
+
+        $made = $this->tool('my_create_event', ['title' => 'Open House', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00', 'cover_photo_url' => 'https://cdn.example.com/good.jpg'], $this->a1Key);
+        $this->assertFalse($made['is_error'], $made['text']);
+        $this->assertSame('saved', $made['data']['cover_photo_from_link']);
+        $this->assertTrue($made['data']['event']['has_cover_photo']);
+        $id = $made['data']['event']['id'];
+
+        // A link that does not work: the event is saved all the same, and Claude is told why and to give the upload link.
+        $other = $this->tool('my_create_event', ['title' => 'Seminar', 'place' => 'Cebu', 'starts_at' => '2026-12-14T09:00', 'cover_photo_url' => 'https://www.facebook.com/photo/123'], $this->a1Key);
+        $this->assertFalse($other['is_error'], $other['text']);
+        $this->assertStringStartsWith('not saved: That link is not a JPG', $other['data']['cover_photo_from_link']);
+        $this->assertStringContainsString('add_cover_photo', $other['data']['cover_photo_from_link']);
+        $this->assertFalse($other['data']['event']['has_cover_photo']);
+
+        // Only an https link is taken at all; and a new photo by edit replaces the one it had (one per event).
+        $this->assertTrue($this->tool('my_update_event', ['event_id' => $id, 'cover_photo_url' => 'http://cdn.example.com/good.jpg'], $this->a1Key)['is_error']);
+        $swap = $this->tool('my_update_event', ['event_id' => $id, 'cover_photo_url' => 'https://cdn.example.com/good-2.jpg'], $this->a1Key);
+        $this->assertSame([[], 'saved'], [$swap['data']['changed'], $swap['data']['cover_photo_from_link']]);
+        $this->assertSame(1, DB::table('company_event_photos')->where('company_event_id', $id)->where('status', 'active')->count());
+        $this->assertSame(2, DB::table('company_event_photos')->where('company_event_id', $id)->count(), 'the old one is hidden, not erased');
+    }
+
     public function test_an_agent_creates_events_and_edits_only_their_own(): void
     {
         config(['fhmcp.event_writes' => true]);
@@ -895,6 +959,7 @@ class FhMcpTest extends TestCase
         $mine = $made['data']['event']['id'];
         $this->assertTrue($made['data']['event']['shown_on_public_site']);
         $this->assertSame($this->id['u1'], (int) DB::table('company_events')->where('id', $mine)->value('created_by'));
+        $this->assertStringEndsWith("/agent/events?edit={$mine}&photos=1", $made['data']['event']['add_cover_photo'], 'the cover is added in their own dashboard');
 
         // They see and edit their own; the company's or another agent's is as good as not there.
         $this->assertSame([$mine], array_column($this->tool('my_events', [], $this->a1Key)['data']['events'], 'id'));
@@ -1086,10 +1151,11 @@ class FhMcpTest extends TestCase
             }
 
             // The event writers (Tools/Write) may change something, but only by handing the form to
-            // CompanyEventWriter, the dashboard's own path: take those two calls out and nothing else may write.
+            // CompanyEventWriter, the dashboard's own path (create, update, and a cover photo from a public link):
+            // take those calls out and nothing else may write.
             if (str_starts_with($file->getRelativePathname(), 'Tools/Write/')) {
                 $this->assertMatchesRegularExpression('/CompanyEventWriter|extends (FhWriteTool|CreateEventTool|UpdateEventTool)\b/', $file->getContents(), $file->getRelativePathname());
-                $code = preg_replace('/\$this->writer\(\)->(create|update)\(/', '', $file->getContents());
+                $code = preg_replace('/\$this->writer\(\)->(create|update|coverFromUrl)\(/', '', $file->getContents());
                 $this->assertDoesNotMatchRegularExpression($forbidden, $code, $file->getRelativePathname().' writes other than through CompanyEventWriter');
                 $scanned++;
 

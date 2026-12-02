@@ -3,7 +3,10 @@
 namespace App\Services\Events;
 
 use App\Models\CompanyEvent;
+use App\Models\CompanyEventPhoto;
 use App\Natcon\Services\LandingCachePurger;
+use App\Services\CompanyEventPhotoService;
+use RuntimeException;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -21,7 +24,11 @@ use Illuminate\Validation\ValidationException;
  */
 class CompanyEventWriter
 {
-    public function __construct(private LandingCachePurger $purger) {}
+    public function __construct(
+        private LandingCachePurger $purger,
+        private CompanyEventPhotoService $photos,
+        private RemoteImage $remote,
+    ) {}
 
     /** @return array<string, string> the dashboard form's rules; everything required on create, piecemeal on edit */
     public static function rules(bool $creating): array
@@ -72,6 +79,27 @@ class CompanyEventWriter
         $this->purger->purgeCompanyEvents($event->slug);
 
         return $event;
+    }
+
+    /**
+     * The event's cover photo from a public link to the image (Claude's cover_photo_url): fetched under RemoteImage's
+     * rules, then checked and stored exactly like a dashboard upload, replacing the photo the event had (one per event).
+     *
+     * @throws RuntimeException with a message that can be told to the person; the event is left as it was
+     */
+    public function coverFromUrl(CompanyEvent $event, string $url, ?int $userId): CompanyEventPhoto
+    {
+        $file = $this->remote->fetch($url);
+
+        try {
+            $photo = $this->photos->store($event, $file, $userId);
+        } finally {
+            $this->remote->delete($file);
+        }
+
+        $this->purger->purgeCompanyEvents($event->slug);
+
+        return $photo;
     }
 
     /**

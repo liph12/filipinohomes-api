@@ -11,7 +11,7 @@ use Laravel\Mcp\Server\Attributes\Title;
 
 #[Name('fh_events')]
 #[Title('Filipino Homes: company events')]
-#[Description('The company events (not deleted): id, title, place, start and end (Manila), whether it is shown on the public site and accepting registrations, seats, how many signed up, how many photos, and its public page. Upcoming first. Use the id to edit one. Read-only.')]
+#[Description('The company events (not deleted): id, title, place, start and end (Manila), whether it is shown on the public site and accepting registrations, seats, how many signed up, whether it has its cover photo (with the link to add or change it), and its public page. Upcoming first. Use the id to edit one. Read-only.')]
 final class FhEvents extends EventsTool
 {
     protected function policy(): McpPolicy

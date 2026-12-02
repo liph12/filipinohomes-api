@@ -3,6 +3,7 @@
 namespace App\Mcp\Tools\Kinds;
 
 use App\Mcp\Support\McpActor;
+use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
 use App\Mcp\Tools\ReportTool;
 use App\Models\CompanyEvent;
@@ -37,7 +38,6 @@ abstract class EventsTool extends ReportTool
         $search = trim((string) ($input['search'] ?? ''));
         $when = (string) ($input['when'] ?? 'all');
         $now = now();
-        $site = rtrim((string) (config('services.frontend.url') ?: 'https://filipinohomes.com'), '/');
 
         $events = CompanyEvent::live()
             ->when($actor->role !== McpRole::Admin, fn ($q) => $q->where('created_by', $actor->user->id))
@@ -55,7 +55,7 @@ abstract class EventsTool extends ReportTool
 
         return [
             'count' => $events->count(),
-            'events' => $events->map(function (CompanyEvent $e) use ($site) {
+            'events' => $events->map(function (CompanyEvent $e) use ($actor) {
                 $tz = $e->timezone ?: 'Asia/Manila';
 
                 return [
@@ -68,8 +68,9 @@ abstract class EventsTool extends ReportTool
                     'accepting_registrations' => (bool) $e->registration_open,
                     'seats' => $e->capacity,
                     'signed_up' => (int) $e->registrations_count,
-                    'photos' => (int) $e->live_photos_count,
-                    'public_page' => $site.'/events/'.$e->slug,
+                    'has_cover_photo' => $e->live_photos_count > 0,
+                    'public_page' => McpLinks::companyEvent($e->slug),
+                    'add_cover_photo' => McpLinks::eventPhotos($actor->role, (int) $e->id),
                 ];
             })->all(),
             'times' => 'Manila time (each event\'s own timezone). At most 50, upcoming soonest first, then past newest first.',

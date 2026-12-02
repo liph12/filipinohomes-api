@@ -28,25 +28,30 @@ abstract class UpdateEventTool extends FhWriteTool
             'is_public' => $schema->boolean()->description('Show this event on the public site.'),
             'registration_open' => $schema->boolean()->description('Accept registrations on its public page.'),
             'capacity' => $schema->integer()->min(1)->max(100000)->nullable()->description('Seats; null for unlimited.'),
+            'cover_photo_url' => $schema->string()->max(2048)->description(self::COVER_URL_HELP),
         ];
     }
 
     protected function rules(): array
     {
-        return ['event_id' => 'required|integer|min:1'] + array_diff_key(CompanyEventWriter::rules(creating: false), ['timezone' => true]);
+        return ['event_id' => 'required|integer|min:1'] + array_diff_key(CompanyEventWriter::rules(creating: false), ['timezone' => true]) + self::coverRules();
     }
 
     protected function answer(array $input, McpActor $actor): array
     {
         $event = $this->manageable((int) $input['event_id'], $actor);
 
-        $changes = array_diff_key($input, ['event_id' => true]);
-        if ($changes === []) {
-            throw new InvalidArgumentException('Nothing to change: give at least one field to edit.');
+        $url = $input['cover_photo_url'] ?? null;
+        $changes = array_diff_key($input, ['event_id' => true, 'cover_photo_url' => true]);
+        if ($changes === [] && ($url === null || trim($url) === '')) {
+            throw new InvalidArgumentException('Nothing to change: give at least one field to edit, or a cover_photo_url.');
         }
 
-        $event = $this->writer()->update($event, $changes, self::AUDIT_SOURCE);
+        if ($changes !== []) {
+            $event = $this->writer()->update($event, $changes, self::AUDIT_SOURCE);
+        }
+        $cover = $this->coverFromLink($event, $url, $actor);
 
-        return ['updated' => true, 'changed' => array_keys($changes), 'event' => $this->describe($event)];
+        return ['updated' => true, 'changed' => array_keys($changes)] + $cover + ['event' => $this->describe($event, $actor)];
     }
 }

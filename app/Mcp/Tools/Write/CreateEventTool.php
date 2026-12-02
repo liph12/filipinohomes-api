@@ -26,18 +26,21 @@ abstract class CreateEventTool extends FhWriteTool
             'is_public' => $schema->boolean()->default(true)->description('Show this event on the public site (default yes).'),
             'registration_open' => $schema->boolean()->default(true)->description('Accept registrations on its public page (default yes).'),
             'capacity' => $schema->integer()->min(1)->max(100000)->description('Seats (optional; leave out for unlimited).'),
+            'cover_photo_url' => $schema->string()->max(2048)->description(self::COVER_URL_HELP),
         ];
     }
 
     protected function rules(): array
     {
-        return array_diff_key(CompanyEventWriter::rules(creating: true), ['timezone' => true]);
+        return array_diff_key(CompanyEventWriter::rules(creating: true), ['timezone' => true]) + self::coverRules();
     }
 
     protected function answer(array $input, McpActor $actor): array
     {
-        $event = $this->writer()->create($input, $actor->user->id, self::AUDIT_SOURCE);
+        $url = $input['cover_photo_url'] ?? null;
+        $event = $this->writer()->create(array_diff_key($input, ['cover_photo_url' => true]), $actor->user->id, self::AUDIT_SOURCE);
+        $cover = $this->coverFromLink($event, $url, $actor);
 
-        return ['created' => true, 'event' => $this->describe($event)];
+        return ['created' => true] + $cover + ['event' => $this->describe($event, $actor)];
     }
 }

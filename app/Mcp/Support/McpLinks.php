@@ -108,6 +108,16 @@ final class McpLinks
         return self::site('events/'.rawurlencode($slug));
     }
 
+    /**
+     * The events page of the person's own dashboard (an admin's, or an agent's and team leader's) with one event open
+     * at its photo: where its cover photo (an event has one) is added or replaced. The page opens the event from `edit` and
+     * scrolls to the photos for `photos`; an id that is not theirs opens nothing.
+     */
+    public static function eventPhotos(McpRole $role, int $eventId): string
+    {
+        return self::portal($role, 'events?edit='.$eventId.'&photos=1');
+    }
+
     /** The admin's page for teams (Agents & Teams > Teams). */
     public static function adminTeams(): string
     {

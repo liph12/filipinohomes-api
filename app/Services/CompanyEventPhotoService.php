@@ -35,6 +35,7 @@ final class CompanyEventPhotoService
 
     public function __construct(private PhotoService $photos) {}
 
+    /** The event's photo (one per event: it replaces the one it had). */
     public function store(CompanyEvent $event, UploadedFile $file, ?int $userId): CompanyEventPhoto
     {
         // Before Intervention touches the file — the gate runs on
@@ -80,6 +81,19 @@ final class CompanyEventPhotoService
         ]);
         $photo->auditSource = 'admin_company_events';
         $photo->save();
+
+        // One photo per event: the new one is its cover, and the one it replaces is hidden (a status flip, as the
+        // dashboard's remove does), only once the new one is saved, so a failed upload never leaves it without one.
+        CompanyEventPhoto::query()
+            ->where('company_event_id', $event->id)
+            ->where('status', CompanyEventPhoto::STATUS_ACTIVE)
+            ->whereKeyNot($photo->id)
+            ->get()
+            ->each(function (CompanyEventPhoto $old): void {
+                $old->status = CompanyEventPhoto::STATUS_DELETED;
+                $old->auditSource = 'admin_company_events';
+                $old->save();
+            });
 
         return $photo;
     }
