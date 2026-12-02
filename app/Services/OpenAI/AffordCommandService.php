@@ -2,7 +2,7 @@
 
 namespace App\Services\OpenAI;
 
-use OpenAI;
+use App\Services\AI\Claude;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -26,11 +26,11 @@ class AffordCommandService extends CacheService
     /** A bank will usually lend against this share of take-home income. */
     private const INCOME_SHARE = 0.35;
 
-    private $client;
+    private Claude $claude;
 
     public function __construct(private readonly DataLayerService $data)
     {
-        $this->client = OpenAI::client(config('services.openai.key'));
+        $this->claude = app(Claude::class);
     }
 
     public function replyStream(array $thread, $req): StreamedResponse
@@ -156,13 +156,10 @@ class AffordCommandService extends CacheService
     {
         $empty = ['monthly_budget' => 0.0, 'monthly_income' => 0.0, 'down_payment_pct' => 0.0, 'term_years' => 0, 'rate_pct' => 0.0, 'city' => '', 'property_type' => ''];
         try {
-            $response = $this->client->chat()->create([
-                'model' => 'gpt-5.4-mini',
-                'messages' => array_merge([[
+            $response = $this->claude->function('', array_merge([[
                     'role' => 'system',
                     'content' => 'You extract the inputs of a Philippine home-affordability question for Filipino Homes from the MOST RECENT user message (earlier messages only for a place or type it refers to). Amounts are pesos: "50k" = 50000, "1.2M" = 1200000. A monthly amount they can PAY goes in monthly_budget; a monthly SALARY/income goes in monthly_income. Down payment as a percent (e.g. 20). Term in years. Interest rate as a percent per year. Write places as full names (CDO → Cagayan de Oro). Leave anything not said as 0 or "".',
-                ]], $thread),
-                'functions' => [[
+                ]], $thread), [
                     'name' => 'extract_affordability',
                     'description' => 'The inputs of a "what can I afford" question.',
                     'parameters' => [
@@ -178,10 +175,8 @@ class AffordCommandService extends CacheService
                         ],
                         'required' => ['monthly_budget', 'monthly_income', 'down_payment_pct', 'term_years', 'rate_pct', 'city', 'property_type'],
                     ],
-                ]],
-                'function_call' => ['name' => 'extract_affordability'],
-            ]);
-            $args = json_decode($response->choices[0]->message->functionCall->arguments ?? '{}', true) ?: [];
+                ]);
+            $args = $response->data ?? [];
 
             return [
                 'monthly_budget' => max(0.0, (float) ($args['monthly_budget'] ?? 0)),

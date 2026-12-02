@@ -5,7 +5,7 @@ namespace App\Services\Reports;
 use App\Models\Setting;
 use App\Services\Google\GaReportService;
 use Illuminate\Support\Carbon;
-use OpenAI;
+use App\Services\AI\Claude;
 use Throwable;
 
 /**
@@ -123,8 +123,8 @@ class WebsiteAnalyticsReportService
     /** Three-sentence executive summary. Numbers come only from the payload. */
     private function aiSummary(array $payload): ?string
     {
-        $key = config('services.openai.key');
-        if (! $key) {
+        $claude = app(Claude::class);
+        if (! $claude->configured()) {
             return null;
         }
 
@@ -141,23 +141,18 @@ class WebsiteAnalyticsReportService
                 'month_to_date_totals' => $payload['mtd']['totals'] ?? null,
             ]);
 
-            $response = OpenAI::client($key)->chat()->create([
-                'model' => config('services.openai.chat_model', 'gpt-5.4-mini'),
-                'temperature' => 0.2,
-                'max_tokens' => 220,
-                'messages' => [
-                    [
-                        'role' => 'system',
-                        'content' => 'You summarize website analytics for the executives of Filipino Homes, a Philippine real-estate portal. '
-                            .'Write 2-3 plain-English sentences. Use ONLY the numbers provided — never invent, extrapolate, or estimate. '
-                            .'Lead with the most notable change, mention the top traffic source, and keep a factual, benefit-framed tone. '
-                            .'No markdown, no greetings, no sign-off.',
-                    ],
-                    ['role' => 'user', 'content' => "Yesterday's website data:\n{$facts}"],
-                ],
-            ]);
+            $response = $claude->text(
+                'You summarize website analytics for the executives of Filipino Homes, a Philippine real-estate portal. '
+                    .'Write 2-3 plain-English sentences. Use ONLY the numbers provided — never invent, extrapolate, or estimate. '
+                    .'Lead with the most notable change, mention the top traffic source, and keep a factual, benefit-framed tone. '
+                    .'No markdown, no greetings, no sign-off.',
+                [['role' => 'user', 'content' => "Yesterday's website data:\n{$facts}"]],
+                maxTokens: 2048,
+                effort: Claude::CAREFUL,
+                timeout: 60,
+            );
 
-            $text = trim((string) ($response->choices[0]->message->content ?? ''));
+            $text = trim($response->text);
 
             return $text !== '' ? $text : null;
         } catch (Throwable) {

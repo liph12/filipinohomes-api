@@ -3,7 +3,7 @@
 namespace App\Services\OpenAI;
 
 use App\Services\Listing\PriceGuideService;
-use OpenAI;
+use App\Services\AI\Claude;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -23,11 +23,11 @@ class WorthCommandService extends CacheService
     /** Comparables needed before an estimate is shown at all. */
     private const MIN_PEERS = 5;
 
-    private $client;
+    private Claude $claude;
 
     public function __construct(private readonly PriceGuideService $guide, private readonly PriceCommandService $price, private readonly DataLayerService $data)
     {
-        $this->client = OpenAI::client(config('services.openai.key'));
+        $this->claude = app(Claude::class);
     }
 
     public function replyStream(array $thread, $req): StreamedResponse
@@ -242,9 +242,7 @@ class WorthCommandService extends CacheService
     {
         $empty = ['city' => '', 'barangay' => '', 'property_type' => '', 'tier' => '', 'floor_area_sqm' => 0.0, 'lot_area_sqm' => 0.0, 'purpose' => 'sell'];
         try {
-            $response = $this->client->chat()->create([
-                'model' => 'gpt-5.4-mini',
-                'messages' => array_merge([[
+            $response = $this->claude->function('', array_merge([[
                     'role' => 'system',
                     'content' => <<<'SYSTEM'
                     You extract what an owner is describing in a "what is my property worth" question for Filipino Homes (Philippines).
@@ -254,8 +252,7 @@ class WorthCommandService extends CacheService
                     purpose is "rent" when they ask what they could RENT it out / lease it for; otherwise "sell".
                     Leave what is not said empty ("" or 0). Never output prices.
                     SYSTEM,
-                ]], $thread),
-                'functions' => [[
+                ]], $thread), [
                     'name' => 'extract_valuation',
                     'description' => 'The owner\'s property as described.',
                     'parameters' => [
@@ -271,10 +268,8 @@ class WorthCommandService extends CacheService
                         ],
                         'required' => ['city', 'barangay', 'property_type', 'tier', 'floor_area_sqm', 'lot_area_sqm', 'purpose'],
                     ],
-                ]],
-                'function_call' => ['name' => 'extract_valuation'],
-            ]);
-            $args = json_decode($response->choices[0]->message->functionCall->arguments ?? '{}', true) ?: [];
+                ]);
+            $args = $response->data ?? [];
 
             return [
                 'city' => trim((string) ($args['city'] ?? '')),

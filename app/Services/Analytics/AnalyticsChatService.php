@@ -5,11 +5,11 @@ namespace App\Services\Analytics;
 use App\Services\Google\GaDataService;
 use App\Services\Google\GaReportService;
 use Illuminate\Support\Carbon;
-use OpenAI;
+use App\Services\AI\Claude;
 use Throwable;
 
 /**
- * FH Analytics Assistant — an OpenAI tool loop over the GA4/Search Console
+ * FH Analytics Assistant — a Claude tool loop over the GA4/Search Console
  * data layer (the same pattern as FHI Global's assistant, scoped to website
  * analytics only).
  *
@@ -17,7 +17,7 @@ use Throwable;
  * only from `data` (the raw tool payloads), never from model text. The model
  * itself sees a trimmed `for_model` view of each tool result (top-N slices)
  * to keep tokens bounded, and the loop hard-stops at MAX_ROUNDS with
- * tool_choice=none so it must answer.
+ * no tools offered on the last round, so it must answer.
  */
 class AnalyticsChatService
 {
@@ -32,7 +32,7 @@ class AnalyticsChatService
 
     public function configured(): bool
     {
-        return $this->reports->configured() && (bool) config('services.openai.key');
+        return $this->reports->configured() && app(Claude::class)->configured();
     }
 
     /**
@@ -41,13 +41,13 @@ class AnalyticsChatService
      */
     public function chat(array $messages): array
     {
-        $client = OpenAI::client(config('services.openai.key'));
-        $model = config('services.openai.chat_model', 'gpt-5.4-mini');
-
-        $thread = [
-            ['role' => 'system', 'content' => $this->systemPrompt()],
-            ...array_slice($messages, -self::MAX_HISTORY),
-        ];
+        $claude = app(Claude::class);
+        [$system, $thread] = Claude::conversation($this->systemPrompt(), array_slice($messages, -self::MAX_HISTORY));
+        $tools = array_map(fn (array $tool) => [
+            'name' => $tool['function']['name'],
+            'description' => $tool['function']['description'],
+            'inputSchema' => $tool['function']['parameters'] + ['type' => 'object'],
+        ], $this->toolDefinitions());
 
         $toolsUsed = [];
         $data = [];
@@ -56,35 +56,29 @@ class AnalyticsChatService
         for ($round = 0; $round < self::MAX_ROUNDS; $round++) {
             $finalRound = $round === self::MAX_ROUNDS - 1;
 
-            $response = $client->chat()->create([
-                'model' => $model,
-                'temperature' => 0.1,
+            $response = $claude->create([
+                'system' => $system,
                 'messages' => $thread,
-                'tools' => $this->toolDefinitions(),
-                'tool_choice' => $finalRound ? 'none' : 'auto',
+                'maxTokens' => 8192,
+                'tools' => $tools,
+                'toolChoice' => ['type' => $finalRound ? 'none' : 'auto'],
+                'outputConfig' => ['effort' => Claude::CAREFUL],
             ]);
 
-            $choice = $response->choices[0];
-            $toolCalls = $choice->message->toolCalls ?? [];
+            $toolUses = array_values(array_filter($response->content, fn ($block) => $block->type === 'tool_use'));
 
-            if (empty($toolCalls)) {
-                $reply = trim((string) $choice->message->content);
+            if ($response->stopReason !== 'tool_use' || $toolUses === []) {
+                $reply = trim(Claude::textOf($response));
                 break;
             }
 
-            $thread[] = [
-                'role' => 'assistant',
-                'content' => $choice->message->content ?? '',
-                'tool_calls' => array_map(fn ($tc) => [
-                    'id' => $tc->id,
-                    'type' => 'function',
-                    'function' => ['name' => $tc->function->name, 'arguments' => $tc->function->arguments],
-                ], $toolCalls),
-            ];
+            // The answer so far goes back as it came (thinking blocks included), then every tool result in one turn.
+            $thread[] = ['role' => 'assistant', 'content' => $response->content];
+            $results = [];
 
-            foreach ($toolCalls as $tc) {
-                $name = $tc->function->name;
-                $args = json_decode($tc->function->arguments ?? '{}', true) ?: [];
+            foreach ($toolUses as $use) {
+                $name = $use->name;
+                $args = is_array($use->input) ? $use->input : (array) $use->input;
                 $toolsUsed[] = $name;
 
                 [$forModel, $full] = $this->runTool($name, $args);
@@ -92,12 +86,14 @@ class AnalyticsChatService
                     $data[$name] = $full; // the frontend charts from this, not from model text
                 }
 
-                $thread[] = [
-                    'role' => 'tool',
-                    'tool_call_id' => $tc->id,
+                $results[] = [
+                    'type' => 'tool_result',
+                    'toolUseID' => $use->id,
                     'content' => mb_substr(json_encode($forModel), 0, 24000),
                 ];
             }
+
+            $thread[] = ['role' => 'user', 'content' => $results];
         }
 
         return [

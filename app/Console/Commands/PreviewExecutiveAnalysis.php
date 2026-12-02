@@ -57,7 +57,7 @@ class PreviewExecutiveAnalysis extends Command
         }
 
         if (! $ai->available()) {
-            $this->error('OPENAI_API_KEY is not set.');
+            $this->error('ANTHROPIC_API_KEY is not set.');
 
             return self::FAILURE;
         }

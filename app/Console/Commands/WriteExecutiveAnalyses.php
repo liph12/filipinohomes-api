@@ -24,8 +24,8 @@ class WriteExecutiveAnalyses extends Command
     public function handle(ExecutiveAnalysisService $ai): int
     {
         if (! $ai->available()) {
-            Log::warning('openai.executive_report.nightly', ['status' => 'unavailable', 'reason' => 'OPENAI_API_KEY is not set']);
-            $this->warn('OPENAI_API_KEY is not set — nothing written.');
+            Log::warning('claude.executive_report.nightly', ['status' => 'unavailable', 'reason' => 'ANTHROPIC_API_KEY is not set']);
+            $this->warn('ANTHROPIC_API_KEY is not set — nothing written.');
 
             return self::SUCCESS;
         }

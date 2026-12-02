@@ -539,7 +539,7 @@ class OpenAIController extends Controller
             }
 
             return response()->json($result);
-        } catch (\OpenAI\Exceptions\RateLimitException $e) {
+        } catch (\Anthropic\Core\Exceptions\RateLimitException|\Anthropic\Core\Exceptions\OverloadedException $e) {
             return response()->json([
                 'message' => 'AI service is temporarily busy. Please try again in a moment.',
             ], 429);
@@ -562,7 +562,7 @@ class OpenAIController extends Controller
         try {
             $classifications = $this->listingService->classifyImages($photos);
             return response()->json($classifications);
-        } catch (\OpenAI\Exceptions\RateLimitException $e) {
+        } catch (\Anthropic\Core\Exceptions\RateLimitException|\Anthropic\Core\Exceptions\OverloadedException $e) {
             return response()->json([
                 'message' => 'AI service is temporarily busy. Please try again in a moment.',
             ], 429);

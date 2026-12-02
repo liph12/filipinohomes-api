@@ -72,7 +72,7 @@ class AnalyticsController extends Controller
     }
 
     /**
-     * FH Analytics Assistant — OpenAI tool loop over the GA/GSC data layer.
+     * FH Analytics Assistant — Claude tool loop over the GA/GSC data layer.
      * Returns the model's plain-text reply plus the raw tool payloads the
      * dashboard charts from (numbers never come from model text).
      */
@@ -80,7 +80,7 @@ class AnalyticsController extends Controller
     {
         if (! $assistant->configured()) {
             return response()->json([
-                'message' => 'The assistant needs Google Analytics and an OpenAI key configured on the server.',
+                'message' => 'The assistant needs Google Analytics and a Claude (Anthropic) key configured on the server.',
             ], 503);
         }
 

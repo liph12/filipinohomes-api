@@ -158,7 +158,7 @@ class ExecutiveReportController extends Controller
         ));
     }
 
-    /** GET /admin/executive-report/analysis?scope=overview|agents&date_start=&date_end= — the saved AI analysis; never calls OpenAI. */
+    /** GET /admin/executive-report/analysis?scope=overview|agents&date_start=&date_end= — the saved AI analysis; never calls Claude. */
     public function analysis(Request $request, ExecutiveAnalysisService $ai): JsonResponse
     {
         return response()->json($ai->stored($this->range($request), Carbon::now(), $this->scope($request)));

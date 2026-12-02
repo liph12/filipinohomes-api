@@ -55,7 +55,7 @@ class GenerateDescriptionController extends Controller
             return response()->json([
                 'description' => $result['description'] ?? '',
             ]);
-        } catch (\OpenAI\Exceptions\RateLimitException $e) {
+        } catch (\Anthropic\Core\Exceptions\RateLimitException|\Anthropic\Core\Exceptions\OverloadedException $e) {
             return response()->json([
                 'message' => 'AI service is temporarily busy. Please try again in a moment.',
             ], 429);

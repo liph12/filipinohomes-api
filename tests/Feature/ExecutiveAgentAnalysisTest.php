@@ -8,15 +8,14 @@ use App\Services\Reports\Executive\ReportRange;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use OpenAI\Resources\Chat;
-use OpenAI\Responses\Chat\CreateResponse;
-use OpenAI\Testing\ClientFake;
+use App\Services\AI\ClaudeReply;
 use Tests\Concerns\CreatesExecutiveReportTables;
+use Tests\Fakes\FakeClaude;
 use Tests\TestCase;
 
 /**
  * The Agents page's AI summary and the nightly run that writes it ahead.
- * OpenAI is faked throughout. Today is Nov 10, 2026, 2 PM Manila.
+ * Claude is faked throughout. Today is Nov 10, 2026, 2 PM Manila.
  */
 class ExecutiveAgentAnalysisTest extends TestCase
 {
@@ -39,7 +38,7 @@ class ExecutiveAgentAnalysisTest extends TestCase
         $this->createExecutiveReportTables();
         $this->id = $this->seedExecutiveScenario();
         $this->range = ReportRange::resolve('2026-11-01', '2026-11-10');
-        config(['services.openai.key' => null, 'services.openai.chat_model' => 'gpt-test']);
+        config(['services.anthropic.key' => null]);
     }
 
     protected function tearDown(): void
@@ -48,11 +47,9 @@ class ExecutiveAgentAnalysisTest extends TestCase
         parent::tearDown();
     }
 
-    private static function reply(array $arguments): CreateResponse
+    private static function reply(array $arguments): ClaudeReply
     {
-        return CreateResponse::fake(['choices' => [[
-            'message' => ['content' => null, 'function_call' => ['name' => 'write_executive_analysis', 'arguments' => json_encode($arguments)]],
-        ]]]);
+        return FakeClaude::answer($arguments);
     }
 
     private static function agentsAnswer(): array
@@ -82,7 +79,7 @@ class ExecutiveAgentAnalysisTest extends TestCase
         ];
     }
 
-    private function service(?ClientFake $fake = null): ExecutiveAnalysisService
+    private function service(?FakeClaude $fake = null): ExecutiveAnalysisService
     {
         $service = app(ExecutiveAnalysisService::class);
 
@@ -111,7 +108,7 @@ class ExecutiveAgentAnalysisTest extends TestCase
 
     public function test_the_agents_summary_is_its_own_with_actions_that_open_their_list(): void
     {
-        $fake = new ClientFake([self::reply(self::agentsAnswer())]);
+        $fake = new FakeClaude([self::reply(self::agentsAnswer())]);
         $result = $this->service($fake)->generate($this->range, $this->now, $this->id['u1'], scope: 'agents');
 
         $this->assertSame('ok', $result['status']);
@@ -123,9 +120,9 @@ class ExecutiveAgentAnalysisTest extends TestCase
         $this->assertSame('teams.inactive', $a['actions'][1]['open']['metric']);
         $this->assertSame('admin', $a['written_by']);
 
-        $fake->assertSent(Chat::class, fn (string $method, array $p) => str_contains($p['messages'][0]['content'], 'Agents page')
-            && $p['functions'][0]['parameters']['required'] === ['headline', 'bullets', 'actions']
-            && str_contains($p['messages'][1]['content'], '{leads_answered_rate} | Share of chat leads answered | value 57% |'));
+        $fake->assertSent(fn (array $call) => str_contains($call['system'], 'Agents page')
+            && $call['schema']['required'] === ['headline', 'bullets', 'actions']
+            && str_contains($call['messages'][0]['content'][0]['text'], '{leads_answered_rate} | Share of chat leads answered | value 57% |'));
 
         // The hub's analysis is separate: none yet.
         $this->assertSame('none', $this->service()->stored($this->range, $this->now)['status']);
@@ -134,7 +131,7 @@ class ExecutiveAgentAnalysisTest extends TestCase
 
     public function test_numbers_that_move_by_the_minute_dont_make_it_stale_but_new_leads_do(): void
     {
-        $service = $this->service(new ClientFake([self::reply(self::agentsAnswer())]));
+        $service = $this->service(new FakeClaude([self::reply(self::agentsAnswer())]));
         $waitingThen = $service->factsFor($this->range, $this->now, 'agents')['facts']['leads_waiting']['value'];
         $service->generate($this->range, $this->now, null, scope: 'agents');
 
@@ -151,15 +148,15 @@ class ExecutiveAgentAnalysisTest extends TestCase
 
     public function test_the_nightly_run_writes_each_page_once_a_day(): void
     {
-        config(['services.openai.key' => 'sk-test']);
-        $fake = new ClientFake([
+        config(['services.anthropic.key' => 'sk-test']);
+        $fake = new FakeClaude([
             self::reply(self::overviewAnswer()), self::reply(self::overviewAnswer()),
             self::reply(self::agentsAnswer()), self::reply(self::agentsAnswer()),
         ]);
         $this->app->instance(ExecutiveAnalysisService::class, app(ExecutiveAnalysisService::class)->withClient($fake));
 
         $this->artisan('reports:write-analyses')->expectsOutputToContain('agents   This month   2026-11-01 → 2026-11-10: written')->assertSuccessful();
-        $fake->assertSent(Chat::class, 4);
+        $fake->assertSent(4);
         $this->assertSame(
             ['agents 2026-10-12', 'agents 2026-11-01', 'overview 2026-10-12', 'overview 2026-11-01'],
             DB::table('executive_report_analyses')->orderBy('scope')->orderBy('date_start')->get()->map(fn ($r) => "{$r->scope} {$r->date_start}")->all(),
@@ -168,7 +165,7 @@ class ExecutiveAgentAnalysisTest extends TestCase
 
         // Again the same day: nothing new, nothing billed.
         $this->artisan('reports:write-analyses')->expectsOutputToContain('already')->assertSuccessful();
-        $fake->assertSent(Chat::class, 4);
+        $fake->assertSent(4);
 
         // Another host holding the lock: skipped.
         DB::table('executive_report_analyses')->delete();

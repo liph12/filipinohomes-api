@@ -3,7 +3,7 @@
 namespace App\Services\OpenAI;
 
 use App\Models\Listing;
-use OpenAI;
+use App\Services\AI\Claude;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -42,11 +42,11 @@ class CostCommandService extends CacheService
 
     private const BANK_FIXED_FEES = 8000;
 
-    private $client;
+    private Claude $claude;
 
     public function __construct(private readonly DataLayerService $data, private readonly DealCommandService $deal)
     {
-        $this->client = OpenAI::client(config('services.openai.key'));
+        $this->claude = app(Claude::class);
     }
 
     /** From a card button: the listing's own price. */
@@ -209,13 +209,10 @@ class CostCommandService extends CacheService
             $empty['listing_id'] = (int) $m[1];
         }
         try {
-            $response = $this->client->chat()->create([
-                'model' => 'gpt-5.4-mini',
-                'messages' => array_merge([[
+            $response = $this->claude->function('', array_merge([[
                     'role' => 'system',
                     'content' => 'You extract the inputs of a Philippine "total cost of buying" question for Filipino Homes from the MOST RECENT user message (earlier messages only for a price or listing it refers to). Amounts are pesos: "4.5M" = 4500000, "800k" = 800000. The PROPERTY PRICE goes in price (never a monthly amount). Down payment as a percent (e.g. 10). Term in years. Interest rate as a percent per year. cash is true only if they say they will pay in cash / no loan. Leave anything not said as 0 or false.',
-                ]], $thread),
-                'functions' => [[
+                ]], $thread), [
                     'name' => 'extract_cost_inputs',
                     'description' => 'The inputs of a cost-of-buying question.',
                     'parameters' => [
@@ -229,10 +226,8 @@ class CostCommandService extends CacheService
                         ],
                         'required' => ['price', 'down_pct', 'term_years', 'rate_pct', 'cash'],
                     ],
-                ]],
-                'function_call' => ['name' => 'extract_cost_inputs'],
-            ]);
-            $args = json_decode($response->choices[0]->message->functionCall->arguments ?? '{}', true) ?: [];
+                ]);
+            $args = $response->data ?? [];
 
             return [
                 'listing_id' => $empty['listing_id'],

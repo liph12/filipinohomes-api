@@ -4,7 +4,8 @@ namespace App\Natcon\Services;
 
 use App\Natcon\Models\NatconEvent;
 use Illuminate\Support\Facades\Log;
-use OpenAI;
+use App\Services\AI\Claude;
+use App\Services\AI\ClaudeReply;
 
 /**
  * AI thank-you captions for the sponsor poster tool.
@@ -22,7 +23,7 @@ use OpenAI;
  */
 class SponsorCaptionService
 {
-    protected $client;
+    protected Claude $claude;
 
     /**
      * Tier → the exact phrase the caption must use, matching how the real
@@ -60,17 +61,16 @@ class SponsorCaptionService
             . 'all three openings distinct from each other.',
     ];
 
+    /**
+     * Seconds a caption call may take — shorter than Claude's default: a hung upstream would pin an api2
+     * php-fpm worker until Cloudflare's 524, and a few admins mashing Regenerate during an incident could
+     * exhaust the pool.
+     */
+    private const TIMEOUT = 30.0;
+
     public function __construct()
     {
-        // Bounded HTTP client — deliberate deviation from the siblings'
-        // OpenAI::client(): Guzzle's default timeout is 0 (wait forever), so
-        // a hung upstream would pin an api2 php-fpm worker until Cloudflare's
-        // 524, and a few admins mashing Regenerate during an OpenAI incident
-        // could exhaust the pool.
-        $this->client = OpenAI::factory()
-            ->withApiKey(config('services.openai.key'))
-            ->withHttpClient(new \GuzzleHttp\Client(['timeout' => 30, 'connect_timeout' => 5]))
-            ->make();
+        $this->claude = app(Claude::class);
     }
 
     /**
@@ -149,18 +149,13 @@ class SponsorCaptionService
         FACTS (the complete universe of allowed facts):
         {$factsBlock}
 
-        Return ONLY the function call.
+        Answer ONLY with the JSON object.
         PROMPT;
 
-        $response = $this->client->chat()->create([
-            'model' => 'gpt-5.4-mini',
-            'messages' => [
+        $response = $this->claude->function('', [
                 ['role' => 'system', 'content' => $prompt],
                 ['role' => 'user', 'content' => "Sponsor: \"{$sponsorName}\" — {$levelPhrase}."],
-            ],
-            'functions' => [$this->toolDefinition()],
-            'function_call' => ['name' => 'generate_sponsor_captions'],
-        ]);
+            ], $this->toolDefinition(), timeout: self::TIMEOUT);
 
         $this->logUsage('natcon_sponsor_captions', $response);
 
@@ -245,56 +240,33 @@ class SponsorCaptionService
         ];
     }
 
-    // Copied VERBATIM from App\Services\OpenAI\ListingCommandService so both
-    // AI flows survive the same model quirks (plain-text fallback, ```json
-    // fences). If a bug is fixed there, fix it here too.
-    protected function extractToolResponse($response): ?array
+    // The same as App\Services\OpenAI\ListingCommandService's: if one changes, change the other.
+    /**
+     * The JSON Claude answered with (structured outputs guarantee it is valid), or null when it declined, ran out of
+     * room, or (never expected) sent something else — logged, so a failure is diagnosable instead of generic.
+     */
+    protected function extractToolResponse(ClaudeReply $response): ?array
     {
-        $message = $response->choices[0]->message ?? null;
-
-        // Prefer the function-call arguments. But the model sometimes ignores
-        // the function call and returns the same JSON as plain text content
-        // instead (the prompt explicitly allows this as a fallback). Reading
-        // only functionCall used to drop that valid answer → silent null →
-        // "Failed to generate title suggestions." So fall back to content.
-        $raw = $message->functionCall->arguments ?? $message->content ?? null;
-        if (!is_string($raw) || trim($raw) === '') {
-            return null;
+        if ($response->data !== null) {
+            return $response->data;
         }
 
-        // Strip ```json … ``` fences the model wraps bare-JSON fallbacks in.
-        $raw = trim(preg_replace('/^\s*```(?:json)?|```\s*$/m', '', trim($raw)));
+        Log::warning('claude.extract_failed', [
+            'stop_reason' => $response->stopReason,
+            'raw' => mb_substr($response->text, 0, 500),
+        ]);
 
-        $decoded = json_decode($raw, true);
-        if (!is_array($decoded)) {
-            // Was invisible before — log so truncated/malformed output is
-            // diagnosable instead of just surfacing as a generic failure.
-            Log::warning('openai.extract_failed', ['raw' => mb_substr($raw, 0, 500)]);
-            return null;
-        }
-
-        return $decoded;
+        return null;
     }
 
     /**
-     * Log token usage from an OpenAI chat completion. Captures the model,
-     * the called function, and prompt/completion/total tokens so we can
-     * track cost per AI feature over time and catch sudden token-burn
-     * regressions in a prompt change. Never throws — wrapped in try/catch
-     * so a missing field never breaks the AI flow itself.
-     *
-     * (Copied VERBATIM from App\Services\OpenAI\ListingCommandService.)
+     * Log what a Claude call used: the model, prompt/completion/total tokens and why it stopped, per AI feature,
+     * so cost can be tracked over time and a prompt change that burns tokens is caught. Never throws.
      */
-    protected function logUsage(string $flow, $response): void
+    protected function logUsage(string $flow, ClaudeReply $response): void
     {
         try {
-            $usage = $response->usage ?? null;
-            Log::info("openai.{$flow}", [
-                'model'             => $response->model ?? null,
-                'prompt_tokens'     => $usage?->promptTokens,
-                'completion_tokens' => $usage?->completionTokens,
-                'total_tokens'      => $usage?->totalTokens,
-            ]);
+            Log::info("claude.{$flow}", $response->usage());
         } catch (\Throwable $e) {
             // never let logging break the request
         }

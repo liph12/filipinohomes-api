@@ -2,17 +2,15 @@
 
 namespace App\Services\Reports\Executive\Analysis;
 
+use App\Services\AI\Claude;
 use App\Services\Reports\Executive\AgentReportService;
 use App\Services\Reports\Executive\ExecutiveReportService;
 use App\Services\Reports\Executive\MetricRegistry;
 use App\Services\Reports\Executive\ReportRange;
-use GuzzleHttp\Client;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use OpenAI;
-use OpenAI\Contracts\ClientContract;
 
 /**
  * The AI Report's written analysis — a headline and a few findings on what
@@ -21,7 +19,7 @@ use OpenAI\Contracts\ClientContract;
  * before anything is shown (AnalysisValidator). One analysis per page
  * (`scope`: overview — the hub — or agents) and date range.
  *
- * Stored, never written on read: stored() never calls OpenAI; generate() does
+ * Stored, never written on read: stored() never calls Claude; generate() does
  * — an admin's "Write" or the nightly run (writeNightly(), so the standard
  * ranges open with it ready). A range whose range-measured facts haven't
  * changed reuses its saved analysis instead of paying for a new one; "as of
@@ -30,11 +28,9 @@ use OpenAI\Contracts\ClientContract;
  * on "Regenerate", and DAILY_CAP calls a day across all admins. The route
  * adds throttle:6,1.
  *
- * The client is built lazily with a bounded Guzzle client (25 s, connect 5 s —
- * the default timeout is "wait forever", which would pin a PHP worker during an
- * OpenAI incident) and never with a missing key: without OPENAI_API_KEY the
- * card reports `unavailable`. No temperature or max_tokens — the configured
- * gpt-5 model accepts neither.
+ * Each call is capped at TIMEOUT seconds (connect 5 s — without a cap a hung
+ * upstream would pin a PHP worker during an incident), and none is made
+ * without a key: without ANTHROPIC_API_KEY the card reports `unavailable`.
  */
 final class ExecutiveAnalysisService
 {
@@ -47,7 +43,13 @@ final class ExecutiveAnalysisService
     /** The pages with an analysis of their own. */
     public const SCOPES = ['overview', 'agents'];
 
-    private ?ClientContract $client = null;
+    /**
+     * Seconds the call may take: the Agents page's analysis took ~22 s on Claude Haiku 5.5 at medium effort, so
+     * well over that, and still under Cloudflare's 100 s.
+     */
+    private const TIMEOUT = 60.0;
+
+    private ?Claude $claude = null;
 
     public function __construct(
         private readonly ExecutiveReportService $report,
@@ -56,20 +58,20 @@ final class ExecutiveAnalysisService
         private readonly AnalysisValidator $validator,
     ) {}
 
-    /** Use this client instead of building one (tests pass OpenAI's ClientFake). */
-    public function withClient(ClientContract $client): self
+    /** Use this Claude instead of the app's (tests pass a fake). */
+    public function withClient(Claude $claude): self
     {
-        $this->client = $client;
+        $this->claude = $claude;
 
         return $this;
     }
 
     public function available(): bool
     {
-        return $this->client !== null || trim((string) config('services.openai.key')) !== '';
+        return $this->claude()->configured();
     }
 
-    /** The saved analysis for a page and range, if any — never calls OpenAI. */
+    /** The saved analysis for a page and range, if any — never calls Claude. */
     public function stored(ReportRange $range, Carbon $now, string $scope = 'overview'): array
     {
         $row = $this->latest($range, $scope);
@@ -160,7 +162,7 @@ final class ExecutiveAnalysisService
 
             $result = $this->generate($range, $now, null, false, $scope);
             if ($result['status'] !== 'ok') {
-                Log::warning('openai.executive_report.nightly', ['scope' => $scope, 'range' => $range->key(), 'status' => $result['status'], 'message' => $result['message'] ?? null]);
+                Log::warning('claude.executive_report.nightly', ['scope' => $scope, 'range' => $range->key(), 'status' => $result['status'], 'message' => $result['message'] ?? null]);
 
                 return $result['status'];
             }
@@ -207,44 +209,35 @@ final class ExecutiveAnalysisService
      */
     public function ask(ReportRange $range, array $facts, string $scope = 'overview'): array
     {
-        $model = (string) config('services.openai.chat_model', 'gpt-5.4-mini');
+        $model = $this->claude()->model();
         $started = hrtime(true);
 
         try {
-            $response = $this->client()->chat()->create([
-                'model' => $model,
-                'messages' => [
-                    ['role' => 'system', 'content' => $this->instructions($facts, $scope)],
-                    ['role' => 'user', 'content' => "FACTS\n".$this->factsBlock($facts)],
-                ],
-                'functions' => [$this->functionDefinition($scope)],
-                'function_call' => ['name' => self::FUNCTION],
-            ]);
+            $response = $this->claude()->function(
+                $this->instructions($facts, $scope),
+                [['role' => 'user', 'content' => "FACTS\n".$this->factsBlock($facts)]],
+                $this->functionDefinition($scope),
+                maxTokens: 16000,
+                effort: Claude::CAREFUL,
+                timeout: self::TIMEOUT,
+            );
         } catch (\Throwable $e) {
-            Log::warning('openai.executive_report.failed', ['scope' => $scope, 'range' => $range->key(), 'error' => $e->getMessage()]);
+            Log::warning('claude.executive_report.failed', ['scope' => $scope, 'range' => $range->key(), 'error' => $e->getMessage()]);
 
             return ['status' => 'error', 'message' => 'The AI service did not answer. Try again in a moment.'];
         }
 
         $durationMs = (int) round((hrtime(true) - $started) / 1e6);
-        $usage = $response->usage ?? null;
-        Log::info('openai.executive_report', [
-            'scope' => $scope,
-            'model' => $response->model ?? $model,
-            'prompt_tokens' => $usage?->promptTokens,
-            'completion_tokens' => $usage?->completionTokens,
-            'total_tokens' => $usage?->totalTokens,
-            'duration_ms' => $durationMs,
-        ]);
+        Log::info('claude.executive_report', ['scope' => $scope] + $response->usage() + ['duration_ms' => $durationMs]);
 
-        $raw = $this->arguments($response);
+        $raw = $response->data;
         $result = $raw !== null ? $this->validator->validate($raw, $facts) : null;
         if ($result !== null && $result['rejected'] !== []) {
             // What the checks threw away, and why — the record to tune the prompt by.
-            Log::info('openai.executive_report.dropped', ['scope' => $scope, 'range' => $range->key(), 'rejected' => $result['rejected']]);
+            Log::info('claude.executive_report.dropped', ['scope' => $scope, 'range' => $range->key(), 'rejected' => $result['rejected']]);
         }
         if ($result === null) {
-            Log::warning('openai.executive_report.rejected', ['scope' => $scope, 'range' => $range->key(), 'raw' => mb_substr(json_encode($raw) ?: '', 0, 2000)]);
+            Log::warning('claude.executive_report.rejected', ['scope' => $scope, 'range' => $range->key(), 'raw' => mb_substr(json_encode($raw) ?: '', 0, 2000)]);
 
             return ['status' => 'error', 'message' => 'The AI\'s answer didn\'t pass the number checks, so it wasn\'t shown. Try again.'];
         }
@@ -252,9 +245,9 @@ final class ExecutiveAnalysisService
         return [
             'status' => 'ok',
             'result' => $result,
-            'model' => (string) ($response->model ?? $model),
-            'prompt_tokens' => $usage?->promptTokens,
-            'completion_tokens' => $usage?->completionTokens,
+            'model' => $response->model !== '' ? $response->model : $model,
+            'prompt_tokens' => $response->inputTokens,
+            'completion_tokens' => $response->outputTokens,
             'duration_ms' => $durationMs,
         ];
     }
@@ -276,12 +269,9 @@ final class ExecutiveAnalysisService
             : $row->facts_hash === AnalysisFacts::hash($facts);
     }
 
-    private function client(): ClientContract
+    private function claude(): Claude
     {
-        return $this->client ??= OpenAI::factory()
-            ->withApiKey((string) config('services.openai.key'))
-            ->withHttpClient(new Client(['timeout' => 25, 'connect_timeout' => 5]))
-            ->make();
+        return $this->claude ??= app(Claude::class);
     }
 
     private function latest(ReportRange $range, string $scope): ?object
@@ -499,24 +489,5 @@ final class ExecutiveAnalysisService
                 : 'The executive summary of FH\'s performance for the period, every number as a placeholder.',
             'parameters' => ['type' => 'object', 'properties' => $properties, 'required' => $required],
         ];
-    }
-
-    /**
-     * The function call's arguments — or the same JSON sent as plain content,
-     * which models sometimes do (the fallback ListingCommandService also takes).
-     */
-    private function arguments($response): ?array
-    {
-        $message = $response->choices[0]->message ?? null;
-        $raw = $message?->functionCall?->arguments
-            ?? ($message?->toolCalls[0] ?? null)?->function?->arguments
-            ?? $message?->content;
-        if (! is_string($raw) || trim($raw) === '') {
-            return null;
-        }
-
-        $decoded = json_decode(trim(preg_replace('/^\s*```(?:json)?|```\s*$/m', '', trim($raw))), true);
-
-        return is_array($decoded) ? $decoded : null;
     }
 }

@@ -27,7 +27,7 @@ class ExecutiveReportRoutesTest extends TestCase
         Carbon::setTestNow(Carbon::parse('2026-11-10 14:00', 'Asia/Manila'));
         $this->createExecutiveReportTables();
         $this->id = $this->seedExecutiveScenario();
-        config(['services.openai.key' => null]);
+        config(['services.anthropic.key' => null]);
     }
 
     protected function tearDown(): void

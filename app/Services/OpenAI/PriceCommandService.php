@@ -3,7 +3,7 @@
 namespace App\Services\OpenAI;
 
 use App\Services\Listing\PriceGuideService;
-use OpenAI;
+use App\Services\AI\Claude;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -25,11 +25,11 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class PriceCommandService extends CacheService
 {
-    private $client;
+    private Claude $claude;
 
     public function __construct(private readonly PriceGuideService $guide)
     {
-        $this->client = OpenAI::client(config('services.openai.key'));
+        $this->claude = app(Claude::class);
     }
 
     use InsightStream;
@@ -116,9 +116,7 @@ class PriceCommandService extends CacheService
         $empty = ['city' => '', 'barangay' => '', 'province' => '', 'category' => '', 'tier' => '', 'property_type' => ''];
 
         try {
-            $response = $this->client->chat()->create([
-                'model' => 'gpt-5.4-mini',
-                'messages' => array_merge([[
+            $response = $this->claude->function('', array_merge([[
                     'role' => 'system',
                     'content' => <<<'SYSTEM'
                     You extract WHERE and WHAT from a Philippine real-estate price question for Filipino Homes.
@@ -130,8 +128,7 @@ class PriceCommandService extends CacheService
                     Expand abbreviations to full names: "CDO" → "Cagayan de Oro", "BGC" → barangay "Bonifacio Global City" in "Taguig City", "QC" → "Quezon City", "GenSan" → "General Santos City".
                     Leave fields empty ("") when not mentioned. Never output prices.
                     SYSTEM,
-                ]], $thread),
-                'functions' => [[
+                ]], $thread), [
                     'name' => 'extract_price_query',
                     'description' => 'The place and optional narrowing of a "how much does it cost" question.',
                     'parameters' => [
@@ -146,11 +143,9 @@ class PriceCommandService extends CacheService
                         ],
                         'required' => ['city', 'barangay', 'province', 'category', 'tier', 'property_type'],
                     ],
-                ]],
-                'function_call' => ['name' => 'extract_price_query'],
-            ]);
+                ]);
 
-            $args = json_decode($response->choices[0]->message->functionCall->arguments ?? '{}', true) ?: [];
+            $args = $response->data ?? [];
 
             return array_merge($empty, array_map(fn ($v) => is_string($v) ? trim($v) : '', array_intersect_key($args, $empty)));
         } catch (\Throwable) {

@@ -2,12 +2,13 @@
 
 namespace App\Services\OpenAI;
 
-use OpenAI;
+use App\Services\AI\Claude;
+use App\Services\AI\ClaudeReply;
 use Illuminate\Support\Facades\Log;
 
 class ListingCommandService
 {
-    protected $client;
+    protected Claude $claude;
     protected array $taxonomy;
 
     /**
@@ -48,7 +49,7 @@ class ListingCommandService
 
     public function __construct()
     {
-        $this->client = OpenAI::client(config('services.openai.key'));
+        $this->claude = app(Claude::class);
 
         $this->taxonomy = [
             'categories' => ["For Sale", "For Rent", "Foreclosed"],
@@ -102,14 +103,12 @@ class ListingCommandService
         Extract structured real estate filters from the user query.
         Use the taxonomy provided. 
         Rules:
-        1. Always return a function call with structured data.
+        1. Always answer with the structured JSON object.
         2. Include 'categories', 'types', 'subtypes', and 'furnishings'.
         3. If the query mentions a type but no subtype, return all subtypes associated with that type.
         PROMPT;
         
-        $response = $this->client->chat()->create([
-            'model' => 'gpt-5.4-mini',
-            'messages' => [
+        $response = $this->claude->function('', [
                 ['role' => 'system', 'content' => $prompt],
                 [
                     'role' => 'user',
@@ -118,10 +117,7 @@ class ListingCommandService
                         'taxonomy' => $this->taxonomy
                     ])
                 ],
-            ],
-            'functions' => [$this->getToolDefinition()],
-            'function_call' => ['name' => 'parse_listing_query'],
-        ]);
+            ], $this->getToolDefinition());
 
         $this->logUsage('parse_query', $response);
         $data = $this->extractToolResponse($response);
@@ -173,12 +169,10 @@ class ListingCommandService
         - Keep it concise (3–6 words max)
 
         Output format:
-        Return function call ONLY with structured JSON.
+        Answer ONLY with the structured JSON object.
         PROMPT;
         
-        $response = $this->client->chat()->create([
-            'model' => 'gpt-5.4-mini',
-            'messages' => [
+        $response = $this->claude->function('', [
                 [
                     'role' => 'system',
                     'content' => $prompt
@@ -188,24 +182,18 @@ class ListingCommandService
                     'content' => [
                         [
                             'type' => 'text',
-                            'text' => 'Classify the following real estate images.'
+                            'text' => 'Classify the following '.count($photos).' real estate images. Each is labelled "Image N"; '
+                                .'answer with exactly one result per image, image_id = N. An image that is a collage is still one image.'
                         ],
-                        ...array_map(function ($photo, $index) {
-                            return [
-                                'type' => 'image_url',
-                                'image_url' => [
-                                    'url' => $photo['url'],
-                                ],
-                            ];
-                        }, $photos, array_keys($photos))
+                        // "Image N" before each photo, so image_id always means the Nth photo sent (the page matches
+                        // results back to photos by it).
+                        ...array_merge(...array_map(fn ($photo, $n) => [
+                            ['type' => 'text', 'text' => 'Image '.($n + 1).':'],
+                            ['type' => 'image_url', 'image_url' => ['url' => $photo['url']]],
+                        ], array_values($photos), array_keys(array_values($photos))))
                     ]
                 ],
-            ],
-            'functions' => [$this->getImageClassificationToolDefinition()],
-            'function_call' => [
-                'name' => 'classify_image_with_description'
-            ],
-        ]);
+            ], $this->getImageClassificationToolDefinition());
 
         $this->logUsage('classify_images', $response);
         return $this->extractToolResponse($response);
@@ -626,18 +614,13 @@ class ListingCommandService
 
         {$contextBlock}
 
-        Return the function call. If the runtime cannot execute the function call, return the same shape as bare JSON instead of failing silently.
+        Answer with the JSON object.
         PROMPT;
 
-        $response = $this->client->chat()->create([
-            'model' => 'gpt-5.4-mini',
-            'messages' => [
+        $response = $this->claude->function('', [
                 ['role' => 'system', 'content' => $prompt],
                 ['role' => 'user', 'content' => "Analyze this listing title: \"{$title}\""],
-            ],
-            'functions' => [$this->getTitleAnalysisToolDefinition()],
-            'function_call' => ['name' => 'analyze_listing_title'],
-        ]);
+            ], $this->getTitleAnalysisToolDefinition());
 
         $this->logUsage('analyze_title', $response);
         $result = $this->extractToolResponse($response);
@@ -759,18 +742,13 @@ class ListingCommandService
 
         {$contextBlock}
 
-        Return the function call. If the runtime cannot execute the function call, return the same shape as bare JSON instead of failing silently.
+        Answer with the JSON object.
         PROMPT;
 
-        $response = $this->client->chat()->create([
-            'model' => 'gpt-5.4-mini',
-            'messages' => [
+        $response = $this->claude->function('', [
                 ['role' => 'system', 'content' => $prompt],
                 ['role' => 'user', 'content' => 'Suggest 3 SEO-strong listing titles using the context.'],
-            ],
-            'functions' => [$this->getTitleSuggestionToolDefinition()],
-            'function_call' => ['name' => 'suggest_listing_titles'],
-        ]);
+            ], $this->getTitleSuggestionToolDefinition());
 
         $this->logUsage('suggest_titles', $response);
         $result = $this->extractToolResponse($response);
@@ -827,7 +805,7 @@ class ListingCommandService
                             'properties' => [
                                 'image_id' => [
                                     'type' => 'integer',
-                                    'description' => 'Id of the image in the input array of objects'
+                                    'description' => 'N from the image\'s "Image N" label (1 for the first image).'
                                 ],
                                 'classification' => [
                                     'type' => 'string',
@@ -839,7 +817,7 @@ class ListingCommandService
                                     'description' => 'Short keyword-based description (ONLY for Good and Excellent images). Return empty string if Bad.'
                                 ]
                             ],
-                            'required' => ['image_index', 'classification', 'description']
+                            'required' => ['image_id', 'classification', 'description']
                         ]
                     ]
                 ],
@@ -981,18 +959,13 @@ class ListingCommandService
 
         {$contextBlock}
 
-        Return ONLY the function call.
+        Answer ONLY with the JSON object.
         PROMPT;
 
-        $response = $this->client->chat()->create([
-            'model' => 'gpt-5.4-mini',
-            'messages' => [
+        $response = $this->claude->function('', [
                 ['role' => 'system', 'content' => $prompt],
                 ['role' => 'user', 'content' => "Listing title: \"{$title}\""],
-            ],
-            'functions' => [$this->getDescriptionToolDefinition()],
-            'function_call' => ['name' => 'generate_description'],
-        ]);
+            ], $this->getDescriptionToolDefinition());
 
         $this->logUsage('generate_description', $response);
         return $this->extractToolResponse($response);
@@ -1118,51 +1091,32 @@ class ListingCommandService
         ];
     }
 
-    protected function extractToolResponse($response): ?array
+    /**
+     * The JSON Claude answered with (structured outputs guarantee it is valid), or null when it declined, ran out of
+     * room, or (never expected) sent something else — logged, so a failure is diagnosable instead of generic.
+     */
+    protected function extractToolResponse(ClaudeReply $response): ?array
     {
-        $message = $response->choices[0]->message ?? null;
-
-        // Prefer the function-call arguments. But the model sometimes ignores
-        // the function call and returns the same JSON as plain text content
-        // instead (the prompt explicitly allows this as a fallback). Reading
-        // only functionCall used to drop that valid answer → silent null →
-        // "Failed to generate title suggestions." So fall back to content.
-        $raw = $message->functionCall->arguments ?? $message->content ?? null;
-        if (!is_string($raw) || trim($raw) === '') {
-            return null;
+        if ($response->data !== null) {
+            return $response->data;
         }
 
-        // Strip ```json … ``` fences the model wraps bare-JSON fallbacks in.
-        $raw = trim(preg_replace('/^\s*```(?:json)?|```\s*$/m', '', trim($raw)));
+        Log::warning('claude.extract_failed', [
+            'stop_reason' => $response->stopReason,
+            'raw' => mb_substr($response->text, 0, 500),
+        ]);
 
-        $decoded = json_decode($raw, true);
-        if (!is_array($decoded)) {
-            // Was invisible before — log so truncated/malformed output is
-            // diagnosable instead of just surfacing as a generic failure.
-            Log::warning('openai.extract_failed', ['raw' => mb_substr($raw, 0, 500)]);
-            return null;
-        }
-
-        return $decoded;
+        return null;
     }
 
     /**
-     * Log token usage from an OpenAI chat completion. Captures the model,
-     * the called function, and prompt/completion/total tokens so we can
-     * track cost per AI feature over time and catch sudden token-burn
-     * regressions in a prompt change. Never throws — wrapped in try/catch
-     * so a missing field never breaks the AI flow itself.
+     * Log what a Claude call used: the model, prompt/completion/total tokens and why it stopped, per AI feature,
+     * so cost can be tracked over time and a prompt change that burns tokens is caught. Never throws.
      */
-    protected function logUsage(string $flow, $response): void
+    protected function logUsage(string $flow, ClaudeReply $response): void
     {
         try {
-            $usage = $response->usage ?? null;
-            Log::info("openai.{$flow}", [
-                'model'             => $response->model ?? null,
-                'prompt_tokens'     => $usage?->promptTokens,
-                'completion_tokens' => $usage?->completionTokens,
-                'total_tokens'      => $usage?->totalTokens,
-            ]);
+            Log::info("claude.{$flow}", $response->usage());
         } catch (\Throwable $e) {
             // never let logging break the request
         }

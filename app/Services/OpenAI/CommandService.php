@@ -4,16 +4,16 @@ namespace App\Services\OpenAI;
 
 use App\Services\Listing\FacilityIndex;
 
-use OpenAI;
+use App\Services\AI\Claude;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Illuminate\Support\Str;
 
 class CommandService extends CacheService
 {
-    private $client;
+    private Claude $claude;
     public function __construct()
     {
-        $this->client = OpenAI::client(config('services.openai.key'));
+        $this->claude = app(Claude::class);
     }
 
     public function streamMessage(string $message)
@@ -49,9 +49,7 @@ class CommandService extends CacheService
 
             $fullText = '';
             
-            $stream = $this->client->chat()->createStreamed([
-                'model' => 'gpt-5.4-mini',
-                'messages' => array_merge(
+            $stream = $this->claude->stream('', array_merge(
                     [
                         [
                             'role' => 'system',
@@ -79,11 +77,10 @@ class CommandService extends CacheService
                         ]
                     ],
                     $thread
-                ),
-            ]);
+                ));
     
             foreach ($stream as $chunk) {
-                $text = $chunk->choices[0]->delta->content ?? '';
+                $text = $chunk;
                 if ($text) {
 
                     $fullText .= $text;
@@ -145,10 +142,7 @@ class CommandService extends CacheService
                 $thread
             );
 
-            $stream = $this->client->chat()->createStreamed([
-                'model' => 'gpt-5.4-mini',
-                'messages' => $messages,
-            ]);
+            $stream = $this->claude->stream('', $messages);
 
             // Initial message indicating agent search mode
             echo "data: " . json_encode([
@@ -160,7 +154,7 @@ class CommandService extends CacheService
 
             // Stream the assistant's response chunk by chunk
             foreach ($stream as $chunk) {
-                $text = $chunk->choices[0]->delta->content ?? '';
+                $text = $chunk;
 
                 if (!empty($text)) {
 
@@ -228,10 +222,7 @@ class CommandService extends CacheService
                 $thread // ✅ full conversation thread
             );
     
-            $stream = $this->client->chat()->createStreamed([
-                'model' => 'gpt-5.4-mini',
-                'messages' => $messages,
-            ]);
+            $stream = $this->claude->stream('', $messages);
 
             echo "data: " . json_encode([
                 'type' => 'mode',
@@ -241,7 +232,7 @@ class CommandService extends CacheService
             flush();
     
             foreach ($stream as $chunk) {
-                $text = $chunk->choices[0]->delta->content ?? '';
+                $text = $chunk;
     
                 if (!empty($text)) {
                     $fullText .= $text;
@@ -300,11 +291,16 @@ class CommandService extends CacheService
         // Merge system + conversation thread
         $messages = array_merge([$systemMessage], $thread);
     
-        $response = $this->client->chat()->create([
-            'model' => 'gpt-5.4-mini',
-            'messages' => $messages,
-            'functions' => [
+        $response = $this->claude->function('', array_merge(
+                [$systemMessage],
+                $thread,
                 [
+                    [
+                        'role' => 'user',
+                        'content' => "Here are the available listings:\n" . json_encode($listings, JSON_PRETTY_PRINT)
+                    ]
+                ]
+            ), [
                     'name' => 'pick_listings',
                     'description' => 'Pick the best property listing and other alternatives',
                     'parameters' => [
@@ -347,26 +343,11 @@ class CommandService extends CacheService
                         ],
                         'required' => ['message', 'suggested', 'others', 'follow_up']
                     ]
-                ]
-            ],
-            'function_call' => ['name' => 'pick_listings'],
-            // pass listings as context in user message
-            'messages' => array_merge(
-                [$systemMessage],
-                $thread,
-                [
-                    [
-                        'role' => 'user',
-                        'content' => "Here are the available listings:\n" . json_encode($listings, JSON_PRETTY_PRINT)
-                    ]
-                ]
-            ),
-        ]);
+                ]);
     
-        $fn = $response->choices[0]->message->functionCall ?? null;
+        $res = $response->data;
     
-        if ($fn && isset($fn->arguments)) {
-            $res = json_decode($fn->arguments, true);
+        if (is_array($res)) {
             $others = [];
             $byId = [];
             foreach ($listings as $l) {
@@ -474,10 +455,16 @@ class CommandService extends CacheService
             SYSTEM
         ];
 
-        $response = $this->client->chat()->create([
-            'model' => 'gpt-5.4-mini',
-            'functions' => [
+        $response = $this->claude->function('', array_merge(
+                [$systemMessage],
+                $thread,
                 [
+                    [
+                        'role' => 'user',
+                        'content' => "Here are the available agents:\n" . json_encode($agents, JSON_PRETTY_PRINT)
+                    ]
+                ]
+            ), [
                     'name' => 'pick_agents',
                     'description' => 'Pick the best agent and other alternatives',
                     'parameters' => [
@@ -520,25 +507,11 @@ class CommandService extends CacheService
                         ],
                         'required' => ['message', 'suggested', 'others', 'follow_up']
                     ]
-                ]
-            ],
-            'function_call' => ['name' => 'pick_agents'],
-            'messages' => array_merge(
-                [$systemMessage],
-                $thread,
-                [
-                    [
-                        'role' => 'user',
-                        'content' => "Here are the available agents:\n" . json_encode($agents, JSON_PRETTY_PRINT)
-                    ]
-                ]
-            ),
-        ]);
+                ]);
 
-        $fn = $response->choices[0]->message->functionCall ?? null;
+        $res = $response->data;
 
-        if ($fn && isset($fn->arguments)) {
-            $res = json_decode($fn->arguments, true);
+        if (is_array($res)) {
             $others = [];
 
             foreach($res['others'] as $o)
@@ -638,9 +611,7 @@ class CommandService extends CacheService
         - No extra text
         PROMPT;
     
-        $response = $this->client->chat()->create([
-            'model' => 'gpt-5.4-mini',
-            'messages' => array_merge(
+        $response = $this->claude->text('', array_merge(
                 [
                     [
                         'role' => 'system', // ✅ important fix
@@ -648,10 +619,9 @@ class CommandService extends CacheService
                     ],
                 ],
                 $thread // ✅ flatten into messages
-            ),
-        ]);
+            ));
     
-        $classification = trim(strtolower($response->choices[0]->message->content ?? ''));
+        $classification = trim(strtolower($response->text));
     
         if (!in_array($classification, ['normal', 'listing', 'agent', 'price', 'count', 'area', 'project', 'afford', 'worth', 'cost', 'rentbuy', 'invest', 'locate'])) {
             return 'normal';
@@ -668,13 +638,10 @@ class CommandService extends CacheService
     public function extractProjects(array $thread): array
     {
         try {
-            $response = $this->client->chat()->create([
-                'model' => 'gpt-5.4-mini',
-                'messages' => array_merge([[
+            $response = $this->claude->function('', array_merge([[
                     'role' => 'system',
                     'content' => 'You extract the names of specific real-estate developments (condo towers, subdivisions, projects) from the MOST RECENT user message for Filipino Homes, Philippines. Return each name as the user wrote it, without the city. Up to two names (two means a comparison). Leave the city empty unless named.',
-                ]], $thread),
-                'functions' => [[
+                ]], $thread), [
                     'name' => 'extract_projects',
                     'description' => 'The named developments and optional city.',
                     'parameters' => [
@@ -685,10 +652,8 @@ class CommandService extends CacheService
                         ],
                         'required' => ['projects', 'city'],
                     ],
-                ]],
-                'function_call' => ['name' => 'extract_projects'],
-            ]);
-            $args = json_decode($response->choices[0]->message->functionCall->arguments ?? '{}', true) ?: [];
+                ]);
+            $args = $response->data ?? [];
             $names = array_values(array_filter(array_map(fn ($n) => is_string($n) ? trim($n) : '', (array) ($args['projects'] ?? []))));
 
             return ['projects' => array_slice($names, 0, 2), 'city' => is_string($args['city'] ?? null) ? trim($args['city']) : ''];
@@ -750,11 +715,7 @@ class CommandService extends CacheService
         // Merge system message with the conversation thread
         $messages = array_merge([$systemMessage], $thread);
     
-        $response = $this->client->chat()->create([
-            'model' => 'gpt-5.4-mini',
-            'messages' => $messages,
-            'functions' => [
-                [
+        $response = $this->claude->function('', $messages, [
                     'name' => 'extract_property',
                     'description' => 'Extract property search filters based ONLY on the latest relevant intent.',
                     'parameters' => [
@@ -882,14 +843,11 @@ class CommandService extends CacheService
                             'price_dropped_days'
                         ],
                     ],
-                ],
-            ],
-            'function_call' => ['name' => 'extract_property'],
-        ]);
+                ]);
     
-        $fn = $response->choices[0]->message->functionCall ?? null;
+        $fn = $response->data;
     
-        if (!$fn || empty($fn->arguments)) {
+        if (! is_array($fn) || $fn === []) {
             return [
                 'function' => 'extract_property',
                 'arguments' => [
@@ -915,7 +873,7 @@ class CommandService extends CacheService
             ];
         }
     
-        $args = json_decode($fn->arguments, true) ?: [];
+        $args = $fn;
 
         // The two newest filters are easy for the model to over-apply, and either one empties the
         // results when wrong — so each needs the user's own words in the latest message.
@@ -936,7 +894,7 @@ class CommandService extends CacheService
         $args['unverifiable'] = array_slice(array_values(array_filter(array_map(fn ($w) => mb_substr(trim((string) $w), 0, 40), (array) ($args['unverifiable'] ?? [])))), 0, 4);
 
         return [
-            'function' => $fn->name,
+            'function' => 'extract_property',
             'arguments' => $args,
         ];
     }
@@ -961,11 +919,7 @@ class CommandService extends CacheService
             SYSTEM
         ];
     
-        $response = $this->client->chat()->create([
-            'model' => 'gpt-5.4-mini',
-            'messages' => array_merge([$systemMessage], $thread),
-            'functions' => [
-                [
+        $response = $this->claude->function('', array_merge([$systemMessage], $thread), [
                     'name' => 'extract_agent',
                     'description' => 'Extract agent search filters based ONLY on the latest relevant intent.',
                     'parameters' => [
@@ -1018,14 +972,11 @@ class CommandService extends CacheService
                         ],
                         'required' => ['name', 'email', 'listings_count', 'agent_address', 'listing_address', 'property_type', 'property_subtype']
                     ]
-                ]
-            ],
-            'function_call' => ['name' => 'extract_agent'],
-        ]);
+                ]);
     
-        $fn = $response->choices[0]->message->functionCall ?? null;
+        $fn = $response->data;
     
-        if (!$fn || empty($fn->arguments)) {
+        if (! is_array($fn) || $fn === []) {
             return [
                 'function' => 'extract_agent',
                 'arguments' => [
@@ -1040,10 +991,10 @@ class CommandService extends CacheService
             ];
         }
     
-        $decoded = json_decode($fn->arguments, true);
+        $decoded = $fn;
     
         return [
-            'function' => $fn->name ?? 'extract_agent',
+            'function' => 'extract_agent',
             'arguments' => [
                 'name' => $decoded['name'] ?? '',
                 'agent_address' => $decoded['agent_address'] ?? '',
@@ -1054,22 +1005,5 @@ class CommandService extends CacheService
                 'property_subtype' => $decoded['property_subtype'] ?? ''
             ],
         ];
-    }
-
-    public function parseListingQuery($query)
-    {
-        $prompt = "";
-
-        $response = $this->client->chat()->create([
-            'model' => 'gpt-5.4-mini',
-            'messages' => array_merge(
-                [
-                    [
-                        'role' => 'system',
-                        'content' => $prompt,
-                    ],
-                ],
-            ),
-        ]);
     }
 }

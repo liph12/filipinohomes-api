@@ -7,16 +7,15 @@ use App\Services\Reports\Executive\ReportRange;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use OpenAI\Resources\Chat;
-use OpenAI\Responses\Chat\CreateResponse;
-use OpenAI\Testing\ClientFake;
+use App\Services\AI\ClaudeReply;
 use Tests\Concerns\CreatesExecutiveReportTables;
+use Tests\Fakes\FakeClaude;
 use Tests\TestCase;
 
 /**
  * The AI Analysis card: written on demand, stored per date range, never
  * re-billed for unchanged numbers, and never showing a number the report
- * didn't compute. OpenAI is faked throughout.
+ * didn't compute. Claude is faked throughout.
  */
 class ExecutiveAnalysisTest extends TestCase
 {
@@ -39,7 +38,7 @@ class ExecutiveAnalysisTest extends TestCase
         $this->createExecutiveReportTables();
         $this->id = $this->seedExecutiveScenario();
         $this->range = ReportRange::resolve('2026-11-01', '2026-11-10');
-        config(['services.openai.key' => null, 'services.openai.chat_model' => 'gpt-test']);
+        config(['services.anthropic.key' => null]);
     }
 
     protected function tearDown(): void
@@ -48,11 +47,9 @@ class ExecutiveAnalysisTest extends TestCase
         parent::tearDown();
     }
 
-    private static function reply(array $arguments): CreateResponse
+    private static function reply(array $arguments): ClaudeReply
     {
-        return CreateResponse::fake(['choices' => [[
-            'message' => ['content' => null, 'function_call' => ['name' => 'write_executive_analysis', 'arguments' => json_encode($arguments)]],
-        ]]]);
+        return FakeClaude::answer($arguments);
     }
 
     private static function goodAnswer(): array
@@ -67,7 +64,7 @@ class ExecutiveAnalysisTest extends TestCase
         ];
     }
 
-    private function service(?ClientFake $fake = null): ExecutiveAnalysisService
+    private function service(?FakeClaude $fake = null): ExecutiveAnalysisService
     {
         $service = app(ExecutiveAnalysisService::class);
 
@@ -84,7 +81,7 @@ class ExecutiveAnalysisTest extends TestCase
 
     public function test_it_writes_stores_and_reuses_the_analysis(): void
     {
-        $fake = new ClientFake([self::reply(self::goodAnswer())]);
+        $fake = new FakeClaude([self::reply(self::goodAnswer())]);
 
         $first = $this->service($fake)->generate($this->range, $this->now, $this->id['u1']);
         $this->assertSame('ok', $first['status']);
@@ -96,12 +93,9 @@ class ExecutiveAnalysisTest extends TestCase
         $this->assertSame('9', $prev['text']);
         $this->assertSame(['start' => '2026-10-01', 'end' => '2026-10-10'], collect($analysis['bullets'][1]['segments'])->where('fact', 'listings_added')->last()['range']);
 
-        $fake->assertSent(Chat::class, fn (string $method, array $p) => $method === 'create'
-            && $p['model'] === 'gpt-test'
-            && $p['function_call'] === ['name' => 'write_executive_analysis']
-            && ! array_key_exists('temperature', $p)
-            && ! array_key_exists('max_tokens', $p)
-            && str_contains($p['messages'][1]['content'], '{agents_dormant_30d} | Dormant 30+ days | value 1'));
+        $fake->assertSent(fn (array $call) => $call['function'] === 'write_executive_analysis'
+            && $call['effort'] === 'medium'
+            && str_contains($call['messages'][0]['content'][0]['text'], '{agents_dormant_30d} | Dormant 30+ days | value 1'));
 
         $row = DB::table('executive_report_analyses')->first();
         $this->assertSame(['2026-11-01', '2026-11-10', $this->id['u1']], [$row->date_start, $row->date_end, (int) $row->user_id]);
@@ -110,13 +104,13 @@ class ExecutiveAnalysisTest extends TestCase
         $this->assertSame('ok', $this->service($fake)->stored($this->range, $this->now)['status']);
         $again = $this->service($fake)->generate($this->range, $this->now, null);
         $this->assertTrue($again['reused']);
-        $fake->assertSent(Chat::class, 1);
+        $fake->assertSent(1);
         $this->assertSame(1, DB::table('executive_report_analyses')->count());
     }
 
     public function test_reading_never_calls_the_model(): void
     {
-        $fake = new ClientFake([]);
+        $fake = new FakeClaude([]);
 
         $this->assertSame('none', $this->service($fake)->stored($this->range, $this->now)['status']);
         $fake->assertNothingSent();
@@ -128,7 +122,7 @@ class ExecutiveAnalysisTest extends TestCase
         $answer['bullets'][0]['text'] = '42 agents are dormant.';
         $answer['bullets'][1]['text'] = 'Listings rose 800%.';
 
-        $result = $this->service(new ClientFake([self::reply($answer)]))->generate($this->range, $this->now, null);
+        $result = $this->service(new FakeClaude([self::reply($answer)]))->generate($this->range, $this->now, null);
 
         $this->assertSame('error', $result['status']);
         $this->assertSame(0, DB::table('executive_report_analyses')->count());
@@ -136,30 +130,30 @@ class ExecutiveAnalysisTest extends TestCase
 
     public function test_a_failed_call_is_an_error_not_an_exception(): void
     {
-        $result = $this->service(new ClientFake([new \RuntimeException('cURL error 28: timed out')]))->generate($this->range, $this->now, null);
+        $result = $this->service(new FakeClaude([new \RuntimeException('cURL error 28: timed out')]))->generate($this->range, $this->now, null);
 
         $this->assertSame('error', $result['status']);
     }
 
     public function test_regenerate_waits_a_minute_then_writes_a_new_one(): void
     {
-        $fake = new ClientFake([self::reply(self::goodAnswer()), self::reply(self::goodAnswer())]);
+        $fake = new FakeClaude([self::reply(self::goodAnswer()), self::reply(self::goodAnswer())]);
         $service = $this->service($fake);
         $service->generate($this->range, $this->now, null);
 
         $soon = $service->generate($this->range, $this->now->copy()->addSeconds(30), null, regenerate: true);
         $this->assertSame(30, $soon['cooldown']);
-        $fake->assertSent(Chat::class, 1);
+        $fake->assertSent(1);
 
         $later = $service->generate($this->range, $this->now->copy()->addSeconds(61), null, regenerate: true);
         $this->assertSame('ok', $later['status']);
-        $fake->assertSent(Chat::class, 2);
+        $fake->assertSent(2);
         $this->assertSame(2, DB::table('executive_report_analyses')->count());
     }
 
     public function test_a_saved_analysis_goes_stale_when_the_numbers_move(): void
     {
-        $service = $this->service(new ClientFake([self::reply(self::goodAnswer())]));
+        $service = $this->service(new FakeClaude([self::reply(self::goodAnswer())]));
         $service->generate($this->range, $this->now, null);
         $this->assertFalse($service->stored($this->range, $this->now)['stale']);
 
@@ -183,7 +177,7 @@ class ExecutiveAnalysisTest extends TestCase
 
     public function test_the_daily_cap_and_one_call_at_a_time(): void
     {
-        $fake = new ClientFake([]);
+        $fake = new FakeClaude([]);
 
         Cache::put('exec-report:v1:analysis-calls:2026-11-10', 40, 3600);
         $this->assertSame(['status' => 'limited'], $this->service($fake)->generate($this->range, $this->now, null));

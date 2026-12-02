@@ -76,9 +76,9 @@ Schedule::command('reports:send-website-analytics')
 Schedule::command('reports:scan-sold-claims')->hourlyAt(17)->withoutOverlapping(30);
 
 // AI Report — the hub's and the Agents page's analyses written ahead for
-// "Last 30 days" and "This month", so they open ready: at most four OpenAI
+// "Last 30 days" and "This month", so they open ready: at most four Claude
 // calls a night. A lock in the shared database keeps a second scheduler host
-// from paying twice; without OPENAI_API_KEY it logs and writes nothing.
+// from paying twice; without ANTHROPIC_API_KEY it logs and writes nothing.
 Schedule::command('reports:write-analyses')->dailyAt('05:00')->timezone('Asia/Manila')->withoutOverlapping(60);
 
 // Personal greeting + poster TO each active agent celebrating today. Same

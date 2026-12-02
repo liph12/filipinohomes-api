@@ -4,7 +4,7 @@ namespace App\Services\OpenAI;
 
 use App\Models\Listing;
 use App\Services\Listing\PriceGuideService;
-use OpenAI;
+use App\Services\AI\Claude;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -41,11 +41,11 @@ class InvestCommandService extends CacheService
 
     private const SELLING_COST_PCT = 7.5;
 
-    private $client;
+    private Claude $claude;
 
     public function __construct(private readonly PriceGuideService $guide, private readonly PriceCommandService $price, private readonly DataLayerService $data)
     {
-        $this->client = OpenAI::client(config('services.openai.key'));
+        $this->claude = app(Claude::class);
     }
 
     /** From a card button: "Is this a good investment? listing #123". */
@@ -404,9 +404,7 @@ class InvestCommandService extends CacheService
             $empty['listing_id'] = (int) $m[1];
         }
         try {
-            $response = $this->client->chat()->create([
-                'model' => 'gpt-5.4-mini',
-                'messages' => array_merge([[
+            $response = $this->claude->function('', array_merge([[
                     'role' => 'system',
                     'content' => <<<'SYSTEM'
                     You extract the inputs of a Philippine "is this a good investment" question for Filipino Homes from the MOST RECENT user message (earlier messages only for a place, type or listing it refers to).
@@ -414,8 +412,7 @@ class InvestCommandService extends CacheService
                     City and barangay when named ("Lahug" is a barangay of "Cebu City"; "IT Park" is in Lahug; "BGC" is in Taguig City). "2BR" = "2 Bedroom"; 4 or more = "4+ Bedroom".
                     Down payment as a percent, term in years, rate as a percent per year. Leave what is not said as 0 or "".
                     SYSTEM,
-                ]], $thread),
-                'functions' => [[
+                ]], $thread), [
                     'name' => 'extract_investment',
                     'description' => 'The inputs of an investment question.',
                     'parameters' => [
@@ -433,10 +430,8 @@ class InvestCommandService extends CacheService
                         ],
                         'required' => ['price', 'rent', 'city', 'barangay', 'property_type', 'tier', 'down_pct', 'term_years', 'rate_pct'],
                     ],
-                ]],
-                'function_call' => ['name' => 'extract_investment'],
-            ]);
-            $args = json_decode($response->choices[0]->message->functionCall->arguments ?? '{}', true) ?: [];
+                ]);
+            $args = $response->data ?? [];
 
             return [
                 'listing_id' => $empty['listing_id'],

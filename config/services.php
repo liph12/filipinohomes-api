@@ -48,10 +48,12 @@ return [
         'key' => env('HOMESPHNEWS_API_KEY'),
     ],
 
-    'openai' => [
-        'key' => env('OPENAI_API_KEY'),
-        // Chat model for the analytics assistant + daily-report summary.
-        'chat_model' => env('OPENAI_CHAT_MODEL', 'gpt-5.4-mini'),
+    // Claude (Anthropic): every AI feature — ASA GPT, the listing title / description / photo tools,
+    // the analytics assistant, the executive and daily-report write-ups, NATCON sponsor captions.
+    // App\Services\AI\Claude is the one place it is called from.
+    'anthropic' => [
+        'key' => env('ANTHROPIC_API_KEY'),
+        'model' => env('CLAUDE_MODEL', 'claude-haiku-5-5'),
     ],
 
     // Inquiry Filipinohomes Assistant (App\Services\Inquiry\InquiryAiReplyService): the
