@@ -42,6 +42,16 @@ final class McpInstructions
         More answers: when someone asks how something works on the Filipino Homes website, where to find something there, or what a status means, call fh_site_guide (with no topic it lists the topics, then ask for the one that fits). To find an agent, a listing, a team or an event by name, or a listing by its code, call fh_find. For "what needs my attention today", or a morning check, call fh_today. Every answer about a record has a link to its page on the website: give the person the link and say where it goes. You are never given phone numbers or email addresses; when someone needs to reach a person, point them to that record's page.
         TEXT;
 
+    /** Company events, when config('fhmcp.event_writes') is on: an admin's tools edit any event. */
+    private const EVENTS_ADMIN = <<<'TEXT'
+        Company events: you can create and edit company events exactly like the dashboard's event form: fh_create_event and fh_update_event, for any event (fh_events lists them, with their ids). Before you create or change one, repeat the details back to the person and wait for their OK. Times are Manila wall clocks. You cannot delete an event, upload its photos or see who signed up: those are done in the dashboard's Events page.
+        TEXT;
+
+    /** Company events for an agent or a team leader: their own only. */
+    private const EVENTS_OWN = <<<'TEXT'
+        Your events: you can create company events and edit the ones this person created, exactly like the dashboard's event form: my_create_event and my_update_event (my_events lists theirs, with their ids). They go live on the public site as the form does. Before you create or change one, repeat the details back to the person and wait for their OK. Times are Manila wall clocks. You cannot edit anyone else's event, delete one, upload photos or see who signed up: photos and sign-ups are in the dashboard's Events page.
+        TEXT;
+
     /** What the server says to this person (nobody, for a client that has not signed in). */
     public static function for(?User $user): string
     {
@@ -53,17 +63,28 @@ final class McpInstructions
 
         // The admin's extra tools (Capability::More) are told of only to an admin they are open to.
         $more = $role === McpRole::Admin && CapabilitySwitch::allows(Capability::More, $role) ? "\n\n".self::MORE : '';
+        // The event tools, while config('fhmcp.event_writes') is on (FhWriteTool::open()).
+        $events = (bool) config('fhmcp.event_writes')
+            ? "\n\n".($role === McpRole::Admin ? self::EVENTS_ADMIN : self::EVENTS_OWN)
+            : '';
+        $eventsNote = $events === '' ? '' : ' Company events are the other exception (below).';
 
         if (! DraftOwner::mayPrepare($user, $role)) {
-            return self::BASE.$more;
+            $text = $events === '' ? self::BASE : str_replace(
+                'What you cannot do: change, create, delete, send or approve anything.',
+                'What you cannot do: change, create, delete, send or approve anything, except company events (below).',
+                self::BASE,
+            );
+
+            return $text.$events.$more;
         }
 
         $text = str_replace(
             ['Filipino Homes reporting, read-only.', 'What you cannot do: change, create, delete, send or approve anything.'],
-            ['Filipino Homes reporting, and preparing listings.', 'What you cannot do: change, delete, send or approve anything on Filipino Homes, or publish a listing. The one thing you can create is a prepared listing (below), which only the agent can see.'],
+            ['Filipino Homes reporting, and preparing listings.', 'What you cannot do: change, delete, send or approve anything on Filipino Homes, or publish a listing. The one thing you can create is a prepared listing (below), which only the agent can see.'.$eventsNote],
             self::BASE,
         );
 
-        return $text."\n\n".self::PREPARING.$more;
+        return $text."\n\n".self::PREPARING.$events.$more;
     }
 }

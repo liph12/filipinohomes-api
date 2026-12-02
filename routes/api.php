@@ -806,6 +806,18 @@ Route::middleware('strip.tags')->group(function () {
             Route::post('/agent/briefs/{brief}/listing', [BriefLinkController::class, 'attachListing'])->whereNumber('brief');
             Route::get('/admin/briefs', [BriefLinkController::class, 'adminBriefs']);
 
+            // ── Company Events — an agent's own: the agent dashboard's Events page lists, creates and edits
+            //    the events the agent made (CompanyEventController holds every call to its own events), adds
+            //    and removes their photos, and reads their sign-ups. Deleting stays with admins.
+            Route::middleware(RoleMiddleware::class.':agent')->prefix('/agent/events')->group(function () {
+                Route::get('/', [CompanyEventController::class, 'index']);
+                Route::post('/', [CompanyEventController::class, 'store']);
+                Route::post('/photos', [CompanyEventController::class, 'storePhoto'])->middleware('throttle:120,1');
+                Route::delete('/photos/{photo}', [CompanyEventController::class, 'destroyPhoto']);
+                Route::patch('/{event}', [CompanyEventController::class, 'update']);
+                Route::get('/{event}/registrations', [CompanyEventController::class, 'registrations']);
+            });
+
             // Convention gallery READS + face search — agents too: the FH
             // agent dashboard (/agent/natcon/gallery) shows the same album
             // browser and find-my-photos as the admin Gallery tab, minus
@@ -933,7 +945,7 @@ Route::middleware('strip.tags')->group(function () {
                 Route::delete('/admin/natcon/form-fields/{field}', [NatconFormFieldController::class, 'destroy']);
 
                 // AI sponsor thank-you caption for the poster tool. Admin-only. Throttled:
-                // each hit is a real OpenAI call.
+                // each hit is a real Claude call.
                 Route::post('/admin/natcon/sponsor-caption', [NatconSponsorCaptionController::class, 'generate'])
                     ->middleware('throttle:15,1');
 
@@ -1129,7 +1141,7 @@ Route::middleware('strip.tags')->group(function () {
                 // Inquiry Filipinohomes Assistant — settings KV behind InquiryAiReplyService;
                 // consumed by `inquiries:ai-reply` (routes/console.php). Same
                 // literal-before-{inquiry}-wildcard rule as auto-approval above.
-                // Preview may call OpenAI, hence the tighter throttle.
+                // Preview may call Claude, hence the tighter throttle.
                 // Unanswered Inquiries (admin sidebar): approved listing
                 // inquiries no person has replied to. Literal before {inquiry}.
                 Route::get('/admin/inquiries/unanswered', [UnansweredInquiryController::class, 'index']);
@@ -1306,7 +1318,7 @@ Route::middleware('strip.tags')->group(function () {
                 Route::get('/admin/client-insights/missed-reply', [\App\Http\Controllers\Admin\ClientInsightsController::class, 'missedReply']);
                 // Executive Report — summary cached per date range; /drill lists the
                 // records behind any number on the page. GET /analysis only reads the
-                // saved AI analysis; POST may call OpenAI (also capped per day).
+                // saved AI analysis; POST may call Claude (also capped per day).
                 Route::get('/admin/executive-report', [\App\Http\Controllers\Admin\ExecutiveReportController::class, 'summary']);
                 Route::get('/admin/executive-report/drill', [\App\Http\Controllers\Admin\ExecutiveReportController::class, 'drill']);
                 Route::get('/admin/executive-report/agents', [\App\Http\Controllers\Admin\ExecutiveReportController::class, 'agents']);
@@ -1322,8 +1334,8 @@ Route::middleware('strip.tags')->group(function () {
                 Route::get('/admin/analytics/report-settings', [AnalyticsController::class, 'reportSettings']);
                 Route::put('/admin/analytics/report-settings', [AnalyticsController::class, 'updateReportSettings']);
                 Route::post('/admin/analytics/report-test', [AnalyticsController::class, 'sendTestReport'])
-                    ->middleware('throttle:3,1'); // GA + OpenAI + SMTP per click
-                // FH Analytics Assistant (OpenAI tool loop over GA/GSC).
+                    ->middleware('throttle:3,1'); // GA + Claude + SMTP per click
+                // FH Analytics Assistant (Claude tool loop over GA/GSC).
                 Route::post('/admin/analytics/chat', [AnalyticsController::class, 'chat'])
                     ->middleware('throttle:20,1');
             });

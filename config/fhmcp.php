@@ -54,6 +54,11 @@ return [
     // default: a key-less request is a plain 401.
     'open_handshake' => (bool) env('FH_MCP_OPEN_HANDSHAKE', false),
 
+    // The one thing Claude may change: an admin creating and editing company events
+    // (fh_create_event, fh_update_event — the dashboard's event form). Off by default: while it is
+    // off the two tools are not listed and refuse if named, and the server is wholly read-only.
+    'event_writes' => (bool) env('FH_MCP_EVENT_WRITES', false),
+
     // Requests a minute for one key (every call a client makes counts, listing the tools too).
     'rate_limit' => (int) env('FH_MCP_RATE_LIMIT', 60),
 

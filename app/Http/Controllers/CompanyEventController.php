@@ -7,7 +7,7 @@ use App\Models\CompanyEventPhoto;
 use App\Models\CompanyEventRegistration;
 use App\Natcon\Services\LandingCachePurger;
 use App\Services\CompanyEventPhotoService;
-use Carbon\Carbon;
+use App\Services\Events\CompanyEventWriter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -15,8 +15,10 @@ use RuntimeException;
 
 /**
  * Company Events — the dashboard's event manager (title, description, time,
- * place, pictures). Admin-only: every route sits inside RoleMiddleware:admin —
- * except the PUBLIC PAGE trio at the bottom: publicIndex / publicShow (token-
+ * place, pictures). Admins manage every event (/admin/events, RoleMiddleware:admin). Agents manage
+ * their OWN (/agent/events, RoleMiddleware:agent): list, create, edit, photos and sign-ups, held to
+ * events they created (created_by) — anyone else's answers 404, as if it were not there. Deleting an
+ * event or a sign-up is admin-only. Then the PUBLIC PAGE trio at the bottom: publicIndex / publicShow (token-
  * less reads for the site's SSR and Googlebot) and register (guest token +
  * throttle), which collects name, mobile, email, address and a note into
  * company_event_registrations. Sign-ups never leave the admin API.
@@ -36,12 +38,14 @@ class CompanyEventController extends Controller
     public function __construct(
         private CompanyEventPhotoService $photos,
         private LandingCachePurger $purger,
+        private CompanyEventWriter $writer,
     ) {}
 
-    /** GET /admin/events — every live event, soonest-upcoming block first. */
-    public function index(): JsonResponse
+    /** GET /admin/events — every live event (an agent's: their own), soonest-upcoming block first. */
+    public function index(Request $request): JsonResponse
     {
         $events = CompanyEvent::live()
+            ->when(! $this->isAdmin($request), fn ($q) => $q->where('created_by', $request->user()?->id))
             ->with('livePhotos')
             ->withCount('registrations')
             ->orderByDesc('starts_at')
@@ -55,28 +59,17 @@ class CompanyEventController extends Controller
     /** POST /admin/events */
     public function store(Request $request): JsonResponse
     {
-        $data = $this->validated($request, creating: true);
+        $event = $this->writer->create($request->all(), $request->user()?->id, $this->source($request));
 
-        $event = new CompanyEvent(array_merge($data, [
-            'status' => CompanyEvent::STATUS_ACTIVE,
-            'created_by' => $request->user()?->id,
-        ]));
-        $event->auditSource = 'admin_company_events';
-        $event->save();
-        $this->purger->purgeCompanyEvents($event->slug);
-
-        return response()->json(['data' => $this->present($event)], 201);
+        // Read back, so the defaults the database filled in (public, registrations open) show as saved.
+        return response()->json(['data' => $this->present($event->fresh(['livePhotos'])->loadCount('registrations'))], 201);
     }
 
     /** PATCH /admin/events/{event} */
     public function update(Request $request, CompanyEvent $event): JsonResponse
     {
-        $data = $this->validated($request, creating: false, event: $event);
-
-        $event->fill($data);
-        $event->auditSource = 'admin_company_events';
-        $event->save();
-        $this->purger->purgeCompanyEvents($event->slug);
+        $this->mustManage($request, $event);
+        $event = $this->writer->update($event, $request->all(), $this->source($request));
 
         return response()->json(['data' => $this->present($event->fresh(['livePhotos'])->loadCount('registrations'))]);
     }
@@ -94,8 +87,9 @@ class CompanyEventController extends Controller
     }
 
     /** GET /admin/events/{event}/registrations — every sign-up, newest first. */
-    public function registrations(CompanyEvent $event): JsonResponse
+    public function registrations(Request $request, CompanyEvent $event): JsonResponse
     {
+        $this->mustManage($request, $event);
         $rows = $event->registrations()->orderByDesc('id')->get();
 
         return response()->json([
@@ -251,6 +245,7 @@ class CompanyEventController extends Controller
         if (! $event) {
             return response()->json(['message' => 'Event not found.'], 404);
         }
+        $this->mustManage($request, $event);
 
         try {
             $photo = $this->photos->store($event, $request->file('photo'), $request->user()?->id);
@@ -262,52 +257,37 @@ class CompanyEventController extends Controller
     }
 
     /** DELETE /admin/events/photos/{photo} — status flip, same reason. */
-    public function destroyPhoto(CompanyEventPhoto $photo): JsonResponse
+    public function destroyPhoto(Request $request, CompanyEventPhoto $photo): JsonResponse
     {
+        $this->mustManage($request, CompanyEvent::query()->find($photo->company_event_id));
         $photo->status = CompanyEventPhoto::STATUS_DELETED;
-        $photo->auditSource = 'admin_company_events';
+        $photo->auditSource = $this->source($request);
         $photo->save();
 
         return response()->json(['data' => true]);
     }
 
-    /**
-     * Shared validation + wall-clock parsing. On create everything is
-     * required; on update fields arrive piecemeal (PATCH).
-     */
-    private function validated(Request $request, bool $creating, ?CompanyEvent $event = null): array
+    private function isAdmin(Request $request): bool
     {
-        $req = $creating ? 'required' : 'sometimes';
-        $data = $request->validate([
-            'title' => $req.'|string|max:160',
-            'description' => 'sometimes|nullable|string|max:5000',
-            'place' => $req.'|string|max:255',
-            'starts_at' => $req.'|date_format:Y-m-d\TH:i',
-            'ends_at' => 'sometimes|nullable|date_format:Y-m-d\TH:i',
-            'timezone' => 'sometimes|string|timezone|max:64',
-            'is_public' => 'sometimes|boolean',
-            'registration_open' => 'sometimes|boolean',
-            'capacity' => 'sometimes|nullable|integer|min:1|max:100000',
-        ]);
+        return $request->user()?->role?->name === 'admin';
+    }
 
-        $tz = $data['timezone'] ?? $event?->timezone ?? 'Asia/Manila';
+    /** Admins manage every event; anyone else (an agent) only a live one they created — else 404, as if absent. */
+    private function mustManage(Request $request, ?CompanyEvent $event): void
+    {
+        $mine = $event !== null
+            && $event->status === CompanyEvent::STATUS_ACTIVE
+            && (int) $event->created_by === (int) $request->user()?->id;
 
-        if (array_key_exists('starts_at', $data)) {
-            $data['starts_at'] = Carbon::parse($data['starts_at'], $tz)->utc();
+        if ($event === null || (! $this->isAdmin($request) && ! $mine)) {
+            abort(response()->json(['message' => 'Event not found.'], 404));
         }
-        if (array_key_exists('ends_at', $data)) {
-            $data['ends_at'] = $data['ends_at'] === null
-                ? null
-                : Carbon::parse($data['ends_at'], $tz)->utc();
-        }
+    }
 
-        $starts = $data['starts_at'] ?? $event?->starts_at;
-        $ends = array_key_exists('ends_at', $data) ? $data['ends_at'] : $event?->ends_at;
-        if ($starts && $ends && $ends->lessThan($starts)) {
-            abort(response()->json(['message' => 'The end time must be after the start time.'], 422));
-        }
-
-        return $data;
+    /** The activity log's source: which dashboard made the change. */
+    private function source(Request $request): string
+    {
+        return $this->isAdmin($request) ? 'admin_company_events' : 'agent_company_events';
     }
 
     private function present(CompanyEvent $e): array

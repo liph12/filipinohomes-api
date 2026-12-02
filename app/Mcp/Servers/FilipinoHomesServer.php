@@ -7,6 +7,7 @@ use App\Mcp\Support\McpUrl;
 use App\Mcp\Support\RecordedCallTool;
 use App\Mcp\Tools\Admin\FhAiVisibility;
 use App\Mcp\Tools\Admin\FhClients;
+use App\Mcp\Tools\Admin\FhEvents;
 use App\Mcp\Tools\Admin\FhFind;
 use App\Mcp\Tools\Admin\FhGuide;
 use App\Mcp\Tools\Admin\FhLookup;
@@ -17,6 +18,7 @@ use App\Mcp\Tools\Admin\FhMetricsCatalog;
 use App\Mcp\Tools\Admin\FhSiteGuide;
 use App\Mcp\Tools\Admin\FhToday;
 use App\Mcp\Tools\Admin\FhTraffic;
+use App\Mcp\Tools\Agent\MyEvents;
 use App\Mcp\Tools\Agent\MyGuide;
 use App\Mcp\Tools\Agent\MyLookup;
 use App\Mcp\Tools\Agent\MyMetric;
@@ -31,6 +33,10 @@ use App\Mcp\Tools\TeamLeader\TeamMetricBreakdown;
 use App\Mcp\Tools\TeamLeader\TeamMetricRecords;
 use App\Mcp\Tools\TeamLeader\TeamMetricsCatalog;
 use App\Mcp\Tools\TeamLeader\TeamRoster;
+use App\Mcp\Tools\Write\FhCreateEvent;
+use App\Mcp\Tools\Write\FhUpdateEvent;
+use App\Mcp\Tools\Write\MyCreateEvent;
+use App\Mcp\Tools\Write\MyUpdateEvent;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Laravel\Mcp\Schema\Icon;
@@ -41,10 +47,10 @@ use Laravel\Mcp\Server\Tool;
 use ReflectionClass;
 
 /**
- * Filipino Homes as Claude sees it: twenty-four read-only tools: twelve for admins (company-wide, fh_*: website
- * traffic, AI visibility, the client journey and a guide among them, and three more behind a switch, below),
- * six for agents (their own work only, my_*) and six for team leaders (their team and its members, team_*), each
- * role with a guide to what it can ask. An admin or an agent is shown their own, a team leader the agent tools
+ * Filipino Homes as Claude sees it: twenty-six read-only tools: thirteen for admins (company-wide, fh_*: website
+ * traffic, AI visibility, the client journey, the company events and a guide among them, and three more behind a
+ * switch, below), seven for agents (their own work and their own events, my_*) and six for team leaders (their team
+ * and its members, team_*), each role with a guide to what it can ask. An admin or an agent is shown their own, a team leader the agent tools
  * (but not my_guide) and the team six (McpTool::shouldRegister), whatever the model asks for.
  *
  * Three of the admin tools are opened by a capability switch (Capability::More, "More answers" in System Settings >
@@ -54,17 +60,22 @@ use ReflectionClass;
  * They only read, every link is built by McpLinks, and none gives a contact detail, a photo or an avatar.
  *
  * Then two for preparing listings, shown only to the people the drafts switch
- * lets (DraftSwitch, off until someone turns it on): save_listing_draft, the one
- * tool of the server that writes, and my_listing_drafts, which reads. A prepared
- * listing is not a listing: nothing public shows it, and the agent publishes it
- * on the website.
+ * lets (DraftSwitch, off until someone turns it on): save_listing_draft, which
+ * writes, and my_listing_drafts, which reads. A prepared listing is not a listing:
+ * nothing public shows it, and the agent publishes it on the website.
  *
- * What is NOT here is the point. There is no tool that publishes, changes,
- * deletes, sends or runs anything, no way to reach the database, a file or a
- * server, and no generic "run this" tool to add one through. A request to
- * delete the tables has nothing to call. Adding a tool is a code change that
- * has to pass tests/Feature/FhMcpTest (which reads the tools' code for anything
- * that writes, and lists the one that may by name). See docs/mcp.md.
+ * And four that create and edit company events, exactly like the dashboard's event
+ * form (CompanyEventWriter), off unless config('fhmcp.event_writes') is on:
+ * fh_create_event / fh_update_event (an admin, any event) and my_create_event /
+ * my_update_event (an agent or team leader, only the events they created). They
+ * cannot delete an event, add photos or see who signed up (Tools/Write).
+ *
+ * What is NOT here is the point. There is no tool that publishes, deletes, sends
+ * or runs anything, no way to reach the database, a file or a server, and no
+ * generic "run this" tool to add one through. A request to delete the tables has
+ * nothing to call. Adding a tool is a code change that has to pass
+ * tests/Feature/FhMcpTest (which reads the tools' code for anything that writes,
+ * and lists the five that may by name). See docs/mcp.md.
  */
 #[Name('Filipino Homes')]
 #[Version('1.0.0')]
@@ -87,12 +98,20 @@ class FilipinoHomesServer extends Server
         FhSiteGuide::class,
         FhFind::class,
         FhToday::class,
+        FhEvents::class,
+        // Company events, created and edited like the dashboard's form; only while config('fhmcp.event_writes') is on.
+        FhCreateEvent::class,
+        FhUpdateEvent::class,
         MyMetricsCatalog::class,
         MyMetric::class,
         MyMetricBreakdown::class,
         MyMetricRecords::class,
         MyLookup::class,
         MyGuide::class,
+        MyEvents::class,
+        // An agent's (and a team leader's) own events; only while config('fhmcp.event_writes') is on.
+        MyCreateEvent::class,
+        MyUpdateEvent::class,
         TeamRoster::class,
         TeamMetricsCatalog::class,
         TeamMetric::class,

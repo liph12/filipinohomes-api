@@ -15,10 +15,16 @@ use App\Mcp\Support\McpRole;
 use App\Mcp\Tools\Drafts\SaveListingDraft;
 use App\Mcp\Tools\FhTool;
 use App\Mcp\Tools\McpTool;
+use App\Mcp\Tools\Write\FhCreateEvent;
+use App\Mcp\Tools\Write\FhUpdateEvent;
+use App\Mcp\Tools\Write\MyCreateEvent;
+use App\Mcp\Tools\Write\MyUpdateEvent;
+use App\Models\CompanyEvent;
 use App\Models\McpKey;
 use App\Models\User;
 use App\Services\Audience\AiVisibilityService;
 use App\Services\Audience\TrafficSourceService;
+use App\Services\Events\CompanyEventWriter;
 use App\Services\User\ClientInsightsService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
@@ -50,9 +56,9 @@ class FhMcpTest extends TestCase
 
     private const ENDPOINT = '/mcp/filipinohomes';
 
-    private const ADMIN_TOOLS = ['fh_ai_visibility', 'fh_clients', 'fh_guide', 'fh_lookup', 'fh_metric', 'fh_metric_breakdown', 'fh_metric_records', 'fh_metrics_catalog', 'fh_traffic'];
+    private const ADMIN_TOOLS = ['fh_ai_visibility', 'fh_clients', 'fh_events', 'fh_guide', 'fh_lookup', 'fh_metric', 'fh_metric_breakdown', 'fh_metric_records', 'fh_metrics_catalog', 'fh_traffic'];
 
-    private const AGENT_TOOLS = ['my_guide', 'my_lookup', 'my_metric', 'my_metric_breakdown', 'my_metric_records', 'my_metrics_catalog'];
+    private const AGENT_TOOLS = ['my_events', 'my_guide', 'my_lookup', 'my_metric', 'my_metric_breakdown', 'my_metric_records', 'my_metrics_catalog'];
 
     private const TEAM_TOOLS = ['team_guide', 'team_metric', 'team_metric_breakdown', 'team_metric_records', 'team_metrics_catalog', 'team_roster'];
 
@@ -74,7 +80,7 @@ class FhMcpTest extends TestCase
         Carbon::setTestNow(Carbon::parse('2026-11-10 14:00', 'Asia/Manila'));
         $this->createExecutiveReportTables();
 
-        foreach (['2026_11_24_000001_create_mcp_keys_and_calls_tables.php', '2026_11_24_000002_add_who_to_mcp_keys_table.php', '2026_11_24_000003_let_mcp_keys_be_permanent.php'] as $file) {
+        foreach (['2026_11_24_000001_create_mcp_keys_and_calls_tables.php', '2026_11_24_000002_add_who_to_mcp_keys_table.php', '2026_11_24_000003_let_mcp_keys_be_permanent.php', '2026_09_07_000001_create_company_events_tables.php', '2026_09_15_000001_add_public_page_and_registrations_to_company_events.php'] as $file) {
             (require database_path('migrations/'.$file))->up();
         }
 
@@ -391,7 +397,7 @@ class FhMcpTest extends TestCase
             ->assertOk()
             ->assertJsonPath('result.serverInfo.name', 'Filipino Homes');
 
-        // It can see what exists (all twenty-one), to add the connector...
+        // It can see what exists (all twenty-two read-only ones; the event writers are off), to add the connector...
         $everything = [...self::ADMIN_TOOLS, ...self::AGENT_TOOLS, ...self::TEAM_TOOLS];
         sort($everything);
         $this->assertSame($everything, collect($this->rpc('tools/list')->assertOk()->json('result.tools'))->pluck('name')->sort()->values()->all());
@@ -748,12 +754,198 @@ class FhMcpTest extends TestCase
         $this->assertNotContains('Teams', $agentTitles);
         $this->assertStringNotContainsString('fh_', $agent['text']);
         foreach ($agent['data']['sections'] as $section) {
-            $this->assertSame(['my_metric', 'my_metric_breakdown', 'my_metric_records'], $section['tools']);
+            $this->assertSame($section['title'] === 'Your events' ? ['my_events'] : ['my_metric', 'my_metric_breakdown', 'my_metric_records'], $section['tools']);
         }
 
         // Neither can open the other's.
         $this->assertNotNull($this->rpc('tools/call', ['name' => 'fh_guide', 'arguments' => (object) []], $this->a1Key)->json('error'));
         $this->assertNotNull($this->rpc('tools/call', ['name' => 'my_guide', 'arguments' => (object) []], $this->adminKey)->json('error'));
+    }
+
+    // ── The one exception: company events ──────────────────────────────────
+
+    public function test_the_event_tools_write_and_are_off_unless_switched_on(): void
+    {
+        foreach ((new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'] as $class) {
+            $readOnly = app($class)->annotations()['readOnlyHint'];
+            $this->assertSame(! in_array($class, [SaveListingDraft::class, FhCreateEvent::class, FhUpdateEvent::class, MyCreateEvent::class, MyUpdateEvent::class], true), $readOnly, $class);
+        }
+
+        // Off (the default): not listed, refused if named, nothing written.
+        $this->assertNotContains('fh_create_event', $this->toolsFor($this->adminKey));
+        $this->assertNotNull($this->rpc('tools/call', ['name' => 'fh_create_event', 'arguments' => (object) ['title' => 'X', 'place' => 'Y', 'starts_at' => '2026-12-05T18:00']], $this->adminKey)->json('error'));
+        $this->assertSame(0, DB::table('company_events')->count());
+
+        // On: listed for an admin, marked as changing data; never for an agent.
+        config(['fhmcp.event_writes' => true]);
+        $tools = collect($this->rpc('tools/list', [], $this->adminKey)->json('result.tools'))->keyBy('name');
+        $this->assertFalse($tools['fh_create_event']['annotations']['readOnlyHint']);
+        $this->assertFalse($tools['fh_create_event']['annotations']['destructiveHint']);
+        $this->assertTrue($tools['fh_update_event']['annotations']['destructiveHint'], 'an edit changes what is there');
+        $this->assertNotContains('fh_create_event', $this->toolsFor($this->a1Key), 'an agent has their own, not the admin\'s');
+        $this->assertContains('my_create_event', $this->toolsFor($this->a1Key));
+        $this->assertNotNull($this->rpc('tools/call', ['name' => 'fh_create_event', 'arguments' => (object) ['title' => 'X', 'place' => 'Y', 'starts_at' => '2026-12-05T18:00']], $this->a1Key)->json('error'));
+        $this->assertSame(0, DB::table('company_events')->count());
+    }
+
+    public function test_an_admin_creates_an_event_exactly_like_the_dashboard_form(): void
+    {
+        config(['fhmcp.event_writes' => true]);
+        // Every save goes through the dashboard's writer, labelled as Claude's: that label is the activity
+        // log's "source" (auditing itself is off in the console, where tests run).
+        $sources = [];
+        $this->app->extend(CompanyEventWriter::class, function (CompanyEventWriter $real) use (&$sources) {
+            return new class($real, $sources) extends CompanyEventWriter
+            {
+                public function __construct(private CompanyEventWriter $real, private array &$sources) {}
+
+                public function create(array $input, ?int $userId, string $source): CompanyEvent
+                {
+                    $this->sources[] = $source;
+
+                    return $this->real->create($input, $userId, $source);
+                }
+            };
+        });
+
+        // Only the required fields: the form's defaults fill the rest.
+        $made = $this->tool('fh_create_event', ['title' => 'Year-end Party', 'place' => 'Radisson Blu Cebu', 'starts_at' => '2026-12-19T18:00'], $this->adminKey);
+        $this->assertFalse($made['is_error'], $made['text']);
+        $this->assertSame('2026-12-19 18:00', $made['data']['event']['starts']);
+        $this->assertTrue($made['data']['event']['shown_on_public_site'], 'reported as saved, with the form\'s default');
+        $this->assertTrue($made['data']['event']['accepting_registrations']);
+        $this->assertStringEndsWith('/events/year-end-party', $made['data']['event']['public_page']);
+
+        $row = DB::table('company_events')->first();
+        $this->assertSame('Year-end Party', $row->title);
+        $this->assertSame('year-end-party', $row->slug);
+        $this->assertSame('2026-12-19 10:00:00', $row->starts_at, 'stored UTC, from a Manila wall clock');
+        $this->assertSame('Asia/Manila', $row->timezone);
+        $this->assertSame('active', $row->status);
+        $this->assertEquals(1, $row->is_public, 'shown on the public site, the form\'s default');
+        $this->assertEquals(1, $row->registration_open, 'accepting registrations, the form\'s default');
+        $this->assertNull($row->capacity);
+        $this->assertSame($this->id['admin'], (int) $row->created_by);
+        $this->assertSame(['claude_mcp'], $sources, 'on the activity log as coming from Claude');
+
+        // The optional fields, as the form takes them.
+        $this->tool('fh_create_event', ['title' => 'Year-end Party', 'place' => 'Online', 'starts_at' => '2026-12-20T09:00', 'ends_at' => '2026-12-20T11:30', 'description' => 'Second run', 'capacity' => 150, 'is_public' => false, 'registration_open' => false], $this->adminKey);
+        $second = DB::table('company_events')->orderByDesc('id')->first();
+        $this->assertSame('year-end-party-2', $second->slug, 'a new link, never someone else\'s');
+        $this->assertSame(150, (int) $second->capacity);
+        $this->assertEquals(0, $second->is_public);
+        $this->assertSame('2026-12-20 03:30:00', $second->ends_at);
+
+        // The form's rules: the required fields, a real time, an end after the start. Nothing is saved.
+        foreach ([
+            [['place' => 'Cebu', 'starts_at' => '2026-12-05T18:00'], 'title'],
+            [['title' => 'A', 'place' => 'Cebu', 'starts_at' => 'next friday'], 'starts'],
+            [['title' => 'A', 'place' => 'Cebu', 'starts_at' => '2026-12-05T18:00', 'ends_at' => '2026-12-05T17:00'], 'end time must be after'],
+            [['title' => 'A', 'place' => 'Cebu', 'starts_at' => '2026-12-05T18:00', 'capacity' => 0], 'capacity'],
+        ] as [$arguments, $says]) {
+            $refused = $this->tool('fh_create_event', $arguments, $this->adminKey);
+            $this->assertTrue($refused['is_error'], json_encode($arguments));
+            $this->assertStringContainsStringIgnoringCase($says, $refused['text']);
+        }
+        $this->assertSame(2, DB::table('company_events')->count());
+    }
+
+    public function test_an_admin_edits_only_what_they_name_and_cannot_delete(): void
+    {
+        config(['fhmcp.event_writes' => true]);
+        $id = $this->tool('fh_create_event', ['title' => 'Open House', 'place' => 'Cebu Office', 'starts_at' => '2026-12-05T18:00', 'capacity' => 50], $this->adminKey)['data']['event']['id'];
+
+        $edited = $this->tool('fh_update_event', ['event_id' => $id, 'starts_at' => '2026-12-05T19:00', 'registration_open' => false, 'capacity' => null], $this->adminKey);
+        $this->assertFalse($edited['is_error'], $edited['text']);
+        $this->assertSame(['starts_at', 'registration_open', 'capacity'], $edited['data']['changed']);
+
+        $row = DB::table('company_events')->find($id);
+        $this->assertSame('Open House', $row->title, 'untouched');
+        $this->assertSame('Cebu Office', $row->place, 'untouched');
+        $this->assertSame('open-house', $row->slug, 'the link never changes');
+        $this->assertSame('2026-12-05 11:00:00', $row->starts_at);
+        $this->assertEquals(0, $row->registration_open);
+        $this->assertNull($row->capacity);
+        $this->assertEquals(1, $row->is_public);
+
+        foreach ([
+            [['event_id' => 999, 'title' => 'X'], 'no event with id'],
+            [['event_id' => $id], 'nothing to change'],
+            [['event_id' => $id, 'ends_at' => '2026-12-05T10:00'], 'end time must be after'],
+        ] as [$arguments, $says]) {
+            $refused = $this->tool('fh_update_event', $arguments, $this->adminKey);
+            $this->assertTrue($refused['is_error'], json_encode($arguments));
+            $this->assertStringContainsStringIgnoringCase($says, $refused['text']);
+        }
+
+        // A deleted event is out of reach, and no tool deletes one.
+        DB::table('company_events')->where('id', $id)->update(['status' => 'deleted']);
+        $this->assertTrue($this->tool('fh_update_event', ['event_id' => $id, 'title' => 'Back'], $this->adminKey)['is_error']);
+        $this->assertEmpty(array_filter($this->toolsFor($this->adminKey), fn (string $name) => str_contains($name, 'delete')));
+    }
+
+    public function test_an_agent_creates_events_and_edits_only_their_own(): void
+    {
+        config(['fhmcp.event_writes' => true]);
+        $companyEvent = $this->tool('fh_create_event', ['title' => 'Company Summit', 'place' => 'Manila', 'starts_at' => '2026-12-10T09:00'], $this->adminKey)['data']['event']['id'];
+
+        // An agent's event: the same form and defaults, live on the public site, theirs.
+        $made = $this->tool('my_create_event', ['title' => 'Open House Mandaue', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00', 'capacity' => 30], $this->a1Key);
+        $this->assertFalse($made['is_error'], $made['text']);
+        $mine = $made['data']['event']['id'];
+        $this->assertTrue($made['data']['event']['shown_on_public_site']);
+        $this->assertSame($this->id['u1'], (int) DB::table('company_events')->where('id', $mine)->value('created_by'));
+
+        // They see and edit their own; the company's or another agent's is as good as not there.
+        $this->assertSame([$mine], array_column($this->tool('my_events', [], $this->a1Key)['data']['events'], 'id'));
+        $this->assertFalse($this->tool('my_update_event', ['event_id' => $mine, 'registration_open' => false], $this->a1Key)['is_error']);
+        $theirs = $this->tool('my_update_event', ['event_id' => $companyEvent, 'title' => 'Hijacked'], $this->a1Key);
+        $this->assertTrue($theirs['is_error']);
+        $this->assertStringContainsString('no event with id', $theirs['text']);
+        $this->assertSame('Company Summit', DB::table('company_events')->where('id', $companyEvent)->value('title'));
+        $this->assertSame([], $this->tool('my_events', [], $this->a3Key)['data']['events'], 'a3 sees none of a1\'s');
+        $this->assertTrue($this->tool('my_update_event', ['event_id' => $mine, 'title' => 'Mine now'], $this->a3Key)['is_error']);
+
+        // An admin still sees and edits every event.
+        $this->assertEqualsCanonicalizing([$companyEvent, $mine], array_column($this->tool('fh_events', [], $this->adminKey)['data']['events'], 'id'));
+        $this->assertFalse($this->tool('fh_update_event', ['event_id' => $mine, 'place' => 'Mandaue City'], $this->adminKey)['is_error']);
+    }
+
+    public function test_the_events_list_counts_sign_ups_but_never_shows_who(): void
+    {
+        config(['fhmcp.event_writes' => true]);
+        $id = $this->tool('fh_create_event', ['title' => 'Seminar', 'place' => 'Davao', 'starts_at' => '2026-12-12T09:00'], $this->adminKey)['data']['event']['id'];
+        DB::table('company_event_registrations')->insert(['company_event_id' => $id, 'name' => 'Juan Dela Cruz', 'phone' => '09171234567', 'email' => 'juan@example.com', 'address' => 'Cebu City', 'created_at' => now(), 'updated_at' => now()]);
+
+        $list = $this->tool('fh_events', [], $this->adminKey);
+        $this->assertFalse($list['is_error'], $list['text']);
+        $this->assertSame(1, $list['data']['events'][0]['signed_up']);
+        $this->assertSame($id, $list['data']['events'][0]['id']);
+        $this->assertStringNotContainsString('Juan', $list['text']);
+        $this->assertStringNotContainsString('juan@', $list['text']);
+
+        // An agent has no events tool at all.
+        $this->assertNotNull($this->rpc('tools/call', ['name' => 'fh_events', 'arguments' => (object) []], $this->a1Key)->json('error'));
+    }
+
+    public function test_an_event_write_changes_only_the_event_and_its_activity_log(): void
+    {
+        config(['fhmcp.event_writes' => true]);
+        $writes = [];
+        DB::listen(function ($query) use (&$writes): void {
+            if (preg_match('/^\s*(insert|update|delete|replace)\b/i', $query->sql) === 1) {
+                $writes[] = $query->sql;
+            }
+        });
+        $before = $this->rows();
+
+        $id = $this->tool('fh_create_event', ['title' => 'Launch', 'place' => 'Cebu', 'starts_at' => '2026-12-01T10:00'], $this->adminKey)['data']['event']['id'];
+        $this->tool('fh_update_event', ['event_id' => $id, 'place' => 'Mandaue'], $this->adminKey);
+
+        foreach ($writes as $sql) {
+            $this->assertMatchesRegularExpression('/\b(company_events|audits|mcp_calls|mcp_keys)\b/', $sql, 'an event write touched something else: '.$sql);
+        }
+        $this->assertSame($before, $this->rows());
     }
 
     // ── Nothing it hands out carries a person's contact details ─────────────
@@ -878,7 +1070,7 @@ class FhMcpTest extends TestCase
      */
     private static function forbiddenCode(): string
     {
-        return '/(DB::|\bSetting::(?:set|forget|put|remove|clear|forever)\(|\b(?:Capability|Draft|OAuth|ChatGptOAuth)Switch::set\(|McpSwitchAudit|->save\(|->saveQuietly|->update\(|->updateQuietly|->delete\(|->insert|->create\(|->forceDelete|->forceFill|->fill\(|->touch\(|->(?:firstOrCreate|createOrFirst|updateOrCreate|updateOrInsert|createMany|saveMany|forceCreate)\(|->truncate|->upsert|->increment|->decrement|->restore\(|->sync\(|->attach\(|->detach\(|->associate\(|->push\(|::(?:create|forceCreate|insert|insertOrIgnore|update|upsert|destroy|truncate|firstOrCreate|updateOrCreate|updateOrInsert)\(|Cache::(?:put|forever|add|increment|decrement|flush|set|many|putMany)|Schema::|Artisan::|Process::|Http::|Mail::|Notification::|Storage::|Queue::|Event::|Bus::|dispatch\(|\b(?:event|mail|fopen|fwrite|fputs|file_get_contents|curl_[a-z_]+)\(|shell_exec|\bexec\(|\bsystem\(|passthru|proc_open|popen|file_put_contents|unlink\(|eval\(|->raw\(|selectRaw|whereRaw|unprepared|statement\()/';
+        return '/(DB::|\bSetting::(?:set|forget|put|remove|clear|forever)\(|\b(?:Capability|Draft|OAuth|ChatGptOAuth)Switch::set\(|McpSwitchAudit|->save\(|->saveQuietly|->update\(|->updateQuietly|->delete\(|->insert|->create\(|->forceDelete|->forceFill|->fill\(|->touch\(|->(?:firstOrCreate|createOrFirst|updateOrCreate|updateOrInsert|createMany|saveMany|forceCreate)\(|->truncate|->upsert|->increment|->decrement|->restore\(|->sync\(|->attach\(|->detach\(|->associate\(|->push\(|::(?:create|forceCreate|insert|insertOrIgnore|update|upsert|destroy|truncate|firstOrCreate|updateOrCreate|updateOrInsert)\(|Cache::(?:put|forever|add|increment|decrement|flush|set|many|putMany)|Schema::|Artisan::|Process::|Http::|Mail::|Notification::|Storage::|Queue::|\bEvent::|Bus::|dispatch\(|\b(?:event|mail|fopen|fwrite|fputs|file_get_contents|curl_[a-z_]+)\(|shell_exec|\bexec\(|\bsystem\(|passthru|proc_open|popen|file_put_contents|unlink\(|eval\(|->raw\(|selectRaw|whereRaw|unprepared|statement\()/';
     }
 
     public function test_the_tools_contain_no_code_that_writes_or_runs_anything(): void
@@ -890,6 +1082,17 @@ class FhMcpTest extends TestCase
 
         foreach ((new Finder)->files()->in(app_path('Mcp'))->name('*.php') as $file) {
             if (in_array($file->getFilename(), $writers, true)) {
+                continue;
+            }
+
+            // The event writers (Tools/Write) may change something, but only by handing the form to
+            // CompanyEventWriter, the dashboard's own path: take those two calls out and nothing else may write.
+            if (str_starts_with($file->getRelativePathname(), 'Tools/Write/')) {
+                $this->assertMatchesRegularExpression('/CompanyEventWriter|extends (FhWriteTool|CreateEventTool|UpdateEventTool)\b/', $file->getContents(), $file->getRelativePathname());
+                $code = preg_replace('/\$this->writer\(\)->(create|update)\(/', '', $file->getContents());
+                $this->assertDoesNotMatchRegularExpression($forbidden, $code, $file->getRelativePathname().' writes other than through CompanyEventWriter');
+                $scanned++;
+
                 continue;
             }
 
@@ -908,12 +1111,15 @@ class FhMcpTest extends TestCase
             'OAuthSwitch::set(OAuthSwitch::ON);',
             'Setting::set(Capability::More->key(), "on");',
             'McpSwitchAudit::record($user, "x", "y", "off", "on");',
+            'Event::dispatch(new ListingCreated($listing));',
+            '\\Illuminate\\Support\\Facades\\Event::dispatch($e);',
         ] as $code) {
             $this->assertSame(1, preg_match(self::forbiddenCode(), $code), $code);
         }
 
         // Reading one is what a tool does to know whether it is offered.
-        foreach (['CapabilitySwitch::allows(Capability::More, $role)', 'CapabilitySwitch::mode(Capability::More)', 'DraftSwitch::allows($user)'] as $code) {
+        // Reading a model whose name ends in "Event" (the company events) is a read, not the Event facade.
+        foreach (['CapabilitySwitch::allows(Capability::More, $role)', 'CapabilitySwitch::mode(Capability::More)', 'DraftSwitch::allows($user)', 'CompanyEvent::live()->find($id)'] as $code) {
             $this->assertSame(0, preg_match(self::forbiddenCode(), $code), $code);
         }
     }
@@ -952,13 +1158,14 @@ class FhMcpTest extends TestCase
     {
         $tools = (new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'];
 
-        $this->assertCount(26, $tools);
+        $this->assertCount(32, $tools);
 
         foreach ($tools as $class) {
             $this->assertTrue(is_subclass_of($class, McpTool::class), "{$class} does not run through McpTool, so it would skip the checks every tool gets");
 
-            // A tool that writes is a decision somebody made on purpose, and is named here. See FhMcpListingDraftsTest.
-            if ($class !== SaveListingDraft::class) {
+            // A tool that writes is a decision somebody made on purpose, and is named here. See FhMcpListingDraftsTest,
+            // and the event tests below for the four that create and edit company events.
+            if (! in_array($class, [SaveListingDraft::class, FhCreateEvent::class, FhUpdateEvent::class, MyCreateEvent::class, MyUpdateEvent::class], true)) {
                 $this->assertTrue(is_subclass_of($class, FhTool::class), "{$class} does not extend FhTool, so it would not be read-only by construction");
             }
         }
