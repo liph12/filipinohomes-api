@@ -4,6 +4,7 @@ namespace App\Services\OpenAI;
 
 use App\Services\Listing\PriceGuideService;
 use App\Services\AI\Claude;
+use App\Services\Zonal\ZonalValueService;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -25,7 +26,7 @@ class WorthCommandService extends CacheService
 
     private Claude $claude;
 
-    public function __construct(private readonly PriceGuideService $guide, private readonly PriceCommandService $price, private readonly DataLayerService $data)
+    public function __construct(private readonly PriceGuideService $guide, private readonly PriceCommandService $price, private readonly DataLayerService $data, private readonly ZonalValueService $zonal)
     {
         $this->claude = app(Claude::class);
     }
@@ -68,6 +69,16 @@ class WorthCommandService extends CacheService
             PriceCommandService::peso($insight['high']),
             $per,
         );
+        $zonal = $insight['zonal'] ?? null;
+        if (is_array($zonal) && ($stats = $zonal['barangay_stats'] ?? $zonal['city_stats'] ?? null) !== null) {
+            $text .= sprintf(
+                ' For reference, BIR zonal values in **%s** run **%s – %s per sqm** (median %s) — the tax benchmark from zonalvalue.ph, not a market price.',
+                $zonal['barangay'] !== null && $place['barangay'] ? "{$place['barangay']}, {$place['city']}" : $place['city'],
+                PriceCommandService::peso($stats['min']),
+                PriceCommandService::peso($stats['max']),
+                PriceCommandService::peso($stats['median']),
+            );
+        }
         $spot = $place['barangay'] ?: $place['city'];
         // The follow-ups name the kind of unit, not its size ("2 bedroom condo", not "…, 60 sqm").
         $what = strtolower(trim(($insight['tier'] ? $insight['tier'].' ' : '').($insight['type'] === 'Condominium' ? 'condo' : ($insight['type'] === 'Land' ? 'lot' : $insight['type']))));
@@ -203,6 +214,8 @@ class WorthCommandService extends CacheService
             'comparables' => $comparables,
             'agents' => $agents,
             'tiers' => $tierUsed === null && $tier === null ? $this->tierBreakdown($peers) : [],
+            // The BIR's own ₱/sqm for the barangay (or city) as a tax-side reference; null without a key or a match.
+            'zonal' => $this->zonal->summary((string) ($place['province'] ?? ''), (string) $place['city'], $place['barangay'] ?: null),
         ];
     }
 

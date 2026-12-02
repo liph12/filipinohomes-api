@@ -52,6 +52,7 @@ use App\Http\Controllers\UnansweredInquiryController;
 use App\Http\Controllers\InquiryAutoApprovalController;
 use App\Http\Controllers\InquiryController;
 use App\Http\Controllers\ListingController;
+use App\Http\Controllers\ZonalValueController;
 use App\Http\Controllers\MagazineController;
 use App\Http\Controllers\MaintenanceController;
 use App\Http\Controllers\MessageController;
@@ -245,6 +246,8 @@ Route::middleware('strip.tags')->group(function () {
             Route::get('/listings/audit-queue', [ListingController::class, 'auditFeed'])->middleware(['auth:sanctum', 'agent.active']);
             // Before `/listings/{slug}`, or "price-context" would bind as a slug.
             Route::get('/listings/price-context', [ListingController::class, 'priceContext']);
+            // BIR zonal values for a listing's barangay (zonalvalue.ph partner API, key server-side, cached a day).
+            Route::get('/zonal/summary', [ZonalValueController::class, 'summary'])->middleware('throttle:60,1');
             Route::get('/listings/{slug}', [ListingController::class, 'show']);
             Route::get('/listings', [ListingController::class, 'index']);
             Route::get('/categories', [CategoryController::class, 'index']);

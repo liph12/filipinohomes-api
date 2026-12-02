@@ -52,8 +52,23 @@ return [
     // the analytics assistant, the executive and daily-report write-ups, NATCON sponsor captions.
     // App\Services\AI\Claude is the one place it is called from.
     'anthropic' => [
-        'key' => env('ANTHROPIC_API_KEY'),
+        // CLAUDE_API_KEY is read as a fallback (the name the key was first added under).
+        'key' => env('ANTHROPIC_API_KEY', env('CLAUDE_API_KEY')),
         'model' => env('CLAUDE_MODEL', 'claude-haiku-5-5'),
+    ],
+
+    /*
+    | zonalvalue.ph partner API — BIR zonal values per barangay for the listing
+    | page and ASA-GPT's "what is it worth" answer (App\Services\Zonal\
+    | ZonalValueService). Server-to-server only: the key never reaches a
+    | browser. Without ZONAL_PARTNER_KEY the feature simply stays hidden.
+    */
+    'zonal' => [
+        'key' => env('ZONAL_PARTNER_KEY'),
+        'base_url' => env('ZONAL_API_URL', 'https://apizonal.leuteriorealty.com/api'),
+        'timeout' => (int) env('ZONAL_TIMEOUT', 10),
+        // Values change rarely (the source recomputes every 12 h); a day per place.
+        'cache_hours' => (int) env('ZONAL_CACHE_HOURS', 24),
     ],
 
     // Inquiry Filipinohomes Assistant (App\Services\Inquiry\InquiryAiReplyService): the
