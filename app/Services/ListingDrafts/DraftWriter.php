@@ -2,6 +2,7 @@
 
 namespace App\Services\ListingDrafts;
 
+use App\Mcp\Support\Refusal;
 use App\Models\Agent;
 use App\Models\ListingDraft;
 use App\Models\McpConnection;
@@ -17,8 +18,8 @@ use InvalidArgumentException;
  * and how often, is here, so there is one place to read to know what Claude can do to the database: add or
  * revise a prepared listing of its own owner, and nothing else.
  *
- * Every refusal is an InvalidArgumentException whose message is for the caller (Claude, and so the agent): it
- * says what to do. Whatever else goes wrong is not the caller's, and is not told.
+ * Every refusal is a Refusal (an InvalidArgumentException) whose message is for the caller (Claude, and so the
+ * agent): it says what to do. Whatever else goes wrong is not the caller's, and is not told.
  */
 final class DraftWriter
 {
@@ -58,13 +59,13 @@ final class DraftWriter
             $open = ListingDraft::query()->where('user_id', $user->id)->where('status', ListingDraft::OPEN)->where('expires_at', '>', now())->count();
 
             if ($open >= (int) config('fhmcp.drafts.open_max', 20)) {
-                throw new InvalidArgumentException("There are already {$open} prepared listings waiting for this agent. They have to finish or drop some on the Filipino Homes website before another can be saved.");
+                throw new Refusal("There are already {$open} prepared listings waiting for this agent. They have to finish or drop some on the Filipino Homes website before another can be saved.");
             }
 
             $today = ListingDraft::query()->where('user_id', $user->id)->where('created_at', '>', now()->subDay())->count();
 
             if ($today >= (int) config('fhmcp.drafts.new_per_day', 20)) {
-                throw new InvalidArgumentException("{$today} prepared listings were started for this agent in the last day, which is the most. Finish the ones already saved, or try again tomorrow.");
+                throw new Refusal("{$today} prepared listings were started for this agent in the last day, which is the most. Finish the ones already saved, or try again tomorrow.");
             }
 
             $draft = ListingDraft::query()->create([
@@ -104,11 +105,11 @@ final class DraftWriter
             $row = ListingDraft::query()->whereKey($draft->id)->lockForUpdate()->first();
 
             if ($row === null || ! $row->isOpen()) {
-                throw new InvalidArgumentException(self::GONE);
+                throw new Refusal(self::GONE);
             }
 
             if ($row->revisions !== $seen) {
-                throw new InvalidArgumentException('This prepared listing was changed while this save was being made. Read it again with my_listing_drafts, then save once more.');
+                throw new Refusal('This prepared listing was changed while this save was being made. Read it again with my_listing_drafts, then save once more.');
             }
 
             $hash = self::hash($payload, $notes);
@@ -123,7 +124,7 @@ final class DraftWriter
             $most = (int) config('fhmcp.drafts.revisions_max', 30);
 
             if ($row->revisions >= $most) {
-                throw new InvalidArgumentException("This prepared listing has been saved {$row->revisions} times, which is the most. The agent can finish it on the website, or a new one can be started.");
+                throw new Refusal("This prepared listing has been saved {$row->revisions} times, which is the most. The agent can finish it on the website, or a new one can be started.");
             }
 
             // A new version also ends a claim that had lapsed, so a request that was too slow to be waited for cannot
@@ -238,7 +239,7 @@ final class DraftWriter
         // The attempt is counted first and the count it returns is the one compared, so two saves at once each see
         // their own number.
         if (RateLimiter::hit('fhmcp:draft-save:'.$userId, 60) > (int) config('fhmcp.drafts.saves_per_minute', 10)) {
-            throw new InvalidArgumentException('That is a lot of saves in a minute. Wait a little, then save again.');
+            throw new Refusal('That is a lot of saves in a minute. Wait a little, then save again.');
         }
     }
 

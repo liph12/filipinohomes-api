@@ -7,6 +7,7 @@ use App\Mcp\Support\McpAudit;
 use App\Mcp\Support\McpOutput;
 use App\Mcp\Support\McpRole;
 use App\Mcp\Support\McpUrl;
+use App\Mcp\Support\Refusal;
 use App\Models\User;
 use Illuminate\Database\LostConnectionException;
 use Illuminate\Database\QueryException;
@@ -32,7 +33,9 @@ use Throwable;
  *  - What goes back is scrubbed of contact details and capped (McpOutput).
  *  - A mistake of the caller's is told plainly. Anything else, a database error included (its message
  *    holds the statement), is reported to us and answered with a message that shows nothing of the inside.
- *  - Every call is on record (McpAudit), with what the tool says is worth keeping of the ask (kept()).
+ *  - Every call is on record (McpAudit), with what the tool says is worth keeping of the ask (kept()): ok, error
+ *    (a mistake in the arguments, or something that went wrong), refused (a Refusal: a rule said no) or, for a tool
+ *    that was never offered to the caller, denied (RecordedCallTool).
  */
 abstract class McpTool extends Tool
 {
@@ -154,6 +157,11 @@ abstract class McpTool extends Tool
             $json = McpOutput::json($answer);
         } catch (ValidationException $e) {
             return $this->failed($actor, $request, $this->invalid($e), $started);
+        } catch (Refusal $e) {
+            // A rule said no (a limit, a role, a state): told plainly, and on record as refused rather than as an error.
+            $this->record($actor, $this->kept($request->all()), 'refused', $this->keptError($e->getMessage()), $started, 0);
+
+            return Response::error($e->getMessage());
         } catch (PDOException|LostConnectionException $e) {
             // A database error is a RuntimeException too, and its message says what was asked of the database.
             return $this->broke($actor, $request, $e, $started);

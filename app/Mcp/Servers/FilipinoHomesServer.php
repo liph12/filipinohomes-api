@@ -4,14 +4,18 @@ namespace App\Mcp\Servers;
 
 use App\Mcp\Support\McpInstructions;
 use App\Mcp\Support\McpUrl;
+use App\Mcp\Support\RecordedCallTool;
 use App\Mcp\Tools\Admin\FhAiVisibility;
 use App\Mcp\Tools\Admin\FhClients;
+use App\Mcp\Tools\Admin\FhFind;
 use App\Mcp\Tools\Admin\FhGuide;
 use App\Mcp\Tools\Admin\FhLookup;
 use App\Mcp\Tools\Admin\FhMetric;
 use App\Mcp\Tools\Admin\FhMetricBreakdown;
 use App\Mcp\Tools\Admin\FhMetricRecords;
 use App\Mcp\Tools\Admin\FhMetricsCatalog;
+use App\Mcp\Tools\Admin\FhSiteGuide;
+use App\Mcp\Tools\Admin\FhToday;
 use App\Mcp\Tools\Admin\FhTraffic;
 use App\Mcp\Tools\Agent\MyGuide;
 use App\Mcp\Tools\Agent\MyLookup;
@@ -34,13 +38,20 @@ use Laravel\Mcp\Server;
 use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Attributes\Version;
 use Laravel\Mcp\Server\Tool;
+use ReflectionClass;
 
 /**
- * Filipino Homes as Claude sees it: twenty-one read-only tools: nine for admins (company-wide, fh_*: website
- * traffic, AI visibility, the client journey and a guide among them), six for agents (their own work
- * only, my_*) and six for team leaders (their team and its members, team_*), each role with a guide
- * to what it can ask. An admin or an agent is shown their own, a team leader the agent tools
+ * Filipino Homes as Claude sees it: twenty-four read-only tools: twelve for admins (company-wide, fh_*: website
+ * traffic, AI visibility, the client journey and a guide among them, and three more behind a switch, below),
+ * six for agents (their own work only, my_*) and six for team leaders (their team and its members, team_*), each
+ * role with a guide to what it can ask. An admin or an agent is shown their own, a team leader the agent tools
  * (but not my_guide) and the team six (McpTool::shouldRegister), whatever the model asks for.
+ *
+ * Three of the admin tools are opened by a capability switch (Capability::More, "More answers" in System Settings >
+ * AI access): fh_site_guide, the guide to how the website works; fh_find, which finds an agent, a listing, a team or
+ * a company event by name and says where to open it; and fh_today, the morning check. Each is listed, and callable,
+ * only while that switch lets the person's role in (CapabilitySwitch), and they are off until someone turns it on.
+ * They only read, every link is built by McpLinks, and none gives a contact detail, a photo or an avatar.
  *
  * Then two for preparing listings, shown only to the people the drafts switch
  * lets (DraftSwitch, off until someone turns it on): save_listing_draft, the one
@@ -73,6 +84,9 @@ class FilipinoHomesServer extends Server
         FhAiVisibility::class,
         FhClients::class,
         FhGuide::class,
+        FhSiteGuide::class,
+        FhFind::class,
+        FhToday::class,
         MyMetricsCatalog::class,
         MyMetric::class,
         MyMetricBreakdown::class,
@@ -89,6 +103,23 @@ class FilipinoHomesServer extends Server
         MyListingDrafts::class,
     ];
 
+    /** @var list<string>|null */
+    private static ?array $names = null;
+
+    /**
+     * The name of every tool this server has, whoever may be shown it. A call to a name that is not one of these is a
+     * mistake or a probe, and the activity list does not keep the name (RecordedCallTool).
+     *
+     * @return list<string>
+     */
+    public static function toolNames(): array
+    {
+        return self::$names ??= array_values(array_map(
+            fn (string $class): string => app($class)->name(),
+            (new ReflectionClass(self::class))->getDefaultProperties()['tools'],
+        ));
+    }
+
     /**
      * What the server says about itself is per caller: the people who may prepare listings are told how, and
      * everyone else is told what they could always read. (The route's key gate has run by now, so this is who
@@ -99,6 +130,9 @@ class FilipinoHomesServer extends Server
         $user = Auth::user();
 
         $this->instructions = McpInstructions::for($user instanceof User ? $user : null);
+
+        // A call to a tool this person is not shown is turned away as always, and is now on record as denied.
+        $this->addMethod('tools/call', RecordedCallTool::class);
     }
 
     /**

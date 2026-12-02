@@ -4,9 +4,9 @@ namespace App\Mcp\Tools\Kinds;
 
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpTeams;
+use App\Mcp\Support\Refusal;
 use App\Mcp\Tools\ReportTool;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
-use InvalidArgumentException;
 
 /**
  * The people in the teams a person leads, by name and id (the id is what the
@@ -33,7 +33,7 @@ abstract class RosterTool extends ReportTool
         $only = isset($input['team_id']) ? (int) $input['team_id'] : null;
 
         if ($only !== null && ! in_array($only, $actor->teamIds, true)) {
-            throw new InvalidArgumentException('team_id has to be a team you lead ('.implode(', ', $actor->teamIds).').');
+            throw new Refusal('team_id has to be a team you lead ('.implode(', ', $actor->teamIds).').');
         }
 
         return [

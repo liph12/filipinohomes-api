@@ -86,6 +86,17 @@ return [
         'keep_days' => 90,
     ],
 
+    // What the AI may do beyond reading numbers (docs/mcp.md, "What the AI can do"). Each has a switch in the
+    // database (System Settings > AI access: off, admins or on); this is what it is until someone sets it.
+    'capabilities' => [
+        'more' => env('FH_MCP_CAP_MORE', 'off'),
+        'records' => env('FH_MCP_CAP_RECORDS', 'off'),
+        'actions' => env('FH_MCP_CAP_ACTIONS', 'off'),
+    ],
+
+    // How many days what the server was asked stays on record (the activity list), before fhmcp:prune deletes it.
+    'calls_keep_days' => (int) env('FH_MCP_CALLS_KEEP_DAYS', 90),
+
     // The most a tool hands back at once (bytes of JSON), and the most records on a page.
     // Over it, the tool says to narrow the question instead of sending a wall of text.
     'max_result_bytes' => 60000,

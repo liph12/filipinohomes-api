@@ -1225,6 +1225,10 @@ Route::middleware('strip.tags')->group(function () {
                 Route::get('/admin/mcp-drafts', [\App\Http\Controllers\Admin\McpDraftSwitchController::class, 'show']);
                 Route::put('/admin/mcp-drafts', [\App\Http\Controllers\Admin\McpDraftSwitchController::class, 'update'])->middleware('throttle:20,1,mcp-drafts-switch');
 
+                // What the AI may do beyond reading numbers, one switch each; docs/mcp.md ("What the AI can do").
+                Route::get('/admin/mcp-capabilities', [\App\Http\Controllers\Admin\McpCapabilityController::class, 'index']);
+                Route::put('/admin/mcp-capabilities/{key}', [\App\Http\Controllers\Admin\McpCapabilityController::class, 'update'])->where('key', '[a-z]+')->middleware('throttle:20,1,mcp-capability-switch');
+
                 // People's Claude connections and the switch that lets them be made; docs/mcp.md ("Sign-in").
                 Route::get('/admin/mcp-oauth', [\App\Http\Controllers\Admin\McpConnectionController::class, 'show']);
                 Route::put('/admin/mcp-oauth', [\App\Http\Controllers\Admin\McpConnectionController::class, 'update'])->middleware('throttle:20,1,mcp-oauth-switch');

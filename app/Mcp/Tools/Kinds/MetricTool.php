@@ -4,6 +4,7 @@ namespace App\Mcp\Tools\Kinds;
 
 use App\Mcp\Support\Asks;
 use App\Mcp\Support\McpActor;
+use App\Mcp\Support\Refusal;
 use App\Mcp\Tools\ReportTool;
 use App\Services\FhOne\MetricService;
 use App\Services\Reports\Executive\MetricRegistry;
@@ -56,7 +57,7 @@ abstract class MetricTool extends ReportTool
         }
 
         if (! $this->policy()->allowsMetric($metric)) {
-            throw new InvalidArgumentException("'{$metric}' is not available to your account. The catalog tool lists the numbers you can ask for.");
+            throw new Refusal("'{$metric}' is not available to your account. The catalog tool lists the numbers you can ask for.");
         }
 
         return $metric;

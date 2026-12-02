@@ -411,7 +411,7 @@ class FhMcpKeysAdminTest extends TestCase
         $calls = $this->getJson('/api/admin/mcp-calls')->assertOk()->json('data');
 
         $this->assertCount(2, $calls);
-        $this->assertSame('error', $calls[0]['outcome'], 'the newest is first');
+        $this->assertSame('refused', $calls[0]['outcome'], 'the newest is first, and an agent asking for a number their role may not have was turned away by a rule');
         $this->assertSame(['metric' => 'teams.total'], $calls[0]['arguments']);
         $this->assertSame('agent laptop', $calls[0]['key_name']);
         $this->assertSame($this->id['u1'], $calls[0]['person']['id']);

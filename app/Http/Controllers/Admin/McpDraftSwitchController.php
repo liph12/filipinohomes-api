@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\ListingDraft;
 use App\Services\ListingDrafts\DraftSwitch;
+use App\Services\McpCapabilities\McpSwitchAudit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
@@ -34,7 +35,13 @@ class McpDraftSwitchController extends Controller
             return $this->notReady();
         }
 
+        $from = DraftSwitch::mode();
+
         DraftSwitch::set($data['mode']);
+
+        if ($from !== $data['mode']) {
+            McpSwitchAudit::record($request->user(), 'Claude prepares listings', DraftSwitch::KEY, $from, $data['mode']);
+        }
 
         return $this->state() ?? $this->notReady();
     }

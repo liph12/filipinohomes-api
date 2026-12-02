@@ -2,6 +2,7 @@
 
 namespace App\Services\ListingDrafts;
 
+use App\Mcp\Support\Refusal;
 use App\Models\McpConnection;
 use App\Models\McpKey;
 use App\Models\User;
@@ -63,7 +64,7 @@ final class DraftComposer
         $agent = DraftOwner::agent($user);
 
         if ($agent === null) {
-            throw new InvalidArgumentException('Prepared listings are kept under an agent profile, and this account has no active one.');
+            throw new Refusal('Prepared listings are kept under an agent profile, and this account has no active one.');
         }
 
         $existing = null;
@@ -73,7 +74,7 @@ final class DraftComposer
             $existing = DraftReader::open($user, $given);
 
             if ($existing === null) {
-                throw new InvalidArgumentException('That prepared listing is not open any more: it was finished, dropped or has expired. Save again without draft_id to start a new one.');
+                throw new Refusal('That prepared listing is not open any more: it was finished, dropped or has expired. Save again without draft_id to start a new one.');
             }
         }
 

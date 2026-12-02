@@ -5,6 +5,7 @@ namespace App\Mcp\Policies;
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpRole;
 use App\Mcp\Support\McpTeams;
+use App\Mcp\Support\Refusal;
 use App\Services\Reports\Executive\MetricRegistry;
 use InvalidArgumentException;
 use LogicException;
@@ -69,11 +70,11 @@ final class TeamLeaderPolicy implements McpPolicy
 
             $filters['team_id'] = $teams[0];
         } elseif (! in_array($named, $teams, true)) {
-            throw new InvalidArgumentException('team_id has to be a team you lead ('.implode(', ', $teams).'). Other teams, and 0, are not available to your account.');
+            throw new Refusal('team_id has to be a team you lead ('.implode(', ', $teams).'). Other teams, and 0, are not available to your account.');
         }
 
         if (isset($filters['agent_id']) && ! in_array((int) $filters['agent_id'], McpTeams::members((int) $filters['team_id']), true)) {
-            throw new InvalidArgumentException('agent_id is not a member of that team. The team_roster tool lists the members and their ids.');
+            throw new Refusal('agent_id is not a member of that team. The team_roster tool lists the members and their ids.');
         }
 
         return $filters;

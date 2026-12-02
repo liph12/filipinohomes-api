@@ -2,6 +2,7 @@
 
 namespace App\Services\ListingDrafts;
 
+use App\Mcp\Support\McpOutput;
 use InvalidArgumentException;
 
 /**
@@ -26,7 +27,7 @@ final class DraftSanitizer
      * They are taken out altogether, as they are part of the word they sit in. A joiner (U+200D) stays, and so does
      * the emoji variation selector (U+FE0F): emoji need them.
      */
-    private const INVISIBLE = '(?:(?!\x{200D})[\p{Cf}\x{034F}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{2800}\x{3164}\x{FFA0}\x{FE00}-\x{FE0E}\x{E0100}-\x{E01EF}])';
+    private const INVISIBLE = McpOutput::INVISIBLE;
 
     /**
      * @param  bool  $multiline  a description keeps its line breaks; a title or a name is one line

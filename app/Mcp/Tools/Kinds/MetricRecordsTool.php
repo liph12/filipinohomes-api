@@ -4,6 +4,7 @@ namespace App\Mcp\Tools\Kinds;
 
 use App\Mcp\Support\Asks;
 use App\Mcp\Support\McpActor;
+use App\Mcp\Support\McpRowLinks;
 use App\Services\FhOne\MetricService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 
@@ -11,7 +12,7 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
  * The records behind a number (the listings, inquiries or deals it counts), a
  * page at a time, so an answer can be checked against what was counted. The
  * page is kept small (config('fhmcp.max_per_page')): this is for looking, not
- * for taking everything out.
+ * for taking everything out. Each row has a link to its page on the website (McpRowLinks).
  */
 abstract class MetricRecordsTool extends MetricTool
 {
@@ -44,7 +45,7 @@ abstract class MetricRecordsTool extends MetricTool
 
     protected function answer(array $input, McpActor $actor): array
     {
-        return app(MetricService::class)->records(
+        $records = app(MetricService::class)->records(
             $this->metric((string) $input['metric']),
             Asks::range($input),
             Asks::filters($input, $this->policy(), $actor),
@@ -53,5 +54,8 @@ abstract class MetricRecordsTool extends MetricTool
             isset($input['sort']) ? (string) $input['sort'] : null,
             isset($input['dir']) ? (string) $input['dir'] : null,
         );
+
+        // Each row says where to open it, and carries no picture addresses.
+        return McpRowLinks::decorate($records, $actor->role);
     }
 }

@@ -1,0 +1,75 @@
+<?php
+
+namespace App\Mcp\Support;
+
+/**
+ * What the AI may do beyond reading the numbers, each with a switch of its own in System Settings > AI access
+ * (Off, Admins only, Everyone; see McpCapabilities\CapabilitySwitch). A capability says WHAT the AI can do. WHO may
+ * connect an AI at all is the sign-in switch's, which stays in front of every connection.
+ *
+ * Preparing listings has a switch from before (ListingDrafts\DraftSwitch) and is not one of these.
+ *
+ * A capability is only listed on the admin page once a tool is built on it (shipped()): a switch that opens
+ * nothing would be a lie on the page.
+ */
+enum Capability: string
+{
+    /** Answers that are not numbers: how the website works, finding a record by name, the morning check. */
+    case More = 'more';
+
+    /** The records themselves: leads, agents' status, events, inquiries. Contact details stay hidden. */
+    case Records = 'records';
+
+    /** Preparing a change that a person confirms on the website. */
+    case Actions = 'actions';
+
+    /** The Setting the switch is kept in. */
+    public function key(): string
+    {
+        return 'fhmcp.cap.'.$this->value;
+    }
+
+    public function title(): string
+    {
+        return match ($this) {
+            self::More => 'More answers',
+            self::Records => 'Leads and inquiries',
+            self::Actions => 'Changes',
+        };
+    }
+
+    /** What the switch opens, in the words an admin reads. */
+    public function summary(): string
+    {
+        return match ($this) {
+            self::More => 'How the website works, finding an agent, listing, team or event by name, and a one-call morning check. Every answer links to the page on the website.',
+            self::Records => 'Buyer and seller leads, agents\' status, events and inquiries, each with a link to the record. Contact details stay hidden.',
+            self::Actions => 'Preparing a change (an event, an agent\'s status, a listing\'s price) that the person confirms on the website. Nothing changes until they do.',
+        };
+    }
+
+    /**
+     * The tools it opens (by name). Empty until the first one is built.
+     *
+     * @return list<string>
+     */
+    public function tools(): array
+    {
+        return match ($this) {
+            self::More => ['fh_site_guide', 'fh_find', 'fh_today'],
+            default => [],
+        };
+    }
+
+    /** Whether a tool is built on it yet, which is when the admin page starts to list it. */
+    public function shipped(): bool
+    {
+        return $this->tools() !== [];
+    }
+
+    /** @return list<self> the capabilities with a switch on the admin page */
+    public static function shippedOnes(): array
+    {
+        return array_values(array_filter(self::cases(), fn (self $capability): bool => $capability->shipped()));
+    }
+}

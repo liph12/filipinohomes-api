@@ -4,12 +4,14 @@ namespace App\Mcp\Support;
 
 use App\Models\User;
 use App\Services\ListingDrafts\DraftOwner;
+use App\Services\McpCapabilities\CapabilitySwitch;
 
 /**
  * What the server tells Claude about itself when it connects. The same for everyone, and for the people who
  * may prepare listings (DraftSwitch) the same with a section on how, and with the one place that says
- * "read-only" saying what the exception is. Said per caller, because a client reads it once and has no way to
- * ask whether a tool it was not shown exists: someone who cannot prepare a listing is told nothing of it.
+ * "read-only" saying what the exception is, and for an admin who has "More answers" a section on those tools. Said
+ * per caller, because a client reads it once and has no way to ask whether a tool it was not shown exists: someone
+ * who cannot prepare a listing is told nothing of it, and nobody is told of a tool they are not shown.
  */
 final class McpInstructions
 {
@@ -36,13 +38,24 @@ final class McpInstructions
         - When it is saved, give the agent the link, and say what is still missing: the "ask_the_agent" items you can ask now, and the "on_the_website" items they do there. Do not say the listing is posted.
         TEXT;
 
+    private const MORE = <<<'TEXT'
+        More answers: when someone asks how something works on the Filipino Homes website, where to find something there, or what a status means, call fh_site_guide (with no topic it lists the topics, then ask for the one that fits). To find an agent, a listing, a team or an event by name, or a listing by its code, call fh_find. For "what needs my attention today", or a morning check, call fh_today. Every answer about a record has a link to its page on the website: give the person the link and say where it goes. You are never given phone numbers or email addresses; when someone needs to reach a person, point them to that record's page.
+        TEXT;
+
     /** What the server says to this person (nobody, for a client that has not signed in). */
     public static function for(?User $user): string
     {
         $role = $user === null ? null : McpRole::of($user);
 
-        if ($user === null || $role === null || ! DraftOwner::mayPrepare($user, $role)) {
+        if ($user === null || $role === null) {
             return self::BASE;
+        }
+
+        // The admin's extra tools (Capability::More) are told of only to an admin they are open to.
+        $more = $role === McpRole::Admin && CapabilitySwitch::allows(Capability::More, $role) ? "\n\n".self::MORE : '';
+
+        if (! DraftOwner::mayPrepare($user, $role)) {
+            return self::BASE.$more;
         }
 
         $text = str_replace(
@@ -51,6 +64,6 @@ final class McpInstructions
             self::BASE,
         );
 
-        return $text."\n\n".self::PREPARING;
+        return $text."\n\n".self::PREPARING.$more;
     }
 }

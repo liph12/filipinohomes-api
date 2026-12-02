@@ -444,7 +444,10 @@ class FhMcpTest extends TestCase
             $this->assertNull($response->json('result'));
         }
 
-        $this->assertSame($before, DB::table('mcp_calls')->count(), 'nothing ran, so nothing is on record as run');
+        // Nothing ran, so nothing is on record as run: the two attempts are on record as denied (RecordedCallTool).
+        $this->assertSame($before + 2, DB::table('mcp_calls')->count());
+        $this->assertSame(['denied', 'denied'], DB::table('mcp_calls')->orderByDesc('id')->limit(2)->pluck('outcome')->all());
+        $this->assertSame(0, DB::table('mcp_calls')->whereIn('outcome', ['ok', 'error'])->count());
     }
 
     public function test_a_request_to_delete_everything_has_nothing_to_call_and_changes_nothing(): void
@@ -869,11 +872,20 @@ class FhMcpTest extends TestCase
         $this->assertSame($before, $this->rows());
     }
 
+    /**
+     * Code that writes, runs or reaches out: none of it may be anywhere under app/Mcp except the two classes that are named
+     * as the writers. A switch is moved, and a setting is written, by code outside app/Mcp.
+     */
+    private static function forbiddenCode(): string
+    {
+        return '/(DB::|\bSetting::(?:set|forget|put|remove|clear|forever)\(|\b(?:Capability|Draft|OAuth|ChatGptOAuth)Switch::set\(|McpSwitchAudit|->save\(|->saveQuietly|->update\(|->updateQuietly|->delete\(|->insert|->create\(|->forceDelete|->forceFill|->fill\(|->touch\(|->(?:firstOrCreate|createOrFirst|updateOrCreate|updateOrInsert|createMany|saveMany|forceCreate)\(|->truncate|->upsert|->increment|->decrement|->restore\(|->sync\(|->attach\(|->detach\(|->associate\(|->push\(|::(?:create|forceCreate|insert|insertOrIgnore|update|upsert|destroy|truncate|firstOrCreate|updateOrCreate|updateOrInsert)\(|Cache::(?:put|forever|add|increment|decrement|flush|set|many|putMany)|Schema::|Artisan::|Process::|Http::|Mail::|Notification::|Storage::|Queue::|Event::|Bus::|dispatch\(|\b(?:event|mail|fopen|fwrite|fputs|file_get_contents|curl_[a-z_]+)\(|shell_exec|\bexec\(|\bsystem\(|passthru|proc_open|popen|file_put_contents|unlink\(|eval\(|->raw\(|selectRaw|whereRaw|unprepared|statement\()/';
+    }
+
     public function test_the_tools_contain_no_code_that_writes_or_runs_anything(): void
     {
         // The only MCP code that may write is the audit trail and the key store. Everything else is read-only code.
         $writers = ['McpAudit.php', 'McpKeys.php'];
-        $forbidden = '/(DB::|->save\(|->saveQuietly|->update\(|->updateQuietly|->delete\(|->insert|->create\(|->forceDelete|->forceFill|->fill\(|->touch\(|->(?:firstOrCreate|createOrFirst|updateOrCreate|updateOrInsert|createMany|saveMany|forceCreate)\(|->truncate|->upsert|->increment|->decrement|->restore\(|->sync\(|->attach\(|->detach\(|->associate\(|->push\(|::(?:create|forceCreate|insert|insertOrIgnore|update|upsert|destroy|truncate|firstOrCreate|updateOrCreate|updateOrInsert)\(|Cache::(?:put|forever|add|increment|decrement|flush|set|many|putMany)|Schema::|Artisan::|Process::|Http::|Mail::|Notification::|Storage::|Queue::|Event::|Bus::|dispatch\(|\b(?:event|mail|fopen|fwrite|fputs|file_get_contents|curl_[a-z_]+)\(|shell_exec|\bexec\(|\bsystem\(|passthru|proc_open|popen|file_put_contents|unlink\(|eval\(|->raw\(|selectRaw|whereRaw|unprepared|statement\()/';
+        $forbidden = self::forbiddenCode();
         $scanned = 0;
 
         foreach ((new Finder)->files()->in(app_path('Mcp'))->name('*.php') as $file) {
@@ -886,6 +898,41 @@ class FhMcpTest extends TestCase
         }
 
         $this->assertGreaterThan(15, $scanned, 'the scan found the MCP code');
+    }
+
+    public function test_the_scan_catches_a_tool_that_moves_a_switch_or_writes_a_setting(): void
+    {
+        foreach ([
+            'CapabilitySwitch::set(Capability::More, CapabilitySwitch::ON, $user);',
+            'DraftSwitch::set(DraftSwitch::ON);',
+            'OAuthSwitch::set(OAuthSwitch::ON);',
+            'Setting::set(Capability::More->key(), "on");',
+            'McpSwitchAudit::record($user, "x", "y", "off", "on");',
+        ] as $code) {
+            $this->assertSame(1, preg_match(self::forbiddenCode(), $code), $code);
+        }
+
+        // Reading one is what a tool does to know whether it is offered.
+        foreach (['CapabilitySwitch::allows(Capability::More, $role)', 'CapabilitySwitch::mode(Capability::More)', 'DraftSwitch::allows($user)'] as $code) {
+            $this->assertSame(0, preg_match(self::forbiddenCode(), $code), $code);
+        }
+    }
+
+    public function test_the_mcp_code_only_reads_a_capability_switch(): void
+    {
+        $scanned = 0;
+
+        foreach ((new Finder)->files()->in(app_path('Mcp'))->name('*.php') as $file) {
+            $scanned++;
+
+            preg_match_all('/CapabilitySwitch::(\w+)/', $file->getContents(), $uses);
+
+            foreach ($uses[1] as $name) {
+                $this->assertContains($name, ['allows', 'mode', 'OFF', 'ADMINS', 'ON', 'MODES'], $file->getRelativePathname().' does more with a capability switch than read it');
+            }
+        }
+
+        $this->assertGreaterThan(15, $scanned);
     }
 
     public function test_no_tool_refers_to_the_sign_in_code(): void
@@ -905,7 +952,7 @@ class FhMcpTest extends TestCase
     {
         $tools = (new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'];
 
-        $this->assertCount(23, $tools);
+        $this->assertCount(26, $tools);
 
         foreach ($tools as $class) {
             $this->assertTrue(is_subclass_of($class, McpTool::class), "{$class} does not run through McpTool, so it would skip the checks every tool gets");
@@ -1038,7 +1085,8 @@ class FhMcpTest extends TestCase
         $rows = DB::table('mcp_calls')->orderBy('id')->get();
 
         $this->assertCount(3, $rows);
-        $this->assertSame(['ok', 'error', 'ok'], $rows->pluck('outcome')->all());
+        // The second is a number an agent's role may not have: a rule said no, which is not an error.
+        $this->assertSame(['ok', 'refused', 'ok'], $rows->pluck('outcome')->all());
         $this->assertSame(['agent', 'agent', 'admin'], $rows->pluck('role')->all());
         $this->assertSame(['my_metric', 'my_metric', 'fh_metric'], $rows->pluck('tool')->all());
         $this->assertSame([$this->id['u1'], $this->id['u1'], $this->id['admin']], $rows->pluck('user_id')->map(fn ($id) => (int) $id)->all());

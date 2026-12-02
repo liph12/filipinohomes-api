@@ -9,6 +9,7 @@ use App\Models\McpConnection;
 use App\Models\McpKey;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\McpCapabilities\McpSwitchAudit;
 use App\Services\McpOAuth\McpConnections;
 use App\Services\McpOAuth\OAuthClients;
 use App\Services\McpOAuth\OAuthSwitch;
@@ -42,8 +43,13 @@ class McpConnectionController extends Controller
     public function update(Request $request): JsonResponse
     {
         $data = $request->validate(['mode' => ['required', Rule::in(OAuthSwitch::MODES)]]);
+        $from = OAuthSwitch::mode();
 
         OAuthSwitch::set($data['mode']);
+
+        if ($from !== $data['mode']) {
+            McpSwitchAudit::record($request->user(), 'People connect their own AI', OAuthSwitch::KEY, $from, $data['mode']);
+        }
 
         return response()->json($this->state());
     }
@@ -57,8 +63,13 @@ class McpConnectionController extends Controller
         abort_unless($provider === OAuthClients::PROVIDER_CHATGPT, 404);
 
         $data = $request->validate(['mode' => ['required', Rule::in(OAuthSwitch::MODES)]]);
+        $from = OAuthSwitch::providerMode($provider);
 
         OAuthSwitch::setProvider($provider, $data['mode']);
+
+        if ($from !== $data['mode']) {
+            McpSwitchAudit::record($request->user(), OAuthClients::providerName($provider), OAuthSwitch::CHATGPT_KEY, $from, $data['mode']);
+        }
 
         return response()->json($this->state());
     }
@@ -177,6 +188,8 @@ class McpConnectionController extends Controller
             'address_usable' => OAuthSwitch::addressIsUsable(),
             'enabled' => OAuthSwitch::enabled(),
             'address' => McpUrl::server(),
+            // For the owner of a Claude Team or Enterprise workspace, who adds the connector for everyone in it.
+            'owner_link' => McpUrl::ownerLink(),
             'former_addresses' => array_values((array) config('fhmcp.former_urls', [])),
             'consent_url' => McpUrl::consent(),
             'connections' => [

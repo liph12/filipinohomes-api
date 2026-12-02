@@ -676,6 +676,7 @@ class FhMcpListingDraftsTest extends TestCase
         $third = $this->tool('save_listing_draft', ['title' => 'For Sale: third townhouse in Lahug'], $this->a1Key);
         $this->assertTrue($third['is_error']);
         $this->assertStringContainsString('already 2 prepared listings', $third['text']);
+        $this->assertSame('refused', DB::table('mcp_calls')->orderByDesc('id')->value('outcome'), 'a limit is a rule saying no, not an error');
 
         // Somebody else's are not counted against this person, and dropped ones free the place.
         $this->save(['title' => 'For Sale: a townhouse in Davao City'], $this->a3Key);
@@ -701,6 +702,7 @@ class FhMcpListingDraftsTest extends TestCase
         $over = $this->tool('save_listing_draft', ['draft_id' => $id, 'price' => 1000003], $this->a1Key);
         $this->assertTrue($over['is_error']);
         $this->assertStringContainsString('saved 3 times', $over['text']);
+        $this->assertSame('refused', DB::table('mcp_calls')->orderByDesc('id')->value('outcome'));
 
         config(['fhmcp.drafts.saves_per_minute' => 2]);
         RateLimiter::clear('fhmcp:draft-save:'.$this->id['u3']);
@@ -709,6 +711,7 @@ class FhMcpListingDraftsTest extends TestCase
         $fast = $this->tool('save_listing_draft', ['title' => 'For Sale: three in Davao City'], $this->a3Key);
         $this->assertTrue($fast['is_error']);
         $this->assertStringContainsString('lot of saves in a minute', $fast['text']);
+        $this->assertSame('refused', DB::table('mcp_calls')->orderByDesc('id')->value('outcome'));
     }
 
     public function test_the_same_save_sent_twice_is_one_prepared_listing(): void

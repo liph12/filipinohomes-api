@@ -40,17 +40,32 @@ final class McpUrl
     }
 
     /**
-     * The page on the website that opens a prepared listing in the create form (the same site as the consent
-     * page, so a local setup that points one at its own website points both).
+     * The website's address, without a trailing slash: the same site as the consent page, so a local setup that points
+     * one at its own website points every link the server gives (McpLinks).
      */
-    public static function draft(string $publicId): string
+    public static function site(): string
     {
         $parts = parse_url(self::consent());
-        $site = is_array($parts) && isset($parts['scheme'], $parts['host'])
+
+        return is_array($parts) && isset($parts['scheme'], $parts['host'])
             ? $parts['scheme'].'://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '')
             : 'https://filipinohomes.com';
+    }
 
-        return $site.'/connect/listing?draft='.rawurlencode($publicId);
+    /**
+     * The link for the owner of a Claude Team or Enterprise workspace: Claude's own "Add custom connector" page for the
+     * whole workspace, with Filipino Homes and the address filled in. Adding the connector there is the owner's click
+     * (Claude asks them to confirm it); from then on each person in the workspace can connect with their own sign-in.
+     */
+    public static function ownerLink(): string
+    {
+        return 'https://claude.ai/admin-settings/connectors?modal=add-custom-connector&connectorName='.rawurlencode('Filipino Homes').'&connectorUrl='.rawurlencode(self::server());
+    }
+
+    /** The page on the website that opens a prepared listing in the create form. */
+    public static function draft(string $publicId): string
+    {
+        return self::site().'/connect/listing?draft='.rawurlencode($publicId);
     }
 
     /**

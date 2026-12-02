@@ -11,6 +11,7 @@ use App\Models\McpCall;
 use App\Models\McpKey;
 use App\Models\TeamAgent;
 use App\Models\User;
+use App\Services\McpActivity\CallLog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -198,38 +199,25 @@ class McpKeyController extends Controller
             ]);
     }
 
-    /** GET /admin/mcp-calls?limit=&outcome=: what the keys were asked, newest first. */
-    public function calls(Request $request): JsonResponse
+    /**
+     * GET /admin/mcp-calls?outcome=&tool=&person=&ai=&days=&page=&per_page=: what the AI was asked, newest first, a page at
+     * a time, with how many calls each outcome has within the rest of what was asked for. (`limit` is what the
+     * first version of the list sent, and still works as a page size.)
+     */
+    public function calls(Request $request, CallLog $log): JsonResponse
     {
-        $request->validate([
+        $data = $request->validate([
             'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
-            'outcome' => ['nullable', Rule::in(['ok', 'error', 'denied'])],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1', 'max:100000'],
+            'outcome' => ['nullable', Rule::in(CallLog::OUTCOMES)],
+            'tool' => ['nullable', 'string', 'max:80'],
+            'person' => ['nullable', 'integer', 'min:1'],
+            'ai' => ['nullable', Rule::in(CallLog::AIS)],
+            'days' => ['nullable', 'integer', 'min:1', 'max:365'],
         ]);
 
-        $rows = McpCall::query()
-            ->leftJoin('users', 'users.id', '=', 'mcp_calls.user_id')
-            ->leftJoin('mcp_keys', 'mcp_keys.id', '=', 'mcp_calls.mcp_key_id')
-            ->select('mcp_calls.*', 'users.name as user_name', 'mcp_keys.name as key_name')
-            ->when($request->filled('outcome'), fn ($query) => $query->where('mcp_calls.outcome', $request->query('outcome')))
-            ->orderByDesc('mcp_calls.id')
-            ->limit((int) $request->query('limit', 50))
-            ->get();
-
-        return response()->json([
-            'data' => $rows->map(fn (McpCall $call): array => [
-                'id' => $call->id,
-                'at' => $call->created_at?->toIso8601String(),
-                'person' => ['id' => $call->user_id, 'name' => $call->getAttribute('user_name')],
-                'role' => $call->role,
-                'tool' => $call->tool,
-                'outcome' => $call->outcome,
-                'error' => $call->error,
-                'arguments' => $call->arguments,
-                'key_name' => $call->getAttribute('key_name'),
-                'duration_ms' => $call->duration_ms,
-                'bytes' => $call->bytes,
-            ])->values(),
-        ]);
+        return response()->json($log->page($data, (int) ($data['page'] ?? 1), (int) ($data['per_page'] ?? $data['limit'] ?? 50)));
     }
 
     /**
