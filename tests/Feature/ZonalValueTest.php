@@ -61,6 +61,9 @@ final class ZonalValueTest extends TestCase
         $this->assertSame('MAKATI CITY', $zonal->resolve('', 'Makati')['city'], 'Without a province a city found in exactly one province is accepted.');
         $this->assertNull($zonal->resolve('Cebu', 'Atlantis'));
         $this->assertNull($zonal->resolve('Cebu', ''));
+        $this->assertSame('https://zonalvalue.ph/zonal-value/basak-san-nicolas', ZonalValueService::pageUrl('BASAK SAN NICOLAS'));
+        $this->assertSame('https://zonalvalue.ph/zonal-value/cebu-city/central-pob', ZonalValueService::pageUrl('CEBU CITY', 'CENTRAL (POB.)'));
+        $this->assertSame('https://zonalvalue.ph/zonal-value/lapu-lapu-city/mactan', ZonalValueService::pageUrl('LAPU-LAPU CITY', 'MACTAN'));
     }
 
     public function test_the_summary_endpoint_returns_the_barangay_range_and_caches_it(): void
@@ -81,6 +84,7 @@ final class ZonalValueTest extends TestCase
             ->assertJsonPath('zonal.city_stats.count', 4213)
             ->assertJsonPath('zonal.city_stats.median', 9500)
             ->assertJsonPath('zonal.source', 'zonalvalue.ph')
+            ->assertJsonPath('zonal.source_url', 'https://zonalvalue.ph/zonal-value/cebu-city/lahug')
             ->assertJsonPath('zonal.disclaimer', ZonalValueService::DISCLAIMER);
         $this->assertStringContainsString('max-age=3600', (string) $response->headers->get('Cache-Control'));
 
@@ -102,7 +106,8 @@ final class ZonalValueTest extends TestCase
             ->assertOk()
             ->assertJsonPath('zonal.barangay', null)
             ->assertJsonPath('zonal.barangay_stats', null)
-            ->assertJsonPath('zonal.city_stats.median', 9500);
+            ->assertJsonPath('zonal.city_stats.median', 9500)
+            ->assertJsonPath('zonal.source_url', 'https://zonalvalue.ph/zonal-value/cebu-city');
 
         Http::assertSent(fn ($request) => str_contains($request->url(), '/partner/zonal-summary') && ! isset($request['barangay']));
     }

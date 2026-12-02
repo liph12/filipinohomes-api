@@ -227,9 +227,21 @@ final class ZonalValueService
             'barangay_stats' => $barangayStats,
             'city_stats' => $cityStats,
             'source' => self::SOURCE,
-            'source_url' => self::SOURCE_URL,
+            'source_url' => self::pageUrl($place['city'], $barangayStats === null ? null : $place['barangay']),
             'disclaimer' => self::DISCLAIMER,
         ];
+    }
+
+    /**
+     * The zonalvalue.ph page for the place — /zonal-value/{city}/{barangay}, slugs
+     * made from the BIR names the way that site makes them (BASAK SAN NICOLAS →
+     * basak-san-nicolas, CENTRAL (POB.) → central-pob).
+     */
+    public static function pageUrl(string $city, ?string $barangay = null): string
+    {
+        $url = self::SOURCE_URL.'/zonal-value/'.Str::slug(Str::ascii($city));
+
+        return $barangay === null ? $url : $url.'/'.Str::slug(Str::ascii($barangay));
     }
 
     /** @return array{count: int, min: float, max: float, median: float} */
