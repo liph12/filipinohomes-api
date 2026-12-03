@@ -21,16 +21,23 @@ class Magazine extends Model implements Auditable
         'title',
         'slug',
         'description',
+        'city_id',
         'cover_photo',
         'pdf_file',
-        'publish_date',
+        'publish_year',
     ];
 
     protected $casts = [
         'cover_photo' => 'array',
         'pdf_file' => 'array',
-        'publish_date' => 'date',
+        'publish_year' => 'integer',
     ];
+
+    /** The city the issue is about, when it is about one. */
+    public function city()
+    {
+        return $this->belongsTo(City::class, 'city_id');
+    }
 
     protected static function boot()
     {

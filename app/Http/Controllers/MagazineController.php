@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\City;
 use App\Models\Magazine;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -16,37 +17,69 @@ class MagazineController extends Controller
     public function years()
     {
         $years = Magazine::query()
-            ->whereNotNull('publish_date')
-            ->selectRaw('YEAR(publish_date) as year')
-            ->groupBy('year')
-            ->orderByDesc('year')
-            ->pluck('year')
+            ->whereNotNull('publish_year')
+            ->distinct()
+            ->orderByDesc('publish_year')
+            ->pluck('publish_year')
             ->filter()
             ->values();
 
         return response()->json($years, 200);
     }
 
+    /**
+     * The cities that have at least one magazine, by name, for the public page's "Filter by city".
+     * The same shape the city dropdown reads (GET /cities), with how many issues each has.
+     */
+    public function cities()
+    {
+        $counts = Magazine::query()
+            ->whereNotNull('city_id')
+            ->selectRaw('city_id, COUNT(*) as issues')
+            ->groupBy('city_id')
+            ->pluck('issues', 'city_id');
+
+        $cities = City::query()
+            ->with('province:id,name')
+            ->whereIn('id', $counts->keys())
+            ->get(['id', 'name', 'province_id'])
+            ->map(fn (City $city) => $city->pickerRow() + ['issues' => (int) $counts[$city->id]])
+            ->sortBy('label', SORT_NATURAL | SORT_FLAG_CASE)
+            ->values();
+
+        return response()->json($cities, 200);
+    }
+
     public function index(Request $request)
     {
-        $query = Magazine::query();
+        $query = Magazine::query()->with('city.province');
 
         if ($request->filled('search')) {
             $term = trim((string) $request->input('search'));
             if ($term !== '') {
                 $query->where(function ($q) use ($term) {
                     $q->where('title', 'like', "%{$term}%")
-                      ->orWhere('description', 'like', "%{$term}%");
+                      ->orWhere('description', 'like', "%{$term}%")
+                      // The issue's city, by its name or its province's ("Davao", "del Sur").
+                      ->orWhereHas('city', function ($city) use ($term) {
+                          $city->where('name', 'like', "%{$term}%")
+                              ->orWhereHas('province', fn ($province) => $province->where('name', 'like', "%{$term}%"));
+                      });
                 });
             }
+        }
+
+        // One city's issues (the public page's "Filter by city").
+        if ($request->filled('city_id')) {
+            $query->where('city_id', (int) $request->input('city_id'));
         }
 
         if ($request->filled('year')) {
             $year = (int) $request->input('year');
             if ($year > 0) {
-                $query->whereYear('publish_date', $year);
+                $query->where('publish_year', $year);
             }
-            $items = $query->orderBy('publish_date', 'desc')->get();
+            $items = $query->orderByDesc('publish_year')->orderByDesc('id')->get();
             return MagazineResource::collection($items);
         }
 
@@ -54,7 +87,8 @@ class MagazineController extends Controller
         if ($perPage < 1) { $perPage = 10; }
 
         return new MagazineResourceCollection(
-            $query->orderBy('publish_date', 'desc')->paginate($perPage)
+            // Newest year first; within a year, the issue added last comes first.
+            $query->orderByDesc('publish_year')->orderByDesc('id')->paginate($perPage)
         );
     }
 
@@ -79,8 +113,8 @@ class MagazineController extends Controller
 
         return Cache::remember($cacheKey, 3600, function () use ($id) {
             return is_numeric($id)
-                ? Magazine::findOrFail($id)
-                : Magazine::where('slug', $id)->firstOrFail();
+                ? Magazine::with('city.province')->findOrFail($id)
+                : Magazine::with('city.province')->where('slug', $id)->firstOrFail();
         });
     }
 
@@ -89,8 +123,9 @@ class MagazineController extends Controller
         $request->validate([
             'title' => 'required|string|max:255',
             'description' => 'nullable|string',
+            'city_id' => 'nullable|integer|exists:cities,id',
             'slug' => 'nullable|string',
-            'publish_date' => 'required|date',
+            'publish_year' => 'required|integer|min:1900|max:2100',
             'cover_photo.*' => 'nullable|string|url',
             'pdf_file.*' => 'nullable|string|url',
         ]);
@@ -98,8 +133,9 @@ class MagazineController extends Controller
         $magazine = Magazine::create([
             'title' => $request->title,
             'description' => $request->description,
+            'city_id' => $request->city_id,
             'slug' => $request->slug ?? Str::slug($request->title),
-            'publish_date' => $request->publish_date,
+            'publish_year' => $request->publish_year,
             'cover_photo' => $request->cover_photo,
             'pdf_file' => $request->pdf_file,
         ]);
@@ -115,7 +151,8 @@ class MagazineController extends Controller
             'title' => 'sometimes|string|max:255',
             'slug' => 'sometimes|nullable|string|unique:magazines,slug,' . $magazine->id,
             'description' => 'nullable|string',
-            'publish_date' => 'sometimes|date',
+            'city_id' => 'sometimes|nullable|integer|exists:cities,id',
+            'publish_year' => 'sometimes|integer|min:1900|max:2100',
             'cover_photo.*' => 'nullable|string|url',
             'pdf_file.*' => 'nullable|string|url',
         ]);
@@ -124,12 +161,13 @@ class MagazineController extends Controller
             'title',
             'slug',
             'description',
-            'publish_date',
+            'city_id',
+            'publish_year',
             'cover_photo',
             'pdf_file',
         ]));
 
-        return new MagazineResource($magazine);
+        return new MagazineResource($magazine->load('city.province'));
     }
 
     public function streamPdf($id)

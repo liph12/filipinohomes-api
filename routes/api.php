@@ -279,6 +279,8 @@ Route::middleware('strip.tags')->group(function () {
         Route::post('/openai/clear-cached-messages', [OpenAIController::class, 'clearCachedMessages']);
         Route::get('/provinces', [ProvinceController::class, 'index']);
         Route::get('/provinces/{province}/cities', [ProvinceController::class, 'cities']);
+        // Every city with its province, for a city dropdown that needs no province first (the magazine form).
+        Route::get('/cities', [CityController::class, 'index']);
         Route::get('/cities/{city}/barangays', [CityController::class, 'barangays']);
         Route::get('/maintenance-status', [MaintenanceController::class, 'status']);
         // Mobile bootstrap config (maintenance + forced-update) and the public
@@ -549,6 +551,7 @@ Route::middleware('strip.tags')->group(function () {
         // Public magazine routes
         Route::get('magazines', [MagazineController::class, 'index']);
         Route::get('magazines/years', [MagazineController::class, 'years']);
+        Route::get('magazines/cities', [MagazineController::class, 'cities']);
         Route::get('magazines/{magazine}', [MagazineController::class, 'show']);
         Route::get('magazines/{magazine}/pdf', [MagazineController::class, 'streamPdf']);
 
