@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Services\AI\Claude;
+use App\Services\Listing\PriceGuideService;
 use App\Services\OpenAI\ZonalCommandService;
 use App\Services\Zonal\ZonalValueService;
 use Illuminate\Database\Schema\Blueprint;
@@ -82,9 +83,9 @@ final class AsaZonalTest extends TestCase
     }
 
     /** @return array{mode: ?string, meta: ?array, text: string} */
-    private function ask(string $question): array
+    private function ask(string $question, array $extra = []): array
     {
-        $response = $this->withoutMiddleware()->post('/api/openai/stream-reply', [
+        $response = $this->withoutMiddleware()->post('/api/openai/stream-reply', $extra + [
             'thread' => $question,
             'messages' => [['role' => 'user', 'content' => $question]],
             'device_id' => 'zonal-test-'.uniqid(), // one device per question: the chat's spam cooldown would refuse a second one at once
@@ -342,6 +343,102 @@ final class AsaZonalTest extends TestCase
         $this->assertSame([], ZonalCommandService::listingMatches($rows, $listing + ['hints' => ['Lahug, Cebu City, Philippines']]), 'The barangay\'s own name is not a street.');
     }
 
+    public function test_places_are_compared_side_by_side_with_their_land_classes(): void
+    {
+        $this->fakePartner([
+            'LAHUG|' => [self::row('LAHUG', 'A', 'RR', 30000), self::row('LAHUG', 'B', 'RC', 115000), self::row('LAHUG', 'C', 'CR', 57000)],
+            'BUSAY|' => [self::row('BUSAY', 'D', 'RR', 2500), self::row('BUSAY', 'E', 'A1', 500)],
+        ]);
+        $this->app->instance(Claude::class, self::place(['barangay' => 'Lahug', 'places' => [
+            ['province' => 'Cebu', 'city' => 'Cebu City', 'barangay' => 'Lahug'],
+            ['province' => 'Cebu', 'city' => 'Cebu City', 'barangay' => 'Busay'],
+            ['province' => 'Cebu', 'city' => 'Cebu City', 'barangay' => 'Kamputhaw'],
+            ['province' => 'Cebu', 'city' => 'Cebu City', 'barangay' => 'Lahug'],
+        ]]));
+
+        $r = $this->ask('zonal value Lahug vs Busay vs Kamputhaw');
+
+        $d = $r['meta']['data'];
+        $this->assertSame('compare', $d['scope']);
+        $this->assertSame('Lahug vs Busay vs Kamputhaw', $d['label'], 'In the order named, once each, by the barangay name inside one city.');
+        $this->assertSame(['barangay', 'barangay', 'barangay'], array_column($d['places'], 'scope'));
+        $this->assertSame(['residential' => 30000, 'condo' => 115000, 'commercial' => 57000], array_map(fn ($v) => (int) $v, $d['places'][0]['classes']));
+        $this->assertNull($d['places'][2]['classes'], 'No street rows, no class figures.');
+        $this->assertStringContainsString('Typical (median) BIR zonal values per sqm: **Kamputhaw ₱61,000** · **Lahug ₱56,000** · **Busay ₱2,500**.', $r['text']);
+        $this->assertStringContainsString('**Kamputhaw** is the highest — **24×** Busay.', $r['text']);
+        $this->assertStringContainsString('For residential land, **Lahug** is highest (₱30,000).', $r['text'], 'A class is said only where it changes the order.');
+        $this->assertStringNotContainsString('residential condos', $r['text'], 'A class needs two places to compare.');
+        $this->assertSame(['Show all zonal values in Lahug, Cebu City', 'Show all zonal values in Busay, Cebu City', 'Show all zonal values in Kamputhaw, Cebu City'], array_column($d['follow_ups'], 'prompt'));
+    }
+
+    public function test_here_asks_for_the_location_and_the_point_finds_the_barangay_from_the_listing_pins(): void
+    {
+        $this->listingTables();
+        config(['services.google_maps.geocoding_key' => '']);
+        DB::table('barangays')->insert(['id' => 502, 'name' => 'Apas', 'city_id' => 1]);
+        $pin = fn (int $barangay, float $lat, float $lng) => DB::table('properties')->insert(['address_id' => $barangay, 'property_attribute_id' => 0, 'geo_coordinates' => json_encode(['lat' => $lat, 'lng' => $lng])]);
+        $pin(501, 10.3292, 123.9001);
+        $pin(501, 10.3295, 123.8998);
+        $pin(501, 10.3288, 123.9005);
+        $pin(502, 10.3312, 123.9060);
+        DB::table('properties')->insert(['address_id' => 502, 'property_attribute_id' => 0, 'geo_coordinates' => 'not json']);
+        $this->fakePartner(['LAHUG|' => [self::row('LAHUG', 'GORORDO AVE', 'RR', 87000)]]);
+        $nothing = FakeClaude::answer(['province' => '', 'city' => '', 'barangay' => '', 'street' => '', 'land_class' => '', 'show_all' => false]);
+        $this->app->instance(Claude::class, new FakeClaude([$nothing, $nothing]));
+
+        $r = $this->ask('what is the zonal value here?');
+        $this->assertSame('locate', $r['meta']['data']['scope'], 'No point yet: the page draws the "Use my location" button.');
+        $this->assertStringContainsString('Tap **Use my location**', $r['text']);
+
+        $r = $this->ask('What is the zonal value where I am?', ['geo' => ['lat' => 10.3291, 'lng' => 123.9002]]);
+        $d = $r['meta']['data'];
+        $this->assertSame('barangay', $d['scope']);
+        $this->assertSame('Lahug, Cebu City', $d['label']);
+        $this->assertStringContainsString('you are in or near **Lahug, Cebu City** — judged from the listings around you', $d['note']);
+    }
+
+    public function test_a_barangay_sets_what_our_listings_ask_per_sqm_against_the_zonal_rate(): void
+    {
+        $this->mock(PriceGuideService::class, function ($m) {
+            $m->shouldReceive('places')->andReturn([
+                ['city_id' => 7, 'city' => 'Cebu City', 'province' => 'Cebu', 'barangay_id' => null, 'barangay' => null, 'listings' => 50],
+                ['city_id' => 7, 'city' => 'Cebu City', 'province' => 'Cebu', 'barangay_id' => 501, 'barangay' => 'Lahug', 'listings' => 20],
+            ]);
+            $sale = fn (string $type, string $subtype, float $ppsqm, int $b = 501) => ['category' => 'For Sale', 'type' => $type, 'subtype' => $subtype, 'ppsqm' => $ppsqm, 'barangay_id' => $b, 'barangay' => $b === 501 ? 'Lahug' : 'Elsewhere'];
+            $m->shouldReceive('rows')->with(7)->andReturn([
+                $sale('Condominium', 'Studio', 150000),
+                $sale('Condominium', '1 Bedroom', 160000),
+                $sale('Condominium', '2 Bedrooms', 170000),
+                $sale('Land', 'Residential Lot', 40000),
+                $sale('Land', 'Residential Lot', 50000),
+                $sale('House', 'House and Lot', 90000),
+                $sale('House', 'House and Lot', 95000),
+                $sale('House', 'House and Lot', 99000),
+                ['category' => 'For Rent', 'type' => 'Condominium', 'subtype' => 'Studio', 'ppsqm' => 900, 'barangay_id' => 501, 'barangay' => 'Lahug'],
+                $sale('Condominium', 'Studio', 300000, 999),
+            ]);
+        });
+        $this->fakePartner(['LAHUG|' => [self::row('LAHUG', 'A', 'RR', 30000), self::row('LAHUG', 'B', 'RC', 115000), self::row('LAHUG', 'C', 'RC', 125000)]]);
+        $this->app->instance(Claude::class, new FakeClaude([
+            FakeClaude::answer(['province' => 'Cebu', 'city' => 'Cebu City', 'barangay' => 'Lahug', 'street' => '', 'land_class' => '', 'show_all' => false]),
+            FakeClaude::answer(['province' => 'Cebu', 'city' => 'Cebu City', 'barangay' => '', 'street' => '', 'land_class' => '', 'show_all' => false, 'vs_market' => true]),
+        ]));
+
+        $r = $this->ask('zonal value in Lahug');
+        $market = $r['meta']['data']['market'];
+        $this->assertSame(['condo'], array_column($market, 'key'), 'Two lots are too few; houses are never compared (their price includes the house).');
+        $this->assertSame(3, $market[0]['listings'], 'For sale, in Lahug only.');
+        $this->assertEquals(160000, $market[0]['asking']);
+        $this->assertEquals(120000, $market[0]['zonal']);
+        $this->assertStringContainsString('What our listings for sale in **Lahug** ask per sqm, against the zonal value: condos **₱160,000** vs ₱120,000 (**1.3×**).', $r['text']);
+
+        $r = $this->ask('How do zonal values compare with asking prices in Cebu City?');
+        $this->assertSame('city', $r['meta']['data']['scope']);
+        $this->assertSame('LAHUG', $r['meta']['data']['market_barangays'][0]['barangay']);
+        $this->assertStringContainsString('- **Lahug**: condos **₱160,000** vs ₱120,000 (**1.3×**).', $r['text']);
+        $this->assertNotContains('Zonal vs asking prices', array_column($r['meta']['data']['follow_ups'], 'label'), 'Already answered.');
+    }
+
     /** The tables a listing's zonal answer reads (the full migration suite is MySQL-only). */
     private function listingTables(): void
     {
@@ -377,6 +474,7 @@ final class AsaZonalTest extends TestCase
             $t->unsignedBigInteger('geo_barangay_id')->nullable();
             $t->unsignedBigInteger('project_id')->nullable();
             $t->unsignedBigInteger('property_attribute_id');
+            $t->text('geo_coordinates')->nullable();
             $t->softDeletes();
         });
         Schema::create('listings', function (Blueprint $t) {
@@ -466,6 +564,9 @@ final class AsaZonalTest extends TestCase
         $this->assertSame('IT Park, BGC (Fort Bonifacio)', ZonalValueService::title('IT PARK, BGC (FORT BONIFACIO)'));
         $this->assertSame('Upper Busay', ZonalValueService::title('UPPER BUSAY'));
 
+        $this->assertMatchesRegularExpression(ZonalCommandService::HERE, 'zonal value near me');
+        $this->assertMatchesRegularExpression(ZonalCommandService::HERE, 'magkano ang zonal value dito?');
+        $this->assertDoesNotMatchRegularExpression(ZonalCommandService::HERE, 'zonal value in Lahug');
         $this->assertMatchesRegularExpression(ZonalCommandService::PATTERN, 'magkano ang zonal sa Mandaue');
         $this->assertMatchesRegularExpression(ZonalCommandService::PATTERN, 'BIR value per sqm in Lahug');
         $this->assertDoesNotMatchRegularExpression(ZonalCommandService::PATTERN, 'condo in Lahug under 5M');

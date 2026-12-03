@@ -92,7 +92,7 @@ class GoogleGeocodingService
     /**
      * Reverse-geocode a lat/lng to its Philippine admin components.
      *
-     * @return array{locality: ?string, sublocality: ?string, province: ?string, formatted: ?string}|null
+     * @return array{locality: ?string, sublocality: ?string, province: ?string, route: ?string, formatted: ?string}|null
      */
     public function reverseGeocode(float $lat, float $lng): ?array
     {
@@ -142,6 +142,7 @@ class GoogleGeocodingService
             'locality'    => $find('locality'),
             'sublocality' => $find('sublocality_level_1') ?? $find('sublocality'),
             'province'    => $find('administrative_area_level_2'),
+            'route'       => $find('route'),
             'formatted'   => $payload['results'][0]['formatted_address'] ?? null,
         ];
     }

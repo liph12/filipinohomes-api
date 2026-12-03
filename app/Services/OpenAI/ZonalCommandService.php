@@ -4,7 +4,11 @@ namespace App\Services\OpenAI;
 
 use App\Models\Listing;
 use App\Services\AI\Claude;
+use App\Services\Listing\NearbyPlacesFinder;
+use App\Services\Listing\PriceGuideService;
+use App\Services\Office\GoogleGeocodingService;
 use App\Services\Zonal\ZonalValueService;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -24,6 +28,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * times the size, and the sale taxes on the higher of the price and that zonal value. Several
  * records that fit are a pick list in the panel; with none, the class median stands in until the
  * person taps their street.
+ *
+ * Also: places side by side ("Lahug vs Banilad"), what our listings for sale ask per sqm against
+ * the zonal rate of the same kind of property, and the barangay where the person is (the
+ * "Use my location" tap sends the point; never stored).
  */
 class ZonalCommandService extends CacheService
 {
@@ -44,12 +52,28 @@ class ZonalCommandService extends CacheService
     /** More records than this that fit are a table to tap, not a pick list. */
     private const MAX_CANDIDATES = 12;
 
+    /** "Zonal value here / near me / where I am": the place is the person's own location. */
+    public const HERE = '/\b(?:near me|around me|my (?:current )?location|where i am|where i\'m|here|dito|nandito|sa lugar ko|lugar namin|current location)\b/iu';
+
+    /**
+     * Our listings for sale compared with a zonal class: condos on their floor area, lots on their
+     * lot area. Houses are left out — their price includes the house, the zonal value is the land's.
+     */
+    private const MARKET_KINDS = [
+        ['key' => 'condo', 'label' => 'Condos', 'type' => 'Condominium', 'subtypes' => null, 'class' => 'residential condominium', 'area' => 'floor'],
+        ['key' => 'residential_lot', 'label' => 'Residential lots', 'type' => 'Land', 'subtypes' => ['Residential Lot'], 'class' => 'residential', 'area' => 'lot'],
+        ['key' => 'commercial_lot', 'label' => 'Commercial lots', 'type' => 'Land', 'subtypes' => ['Commercial Lot'], 'class' => 'commercial', 'area' => 'lot'],
+    ];
+
+    /** A kind needs this many listings for sale for its typical asking price to mean anything. */
+    private const MARKET_MIN = 3;
+
     /** Words in a listing's project or address that never identify its street ("Tower", "Avenue"). */
     private const HINT_STOP = ['STREET', 'AVENUE', 'ROAD', 'DRIVE', 'BOULEVARD', 'HIGHWAY', 'LANE', 'EXTENSION', 'NATIONAL', 'SUBDIVISION', 'VILLAGE', 'HOMES', 'TOWER', 'TOWERS', 'CONDOMINIUM', 'CONDO', 'RESIDENCES', 'RESIDENCE', 'SUITES', 'PLACE', 'PHASE', 'BLOCK', 'UNIT', 'FLOOR', 'CITY', 'PROVINCE', 'BARANGAY', 'PHILIPPINES', 'NORTH', 'SOUTH', 'EAST', 'WEST', 'CENTRAL', 'POBLACION', 'PROPER', 'HOUSE', 'LAND', 'SALE', 'RENT', 'NEAR', 'ALONG', 'INSIDE', 'CORNER', 'BEHIND', 'FRONT', 'BESIDE'];
 
     private Claude $claude;
 
-    public function __construct(private readonly ZonalValueService $zonal, private readonly PriceCommandService $price)
+    public function __construct(private readonly ZonalValueService $zonal, private readonly PriceCommandService $price, private readonly PriceGuideService $guide)
     {
         $this->claude = app(Claude::class);
     }
@@ -68,6 +92,16 @@ class ZonalCommandService extends CacheService
         // A street runs through several barangays: search it in one only when the question names that barangay.
         $asked['in_barangay'] = $asked['barangay'] !== '' && str_contains($said, mb_strtolower($asked['barangay']));
         $where = trim(implode(', ', array_filter([$asked['street'], $asked['barangay'], $asked['city'], $asked['province']])));
+
+        // "Lahug vs Banilad vs Talamban": the places side by side.
+        if (count($asked['places']) >= 2) {
+            return $this->compareStream($asked['places'], $req);
+        }
+        // The "Use my location" tap sends the point; "zonal value here" asks for it.
+        $point = self::pointOf($req);
+        if ($point !== null || ($where === '' && preg_match(self::HERE, $said))) {
+            return $this->locateStream($point, $asked, $req);
+        }
 
         // Only a province ("zonal value in Bohol"): ask for the city, with a few to tap.
         if ($asked['city'] === '' && $asked['barangay'] === '' && $asked['street'] === '' && $asked['province'] !== '') {
@@ -160,7 +194,7 @@ class ZonalCommandService extends CacheService
 
             return $this->empty(sprintf("I couldn't get the BIR zonal values for **%s** just now. Try again in a minute, or see them on [zonalvalue.ph](%s).", ZonalValueService::title($place['city']), ZonalValueService::pageUrl($place['city'])), $req);
         }
-        $asked = ['province' => '', 'city' => '', 'barangay' => '', 'street' => '', 'land_class' => $listing['class'], 'show_all' => false, 'area_sqm' => $listing['area'] ?? 0.0, 'price' => $listing['price'] ?? 0.0, 'in_barangay' => true];
+        $asked = ['province' => '', 'city' => '', 'barangay' => '', 'street' => '', 'land_class' => $listing['class'], 'show_all' => false, 'area_sqm' => $listing['area'] ?? 0.0, 'price' => $listing['price'] ?? 0.0, 'places' => [], 'vs_market' => false, 'in_barangay' => true];
         if ($place['barangay'] !== null) {
             $insight = $this->barangayInsight($place, $city, $asked, null, $listing);
             if ($insight !== null) {
@@ -243,6 +277,18 @@ class ZonalCommandService extends CacheService
             $low = array_map(fn (array $b) => sprintf('%s (%s)', ZonalValueService::title($b['name']), self::peso($b['median'])), array_slice(array_reverse($barangays), 0, 2));
             $lines[] = sprintf('Highest typical values: %s. Lowest: %s.', implode(', ', $top), implode(', ', $low));
         }
+        $market = [];
+        if ($asked['vs_market'] ?? false) {
+            $market = $this->marketByBarangay($city);
+            if ($market === []) {
+                $lines[] = sprintf("We don't have enough listings for sale in %s yet to set asking prices against the zonal values (it takes %d condos or lots of a kind in a barangay).", $cityName, self::MARKET_MIN);
+            } else {
+                $lines[] = 'What our listings for sale ask per sqm against the zonal value, where we have the most:';
+                foreach ($market as $m) {
+                    $lines[] = sprintf('- **%s**: %s.', ZonalValueService::title($m['barangay']), self::marketParts($m['items']));
+                }
+            }
+        }
         $lines[] = 'Every barangay is in the table below — tap one to see all of its streets.';
         if (($asked['area_sqm'] ?? 0) > 0) {
             $lines[] = sprintf('Tell me the barangay or the street and I will work out the zonal value of your %s sqm there.', self::sqm((float) $asked['area_sqm']));
@@ -251,6 +297,7 @@ class ZonalCommandService extends CacheService
         $first = $barangays[0]['name'] ?? null;
         $followUps = array_values(array_filter([
             $first !== null ? ['label' => 'All streets in '.ZonalValueService::title($first), 'prompt' => sprintf('Show all zonal values in %s, %s', ZonalValueService::title($first), $cityName)] : null,
+            ($asked['vs_market'] ?? false) ? null : ['label' => 'Zonal vs asking prices', 'prompt' => "How do zonal values compare with asking prices in {$cityName}?"],
             ['label' => "What homes ask in {$cityName}", 'prompt' => "How much are houses and condos for sale in {$cityName}?"],
             ['label' => "Properties in {$cityName}", 'prompt' => "Show me properties for sale in {$cityName}"],
             ['label' => "About {$cityName}", 'prompt' => "Tell me about {$cityName} as an area"],
@@ -259,6 +306,7 @@ class ZonalCommandService extends CacheService
         return $this->panel('city', $city, null, $stats, [
             'barangays' => $barangays,
             'barangay_count' => count($barangays),
+            'market_barangays' => $market !== [] ? array_map(fn (array $m) => ['barangay' => $m['barangay'], 'items' => $m['items']], $market) : null,
         ], implode("\n", $lines), $followUps, $asked, $note);
     }
 
@@ -310,6 +358,12 @@ class ZonalCommandService extends CacheService
             $parts = array_map(fn (array $c) => sprintf('%s **%s**', mb_strtolower($c['label']), self::peso($c['median'])), array_slice($classes, 0, 4));
             $lines[] = 'Typical value by land class: '.implode(' · ', $parts).'.';
         }
+        $market = $this->market($place, $rows);
+        if ($market !== []) {
+            $lines[] = sprintf('What our listings for sale in **%s** ask per sqm, against the zonal value: %s.', ZonalValueService::title($place['barangay']), self::marketParts($market));
+        } elseif ($asked['vs_market'] ?? false) {
+            $lines[] = sprintf("We don't have enough listings for sale in %s yet to set asking prices against the zonal value (it takes %d condos or lots of a kind).", ZonalValueService::title($place['barangay']), self::MARKET_MIN);
+        }
         if ($rows !== []) {
             $lines[] = count($rows) < $total
                 ? sprintf('The %s highest of its %s street records are in the table below — search it or filter by class.', number_format(count($rows)), number_format($total))
@@ -335,6 +389,7 @@ class ZonalCommandService extends CacheService
             'rows' => self::compact($rows, false),
             'rows_total' => $total,
             'estimate' => $estimate,
+            'market' => $market !== [] ? $market : null,
         ], implode("\n", $lines), $followUps, $asked, $note);
     }
 
@@ -589,11 +644,11 @@ class ZonalCommandService extends CacheService
     }
 
     /**
-     * @return array{province: string, city: string, barangay: string, street: string, land_class: string, show_all: bool, area_sqm: float, price: float}
+     * @return array{province: string, city: string, barangay: string, street: string, land_class: string, show_all: bool, area_sqm: float, price: float, places: list<array{province: string, city: string, barangay: string}>, vs_market: bool}
      */
     public function extract(array $thread): array
     {
-        $empty = ['province' => '', 'city' => '', 'barangay' => '', 'street' => '', 'land_class' => '', 'show_all' => false, 'area_sqm' => 0.0, 'price' => 0.0];
+        $empty = ['province' => '', 'city' => '', 'barangay' => '', 'street' => '', 'land_class' => '', 'show_all' => false, 'area_sqm' => 0.0, 'price' => 0.0, 'places' => [], 'vs_market' => false];
         try {
             $response = $this->claude->function('', array_merge([[
                 'role' => 'system',
@@ -609,6 +664,8 @@ class ZonalCommandService extends CacheService
                 A lot, a house or a house and lot is land_class "residential" unless they say commercial, agricultural or industrial; a condo unit is "residential condominium".
                 area_sqm: the size of THEIR lot or unit when they give one ("my 300 sqm lot" → 300, "a 45 square meter condo" → 45, "1 hectare" → 10000), else 0.
                 price: a selling or asking price they give ("selling for ₱5M" → 5000000, "2.5 million" → 2500000), else 0.
+                places: ONLY when they compare two or more places ("Lahug vs Banilad", "compare the zonal values of Makati and BGC", "which is higher, Mandaue or Lapu-Lapu?"): every place in the order named, each with its province, city and barangay filled as above; else []. Also fill province / city / barangay with the first one.
+                vs_market: true when they ask how zonal values compare with market, asking, selling or listing prices.
                 Leave what is not said empty. Never output zonal values.
                 SYSTEM,
             ]], $thread), [
@@ -625,8 +682,22 @@ class ZonalCommandService extends CacheService
                         'show_all' => ['type' => 'boolean', 'description' => 'They want every value / street listed.'],
                         'area_sqm' => ['type' => 'number', 'description' => 'Their lot or floor area in square meters; 0 if none.'],
                         'price' => ['type' => 'number', 'description' => 'A selling price they give, in pesos; 0 if none.'],
+                        'places' => [
+                            'type' => 'array',
+                            'description' => 'Two or more places they compare, in order; [] otherwise.',
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'province' => ['type' => 'string'],
+                                    'city' => ['type' => 'string'],
+                                    'barangay' => ['type' => 'string'],
+                                ],
+                                'required' => ['province', 'city', 'barangay'],
+                            ],
+                        ],
+                        'vs_market' => ['type' => 'boolean', 'description' => 'They compare zonal values with market / asking prices.'],
                     ],
-                    'required' => ['province', 'city', 'barangay', 'street', 'land_class', 'show_all', 'area_sqm', 'price'],
+                    'required' => ['province', 'city', 'barangay', 'street', 'land_class', 'show_all', 'area_sqm', 'price', 'places', 'vs_market'],
                 ],
             ]);
             $args = $response->data ?? [];
@@ -641,6 +712,11 @@ class ZonalCommandService extends CacheService
                 'show_all' => (bool) ($args['show_all'] ?? false),
                 'area_sqm' => is_numeric($args['area_sqm'] ?? null) && $args['area_sqm'] > 0 && $args['area_sqm'] < 10_000_000 ? (float) $args['area_sqm'] : 0.0,
                 'price' => is_numeric($args['price'] ?? null) && $args['price'] >= 10_000 ? (float) $args['price'] : 0.0,
+                'places' => array_values(array_filter(array_map(
+                    fn ($p) => is_array($p) ? ['province' => trim((string) ($p['province'] ?? '')), 'city' => trim((string) ($p['city'] ?? '')), 'barangay' => trim((string) ($p['barangay'] ?? ''))] : null,
+                    is_array($args['places'] ?? null) ? $args['places'] : [],
+                ), fn ($p) => $p !== null && ($p['city'] !== '' || $p['barangay'] !== ''))),
+                'vs_market' => (bool) ($args['vs_market'] ?? false),
             ];
         } catch (\Throwable) {
             return $empty;
@@ -1063,6 +1139,399 @@ class ZonalCommandService extends CacheService
         }
 
         return $out;
+    }
+
+    /** The visitor's location, sent with the "Use my location" tap (used for this answer, never stored). */
+    private static function pointOf($req): ?array
+    {
+        $geo = $req->input('geo');
+        if (! is_array($geo) || ! is_numeric($geo['lat'] ?? null) || ! is_numeric($geo['lng'] ?? null)) {
+            return null;
+        }
+
+        return LandmarkLocator::philippinePoint((float) $geo['lat'], (float) $geo['lng']);
+    }
+
+    /** "Zonal value here": ask for the location (the page draws the button), or answer for the barangay at the point. */
+    private function locateStream(?array $point, array $asked, $req): StreamedResponse
+    {
+        if ($point === null) {
+            AsaQuestionLog::outcome($req, 'no_data', 'my location');
+
+            // Not "empty": the page draws the "Use my location" button.
+            return $this->streamInsight('zonal', 'zonal', ['scope' => 'locate', 'label' => 'Your location'], 'I can look up the BIR zonal values where you are. Tap **Use my location** below — your phone asks you first — or tell me the barangay or street.', [], $req);
+        }
+        $at = $this->placeAt($point['lat'], $point['lng']);
+        $place = $at !== null ? $this->resolve(['province' => $at['province'], 'city' => $at['city'], 'barangay' => $at['barangay']]) : null;
+        if ($place === null) {
+            AsaQuestionLog::outcome($req, 'no_data', 'my location');
+
+            return $this->empty("I couldn't tell which barangay you're in from your location. Tell me the barangay or the street — for example **\"zonal value in Lahug, Cebu City\"**.", $req);
+        }
+        $city = $this->zonal->city($place['province'], $place['city']);
+        if ($city === null) {
+            AsaQuestionLog::outcome($req, 'no_data', ZonalValueService::title($place['city']));
+
+            return $this->empty(sprintf("I couldn't get the BIR zonal values for **%s** just now. Try again in a minute, or see them on [zonalvalue.ph](%s).", ZonalValueService::title($place['city']), ZonalValueService::pageUrl($place['city'])), $req);
+        }
+        $cityName = ZonalValueService::title($place['city']);
+        $name = $place['barangay'] !== null ? ZonalValueService::title($place['barangay']).", {$cityName}" : ($at['barangay'] !== '' ? "{$at['barangay']}, {$cityName}" : $cityName);
+        $note = $at['how'] === 'map'
+            ? sprintf('From your location, you are in **%s**%s.', $name, $at['street'] !== null && $at['street'] !== '' ? " (on {$at['street']})" : '')
+            : sprintf('From your location, you are in or near **%s** — judged from the listings around you, so check the barangay.', $name);
+        if ($place['barangay'] !== null && ($insight = $this->barangayInsight($place, $city, $asked, $note)) !== null) {
+            return $this->answer($insight, $req);
+        }
+
+        return $this->answer($this->cityInsight($city, $asked, $note), $req);
+    }
+
+    /**
+     * The barangay at a point: Google's reverse geocoder when the server has a key; otherwise the
+     * barangay most of the nearest listing pins (within 1.5 km) are in.
+     *
+     * @return array{province: string, city: string, barangay: string, street: ?string, how: 'map'|'listings'}|null
+     */
+    private function placeAt(float $lat, float $lng): ?array
+    {
+        $geocoder = app(GoogleGeocodingService::class);
+        if ($geocoder->hasApiKey()) {
+            try {
+                $c = $geocoder->reverseGeocode($lat, $lng);
+                if ($c !== null && (string) ($c['locality'] ?? '') !== '') {
+                    return ['province' => (string) ($c['province'] ?? ''), 'city' => (string) $c['locality'], 'barangay' => (string) ($c['sublocality'] ?? ''), 'street' => $c['route'] ?? null, 'how' => 'map'];
+                }
+            } catch (\Throwable) {
+                // The listings around the point still know where it is.
+            }
+        }
+
+        return $this->placeFromPins($lat, $lng);
+    }
+
+    /**
+     * The barangay most of the nearest listing pins are in (the pin's own barangay first, as on the
+     * area pages): the nine nearest within 1.5 km vote, the nearer the louder.
+     *
+     * @return array{province: string, city: string, barangay: string, street: null, how: 'listings'}|null
+     */
+    private function placeFromPins(float $lat, float $lng): ?array
+    {
+        $key = sprintf('zonal:at:v1:%.3f,%.3f', $lat, $lng);
+        if (is_array($hit = Cache::get($key))) {
+            return $hit;
+        }
+        $sqlite = DB::connection()->getDriverName() === 'sqlite';
+        // geo_coordinates is a JSON string ({"lat": …, "lng": …}); a malformed one is skipped, not an error.
+        $coord = fn (string $k) => $sqlite
+            ? "CAST(CASE WHEN json_valid(properties.geo_coordinates) THEN json_extract(properties.geo_coordinates, '$.{$k}') END AS REAL)"
+            : "CAST(CASE WHEN JSON_VALID(properties.geo_coordinates) THEN JSON_UNQUOTE(JSON_EXTRACT(properties.geo_coordinates, '$.{$k}')) END AS DECIMAL(11,7))";
+        $d = 0.015; // ≈ 1.6 km
+        try {
+            $rows = DB::table('properties')
+                ->leftJoin('barangays as addr_b', 'addr_b.id', '=', 'properties.address_id')
+                ->join('barangays as eff_b', 'eff_b.id', '=', DB::raw(
+                    'COALESCE(properties.geo_barangay_id, '
+                    .'CASE WHEN properties.geo_city_id IS NULL OR addr_b.city_id = properties.geo_city_id '
+                    .'THEN properties.address_id ELSE NULL END)'
+                ))
+                ->join('cities', 'cities.id', '=', 'eff_b.city_id')
+                ->join('provinces', 'provinces.id', '=', 'cities.province_id')
+                ->whereNull('properties.deleted_at')
+                ->whereNotNull('properties.geo_coordinates')
+                ->whereRaw($coord('lat').' BETWEEN ? AND ?', [$lat - $d, $lat + $d])
+                ->whereRaw($coord('lng').' BETWEEN ? AND ?', [$lng - $d, $lng + $d])
+                ->limit(500)
+                ->get([DB::raw($coord('lat').' as lat'), DB::raw($coord('lng').' as lng'), 'eff_b.name as barangay', 'cities.name as city', 'provinces.name as province']);
+        } catch (\Throwable) {
+            return null;
+        }
+        $near = [];
+        foreach ($rows as $r) {
+            $m = NearbyPlacesFinder::metres($lat, $lng, (float) $r->lat, (float) $r->lng);
+            if ($m <= 1500) {
+                $near[] = ['m' => $m, 'key' => $r->province.'|'.$r->city.'|'.$r->barangay];
+            }
+        }
+        if ($near === []) {
+            return null;
+        }
+        usort($near, fn (array $a, array $b) => $a['m'] <=> $b['m']);
+        $votes = [];
+        foreach (array_slice($near, 0, 9) as $n) {
+            $votes[$n['key']] = ($votes[$n['key']] ?? 0) + 1 / ($n['m'] + 75);
+        }
+        arsort($votes);
+        [$province, $city, $barangay] = explode('|', (string) array_key_first($votes));
+        $hit = ['province' => $province, 'city' => $city, 'barangay' => $barangay, 'street' => null, 'how' => 'listings'];
+        Cache::put($key, $hit, now()->addDay());
+
+        return $hit;
+    }
+
+    /** "Lahug vs Banilad vs Talamban": each place's typical value (and per class, for a barangay), side by side. */
+    private function compareStream(array $places, $req): StreamedResponse
+    {
+        $items = [];
+        $missing = [];
+        foreach (array_slice($places, 0, 4) as $p) {
+            $said = trim(implode(', ', array_filter([$p['barangay'], $p['city']]))) ?: $p['province'];
+            $place = $this->resolve($p);
+            $city = $place !== null ? $this->zonal->city($place['province'], $place['city']) : null;
+            $item = $city !== null ? $this->placeStats($place, $city) : null;
+            if ($item === null) {
+                $missing[] = $said;
+            } elseif (! in_array($item['label'], array_column($items, 'label'), true)) {
+                $items[] = $item;
+            }
+        }
+        if (count($items) < 2) {
+            AsaQuestionLog::outcome($req, 'no_data', implode(' vs ', array_map(fn ($p) => $p['barangay'] ?: $p['city'], $places)));
+
+            return $this->empty($missing !== []
+                ? sprintf("I couldn't find %s in the BIR zonal value tables, so I can't compare them. Check the spelling, or name the city each one is in.", implode(' and ', array_map(fn (string $m) => "**{$m}**", $missing)))
+                : 'Name two or more different places to compare — for example **"zonal value Lahug vs Banilad vs Talamban"**.', $req);
+        }
+        // One city: the barangays by their own names; several: "Lahug, Cebu City".
+        $oneCity = count(array_unique(array_column($items, 'city'))) === 1;
+        foreach ($items as &$item) {
+            $item['name'] = $oneCity || $item['scope'] === 'city' ? $item['short'] : $item['label'];
+        }
+        unset($item);
+        $ranked = $items;
+        usort($ranked, fn (array $a, array $b) => $b['stats']['median'] <=> $a['stats']['median']);
+        $top = $ranked[0];
+        $low = $ranked[count($ranked) - 1];
+
+        $lines = [];
+        $lines[] = 'Typical (median) BIR zonal values per sqm: '.implode(' · ', array_map(fn (array $i) => sprintf('**%s %s**', $i['name'], self::peso($i['stats']['median'])), $ranked)).'.';
+        $ratio = $low['stats']['median'] > 0 ? $top['stats']['median'] / $low['stats']['median'] : null;
+        if ($ratio !== null && $ratio >= 1.05) {
+            $lines[] = sprintf('**%s** is the highest — **%s×** %s.', $top['name'], self::ratioText($ratio), $low['name']);
+        } elseif ($ratio !== null) {
+            $lines[] = 'Their typical values are about the same.';
+        }
+        // Per class, only where it changes the order (the panel has the full table).
+        foreach (['residential' => 'residential land', 'condo' => 'residential condos', 'commercial' => 'commercial land'] as $k => $label) {
+            $with = array_values(array_filter($ranked, fn (array $i) => ($i['classes'][$k] ?? null) !== null));
+            usort($with, fn (array $a, array $b) => $b['classes'][$k] <=> $a['classes'][$k]);
+            if (count($with) >= 2 && $with[0]['name'] !== $top['name']) {
+                $lines[] = sprintf('For %s, **%s** is highest (%s).', $label, $with[0]['name'], self::peso($with[0]['classes'][$k]));
+            }
+        }
+        if ($missing !== []) {
+            $lines[] = sprintf("I couldn't find %s in the BIR tables.", implode(' or ', array_map(fn (string $m) => "**{$m}**", $missing)));
+        }
+        $lines[] = 'The table below has each one by land class — tap a place for every street record.';
+        $lines[] = '';
+        $lines[] = '_Source: zonalvalue.ph. BIR zonal values are for tax purposes and may differ from market prices._';
+        $label = implode(' vs ', array_column($items, 'name'));
+        AsaQuestionLog::outcome($req, 'answered', mb_substr($label, 0, 120));
+
+        return $this->streamInsight('zonal', 'zonal', [
+            'scope' => 'compare',
+            'label' => $label,
+            'places' => array_map(fn (array $i) => array_intersect_key($i, array_flip(['name', 'label', 'scope', 'stats', 'classes', 'prompt'])), $items),
+            'stats' => null,
+            'source' => ZonalValueService::SOURCE,
+            'source_url' => 'https://zonalvalue.ph',
+            'disclaimer' => ZonalValueService::DISCLAIMER,
+        ], implode("\n", $lines), array_map(fn (array $i) => ['label' => ($i['scope'] === 'city' ? 'Zonal values across ' : 'All streets in ').$i['name'], 'prompt' => $i['prompt']], $items), $req);
+    }
+
+    /**
+     * One place's figures for a side-by-side: a barangay (with its typical residential, condo and
+     * commercial rates), a district the BIR files under its streets ("BGC"), or a whole city.
+     *
+     * @return array{label: string, short: string, city: string, scope: string, stats: array, classes: ?array, prompt: string}|null
+     */
+    private function placeStats(array $place, array $city): ?array
+    {
+        $cityName = ZonalValueService::title($city['city']);
+        $rows = [];
+        $stats = null;
+        if ($place['barangay'] !== null) {
+            foreach ($city['barangays'] as $b) {
+                if ($b['name'] === $place['barangay']) {
+                    $stats = array_intersect_key($b, array_flip(['count', 'min', 'max', 'median']));
+                    break;
+                }
+            }
+            $rows = $this->zonal->streets($place['province'], $place['city'], $place['barangay'], null, self::ROW_CAP)['rows'] ?? [];
+            $stats ??= ZonalValueService::statsOf(array_column($rows, 'value'));
+            $short = ZonalValueService::title($place['barangay']);
+            $scope = 'barangay';
+            $prompt = "Show all zonal values in {$short}, {$cityName}";
+        } elseif ($place['wanted'] !== '') {
+            foreach (self::streetQueries($place['wanted']) as $q) {
+                $rows = $this->zonal->streets($place['province'], $place['city'], null, $q, self::ROW_CAP)['rows'] ?? [];
+                if ($rows !== []) {
+                    break;
+                }
+            }
+            $stats = ZonalValueService::statsOf(array_column($rows, 'value'));
+            $short = $place['wanted'];
+            $scope = 'district';
+            $prompt = "What is the zonal value of {$short}, {$cityName}?";
+        }
+        if ($stats === null) {
+            $rows = [];
+            $stats = $city['stats'] ?? ZonalValueService::statsOf(array_column($city['barangays'], 'median'));
+            $short = $cityName;
+            $scope = 'city';
+            $prompt = "What is the zonal value in {$cityName}?";
+        }
+        if ($stats === null) {
+            return null;
+        }
+        $classes = null;
+        if ($rows !== []) {
+            foreach (['residential' => 'residential', 'condo' => 'residential condominium', 'commercial' => 'commercial'] as $k => $class) {
+                $values = array_column(array_filter($rows, fn (array $r) => self::rowIs($r, $class)), 'value');
+                $classes[$k] = $values === [] ? null : ZonalValueService::statsOf($values)['median'];
+            }
+        }
+
+        return [
+            'label' => $scope === 'city' ? $cityName : "{$short}, {$cityName}",
+            'short' => $short,
+            'city' => $cityName,
+            'scope' => $scope,
+            'stats' => $stats,
+            'classes' => $classes,
+            'prompt' => $prompt,
+        ];
+    }
+
+    /**
+     * What our listings for sale in a barangay ask per sqm next to the zonal rate of the same kind of
+     * property (MARKET_KINDS), each kind with at least MARKET_MIN listings and a zonal rate.
+     *
+     * @return list<array{key: string, label: string, area: string, listings: int, asking: float, zonal: float, zonal_label: string, ratio: float}>
+     */
+    private function market(array $place, array $rows): array
+    {
+        if ($rows === [] || $place['barangay'] === null) {
+            return [];
+        }
+        $ours = $this->guidePlace($place);
+        if ($ours === null) {
+            return [];
+        }
+        try {
+            $listings = array_values(array_filter($this->guide->rows((int) $ours['city_id']), fn (array $r) => $r['category'] === 'For Sale' && $r['ppsqm'] !== null && $r['barangay_id'] === $ours['barangay_id']));
+        } catch (\Throwable) {
+            return [];
+        }
+        $out = [];
+        foreach (self::MARKET_KINDS as $k) {
+            $asks = array_column(array_filter($listings, fn (array $r) => $r['type'] === $k['type'] && ($k['subtypes'] === null || in_array($r['subtype'], $k['subtypes'], true))), 'ppsqm');
+            if (count($asks) < self::MARKET_MIN) {
+                continue;
+            }
+            $zonal = ZonalValueService::statsOf(array_column(array_filter($rows, fn (array $r) => self::rowIs($r, $k['class'])), 'value'));
+            $asking = PriceGuideService::percentileOf($asks, 0.5);
+            if ($zonal === null || $asking === null || $zonal['median'] <= 0) {
+                continue;
+            }
+            $out[] = [
+                'key' => $k['key'],
+                'label' => $k['label'],
+                'area' => $k['area'],
+                'listings' => count($asks),
+                'asking' => round($asking),
+                'zonal' => $zonal['median'],
+                'zonal_label' => ucfirst($k['class']),
+                'ratio' => round($asking / $zonal['median'], 2),
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Zonal vs asking for a city: the (up to) three barangays where we have the most condos and lots
+     * for sale, each with its own street records.
+     *
+     * @return list<array{barangay: string, items: list<array>}>
+     */
+    private function marketByBarangay(array $city): array
+    {
+        $ours = $this->guidePlace(['province' => $city['province'], 'city' => $city['city'], 'barangay' => null]);
+        if ($ours === null) {
+            return [];
+        }
+        try {
+            $rows = $this->guide->rows((int) $ours['city_id']);
+        } catch (\Throwable) {
+            return [];
+        }
+        $counts = [];
+        foreach ($rows as $r) {
+            if ($r['category'] !== 'For Sale' || $r['ppsqm'] === null || $r['barangay'] === null) {
+                continue;
+            }
+            foreach (self::MARKET_KINDS as $k) {
+                if ($r['type'] === $k['type'] && ($k['subtypes'] === null || in_array($r['subtype'], $k['subtypes'], true))) {
+                    $counts[$r['barangay']] = ($counts[$r['barangay']] ?? 0) + 1;
+                }
+            }
+        }
+        arsort($counts);
+        $bir = array_column($city['barangays'], 'name');
+        $out = [];
+        foreach (array_slice(array_keys($counts), 0, 6) as $ourName) {
+            $want = ZonalValueService::norm((string) $ourName);
+            $match = null;
+            foreach ($bir as $name) {
+                if (ZonalValueService::norm($name) === $want || trim(ZonalValueService::norm((string) preg_replace('/\(.*?\)/', '', $name))) === $want) {
+                    $match = $name;
+                    break;
+                }
+            }
+            if ($match === null) {
+                continue;
+            }
+            $place = ['province' => $city['province'], 'city' => $city['city'], 'barangay' => $match];
+            $items = $this->market($place, $this->zonal->streets($city['province'], $city['city'], $match, null, self::ROW_CAP)['rows'] ?? []);
+            if ($items !== []) {
+                $out[] = ['barangay' => $match, 'items' => $items];
+            }
+            if (count($out) === 3) {
+                break;
+            }
+        }
+
+        return $out;
+    }
+
+    /** Our price-guide place for a BIR city or barangay — null when we can't be sure it is the same one. */
+    private function guidePlace(array $place): ?array
+    {
+        try {
+            $ours = $this->price->resolvePlace(['city' => ZonalValueService::title($place['city']), 'barangay' => $place['barangay'] !== null ? ZonalValueService::title($place['barangay']) : '']);
+        } catch (\Throwable) {
+            return null; // the comparison is extra; the zonal answer stands without it
+        }
+        if ($ours === null || ! self::sameName((string) $ours['city'], $place['city'])) {
+            return null;
+        }
+        if (($place['barangay'] !== null) !== (($ours['barangay'] ?? null) !== null)) {
+            return null;
+        }
+
+        return $ours;
+    }
+
+    /** "condos **₱160,000** vs ₱115,000 (**1.4×**) · residential lots …" */
+    private static function marketParts(array $items): string
+    {
+        return implode(' · ', array_map(fn (array $m) => sprintf('%s **%s** vs %s (**%s×**)', mb_strtolower($m['label']), self::peso($m['asking']), self::peso($m['zonal']), self::ratioText($m['ratio'])), $items));
+    }
+
+    private static function ratioText(float $r): string
+    {
+        return $r >= 10 ? number_format($r) : number_format($r, 1);
     }
 
     /** "300", "45.5" — a size as people write it. */
