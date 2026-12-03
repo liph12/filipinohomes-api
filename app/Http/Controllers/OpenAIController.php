@@ -171,6 +171,12 @@ class OpenAIController extends Controller
 
                 return $this->compareService->replyStream($ids, $thread, $request);
             }
+            // "What is the BIR zonal value of listing #123?" — its own street, class, size and price.
+            if (preg_match(ZonalCommandService::PATTERN, $question)) {
+                AsaQuestionLog::start($request, $question, 'zonal');
+
+                return $this->zonalService->replyStreamForListing($ids[0], $request);
+            }
             // "What's nearby? listing #123" / "Any schools near listing #123?" — the places around it, no model.
             if (preg_match('/\b(near ?by|nearby|around (?:it|this|that|there|here)|what(?:\'| i)?s around|close ?by|malapit|schools?|hospitals?|clinics?|pharmac|malls?|parks?|church|transport|terminal|station|police|fire station|supermarket|grocer)/iu', $question)) {
                 AsaQuestionLog::start($request, $question, 'nearby');

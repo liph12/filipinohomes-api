@@ -5,9 +5,12 @@ namespace Tests\Feature;
 use App\Services\AI\Claude;
 use App\Services\OpenAI\ZonalCommandService;
 use App\Services\Zonal\ZonalValueService;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Tests\Fakes\FakeClaude;
 use Tests\TestCase;
 
@@ -175,7 +178,11 @@ final class AsaZonalTest extends TestCase
         $this->assertSame('street', $d['scope']);
         $this->assertSame('Gorordo Avenue, Cebu City', $d['label']);
         $this->assertSame('KAMPUTHAW', $d['rows'][0]['b'], 'A search across barangays names each row\'s barangay.');
-        $this->assertStringContainsString('**3 records** for **Gorordo Avenue** in Cebu City, at **₱90,000 – ₱225,000 per sqm** (median **₱97,500**), in Kamputhaw, Lahug', $r['text']);
+        $this->assertStringContainsString('**2 records** for **Gorordo Avenue** in Cebu City, at **₱90,000 – ₱97,500 per sqm** (median **₱93,750**), in Kamputhaw, Lahug', $r['text'], 'The street\'s own records; the building that only names it as a landmark is not one.');
+        $this->assertStringContainsString('1 more record on nearby streets name it as a landmark (BPI Cebu Corporate Center)', $r['text']);
+        $this->assertSame([null, null, 1], array_map(fn (array $row) => $row['n'] ?? null, $d['rows']), 'The landmark match comes last, flagged.');
+        $this->assertSame('pick', $d['estimate']['basis'], 'Two commercial rates on the street: a pick list.');
+        $this->assertStringContainsString('**Gorordo Avenue** has **2 commercial rates** in the BIR tables, from **₱90,000 to ₱97,500 per sqm**', $r['text']);
         $this->assertSame('Show all zonal values in Kamputhaw, Cebu City', $d['follow_ups'][0]['prompt']);
     }
 
@@ -193,6 +200,212 @@ final class AsaZonalTest extends TestCase
         $this->assertCount(2, $this->ask('zonal value of Gorordo Avenue')['meta']['data']['rows']);
         // Said in the question: that barangay only.
         $this->assertCount(1, $this->ask('zonal value of Gorordo Avenue in Lahug')['meta']['data']['rows']);
+    }
+
+    public function test_a_size_on_a_street_is_its_own_record_times_the_size_with_the_taxes(): void
+    {
+        $this->fakePartner(['|GORORDO' => [
+            self::row('LAHUG', 'SALINAS DRIVE', 'CR', 112500, 'JUNCTION GORORDO-BBRC'),
+            self::row('LAHUG', 'GORORDO AVE', 'CR', 106000, 'SALINAS-PADGET CMPD'),
+            self::row('LAHUG', 'GORORDO AVE', 'RR', 87000, 'SALINAS-PADGET CMPD'),
+            self::row('LAHUG', 'SALINAS DRIVE', 'RR', 74000, 'JUNCTION GORORDO-BBRC'),
+        ]]);
+        $this->app->instance(Claude::class, self::place(['barangay' => 'Lahug', 'street' => 'Gorordo Avenue', 'land_class' => 'residential', 'area_sqm' => 300, 'price' => 0]));
+
+        $r = $this->ask('zonal value of my 300 sqm residential lot on Gorordo Avenue, Lahug');
+
+        $d = $r['meta']['data'];
+        $e = $d['estimate'];
+        $this->assertSame('record', $e['basis'], 'One residential rate on the street itself — Salinas Drive only names it.');
+        $this->assertSame([['b' => 'LAHUG', 's' => 'GORORDO AVE', 'v' => 'SALINAS-PADGET CMPD', 'c' => 'RR', 'p' => 87000]], array_map(fn (array $c) => array_map(fn ($v) => is_float($v) ? (int) $v : $v, $c), $e['candidates']));
+        $this->assertEquals(300, $e['area_sqm']);
+        $this->assertSame('lot', $e['area_kind']);
+        $this->assertSame(['cgt' => 6, 'dst' => 1.5, 'transfer' => 0.75], array_map(fn ($v) => $v + 0, $e['rates']));
+        $this->assertStringContainsString('**300 sqm** of residential land at **Gorordo Ave, Lahug** has a BIR zonal value of **₱26,100,000** (₱87,000 per sqm).', $r['text']);
+        $this->assertStringContainsString('the sale taxes are still computed on ₱26,100,000: capital gains tax **₱1,566,000**, documentary stamp tax **₱391,500**, transfer tax up to **₱195,750**', $r['text']);
+        $this->assertStringContainsString('2 more records on nearby streets name it as a landmark (Salinas Drive)', $r['text']);
+        $this->assertSame('residential', $d['class_focus'], 'The table opens on the class asked about.');
+        $this->assertCount(4, $d['rows']);
+        $this->assertSame([null, null, 1, 1], array_map(fn (array $row) => $row['n'] ?? null, $d['rows']));
+    }
+
+    public function test_a_price_above_the_zonal_value_is_what_the_taxes_are_computed_on(): void
+    {
+        $this->fakePartner(['|GORORDO' => [self::row('LAHUG', 'GORORDO AVE', 'RR', 87000)]]);
+        $this->app->instance(Claude::class, self::place(['street' => 'Gorordo Avenue', 'land_class' => 'residential', 'area_sqm' => 300, 'price' => 30000000]));
+
+        $r = $this->ask('my 300 sqm lot on Gorordo Ave is selling for 30M, what is the zonal value?');
+
+        $this->assertStringContainsString('A selling price of **₱30,000,000** is **1.1×** the zonal value, so the sale taxes are computed on the price: capital gains tax **₱1,800,000**, documentary stamp tax **₱450,000**, transfer tax up to **₱225,000**.', $r['text']);
+        $this->assertEquals(30000000, $r['meta']['data']['estimate']['price']);
+    }
+
+    public function test_several_buildings_that_fit_are_a_pick_list_with_the_range_of_totals(): void
+    {
+        $this->fakePartner(['|NIVEL HILLS' => [
+            self::row('LAHUG', '128 NIVEL HILLS TOWER 1 & 2', 'RC', 175000),
+            self::row('LAHUG', '128 NIVEL HILLS TOWER 1 & 2', 'PS', 90000),
+            self::row('BUSAY', 'LA NIVEA CONDOMINIUM @ NIVEL HILLS', 'RC', 120000, 'HOLY FAMILY ROAD'),
+            self::row('APAS', 'LE MENDA RESIDENCES NIVEL HILLS', 'RC', 118500),
+        ]]);
+        $this->app->instance(Claude::class, self::place(['street' => 'Nivel Hills', 'land_class' => 'residential condominium', 'area_sqm' => 45]));
+
+        $r = $this->ask('zonal value of a 45 sqm condo at Nivel Hills');
+
+        $e = $r['meta']['data']['estimate'];
+        $this->assertSame('pick', $e['basis']);
+        $this->assertSame(['128 NIVEL HILLS TOWER 1 & 2', 'LA NIVEA CONDOMINIUM @ NIVEL HILLS', 'LE MENDA RESIDENCES NIVEL HILLS'], array_column($e['candidates'], 's'), 'The residential condo records only, highest first.');
+        $this->assertSame('floor', $e['area_kind']);
+        $this->assertStringContainsString('**Nivel Hills** has **3 residential condominium rates** in the BIR tables, from **₱118,500 to ₱175,000 per sqm**, so **45 sqm** comes to **₱5,332,500 to ₱7,875,000**.', $r['text']);
+        $this->assertStringNotContainsString('capital gains', $r['text'], 'No taxes until a rate is picked.');
+    }
+
+    public function test_a_size_in_a_barangay_uses_the_class_median_until_a_street_is_tapped(): void
+    {
+        $this->fakePartner(['LAHUG|' => [
+            self::row('LAHUG', 'STREET A', 'RR', 60000),
+            self::row('LAHUG', 'STREET B', 'RR', 40000),
+            self::row('LAHUG', 'STREET C', 'RR', 20000),
+            self::row('LAHUG', 'TOWER D', 'RC', 150000),
+        ]]);
+        $this->app->instance(Claude::class, self::place(['barangay' => 'Lahug', 'area_sqm' => 200]));
+
+        $r = $this->ask('zonal value of my 200 sqm lot in Lahug');
+
+        $e = $r['meta']['data']['estimate'];
+        $this->assertSame('median', $e['basis']);
+        $this->assertSame('residential', $e['class'], 'A lot with no class named is residential land, not the condo rates.');
+        $this->assertSame([], $e['candidates']);
+        $this->assertEquals(40000, $e['median']);
+        $this->assertStringContainsString('BIR rates for residential land in **Lahug, Cebu City** run **₱20,000 – ₱60,000 per sqm** (median **₱40,000**). At the median, **200 sqm** comes to about **₱8,000,000**', $r['text']);
+    }
+
+    public function test_a_listing_is_valued_on_its_own_building_class_size_and_price_without_the_model(): void
+    {
+        $this->listingTables();
+        $condo = $this->seedListing('Condominium', '1 Bedroom', 'For Sale', 5000000, floor: 36, lot: 0, address: 'Salinas Drive Extension, Lahug', project: 'Mivesa Garden Residences', name: 'Mivesa 1BR');
+        $house = $this->seedListing('House', 'House and Lot', 'For Sale', 20000000, floor: 277, lot: 145, address: 'Beverly Hills Subd, Lahug, Cebu City');
+        $rental = $this->seedListing('Condominium', 'Studio', 'For Rent', 35000, floor: 24, lot: 0, address: 'Lahug, Cebu City');
+        $hidden = $this->seedListing('Condominium', 'Studio', 'For Sale', 3000000, floor: 24, lot: 0, visibility: 'private');
+        $this->fakePartner(['LAHUG|' => [
+            self::row('LAHUG', 'MIVESA GARDEN RESIDENCES', 'RC', 107500),
+            self::row('LAHUG', 'MIVESA GARDEN RESIDENCES', 'PS', 80000),
+            self::row('LAHUG', 'SALINAS DRIVE EXT', 'RR', 76000),
+            self::row('LAHUG', 'BEVERLY HILLS SUBD', 'RR', 44500),
+            self::row('LAHUG', 'OTHER TOWER', 'RC', 150000),
+        ]]);
+        $this->app->instance(Claude::class, $fake = new FakeClaude([]));
+
+        $r = $this->ask("What is the BIR zonal value of listing #{$condo}?");
+        $d = $r['meta']['data'];
+        $this->assertSame('zonal', $r['mode']);
+        $this->assertSame('barangay', $d['scope']);
+        $this->assertSame('record', $d['estimate']['basis'], 'Its project names its BIR record.');
+        $this->assertSame('MIVESA GARDEN RESIDENCES', $d['estimate']['candidates'][0]['s']);
+        $this->assertSame('residential condominium', $d['class_focus']);
+        $this->assertSame(['id' => $condo, 'name' => 'Mivesa 1BR', 'asking' => 5000000, 'kind' => 'condo unit'], array_map(fn ($v) => is_float($v) ? (int) $v : $v, $d['estimate']['listing']));
+        $this->assertStringContainsString("**Mivesa 1BR** (listing #{$condo}) is a condo unit for sale in **Lahug, Cebu City**, at Mivesa Garden Residences.", $r['text']);
+        $this->assertStringContainsString('A **36 sqm** residential condominium unit at **Mivesa Garden Residences, Lahug** has a BIR zonal value of **₱3,870,000** (₱107,500 per sqm).', $r['text']);
+        $this->assertStringContainsString('Its asking price of **₱5,000,000** is **1.3×** the zonal value, so the sale taxes are computed on the price: capital gains tax **₱300,000**', $r['text']);
+        $this->assertSame(['Is it a good deal?', 'Total cost to buy', 'All streets in Lahug', 'Zonal values across Cebu City'], array_column($d['follow_ups'], 'label'));
+
+        $r = $this->ask("BIR zonal value of listing #{$house}");
+        $this->assertStringContainsString('**145 sqm** of residential land at **Beverly Hills Subd, Lahug** has a BIR zonal value of **₱6,452,500**', $r['text'], 'A house is valued on its lot.');
+        $this->assertStringContainsString('That is the land only', $r['text']);
+        $this->assertTrue($r['meta']['data']['estimate']['land_only']);
+
+        $r = $this->ask("zonal value of listing #{$rental}");
+        $e = $r['meta']['data']['estimate'];
+        $this->assertSame('median', $e['basis'], 'Nothing names its building: the class median.');
+        $this->assertTrue($e['rental']);
+        $this->assertNull($e['price'], 'A rent is not a sale price.');
+        $this->assertStringContainsString("It's for rent, so no sale taxes apply.", $r['text']);
+        $this->assertSame(['Is it a good deal?', 'All streets in Lahug', 'Zonal values across Cebu City'], array_column($r['meta']['data']['follow_ups'], 'label'));
+
+        $r = $this->ask("zonal value of listing #{$hidden}");
+        $this->assertStringContainsString("can't find that listing", $r['text']);
+
+        $fake->assertNothingSent();
+    }
+
+    public function test_a_listing_is_matched_to_its_street_on_distinctive_words_only(): void
+    {
+        $rows = [
+            ['barangay' => 'LAHUG', 'street' => 'LAHUG ROAD', 'vicinity' => null, 'code' => 'RR', 'value' => 30000.0],
+            ['barangay' => 'LAHUG', 'street' => 'J. SOLON DRIVE', 'vicinity' => null, 'code' => 'RR', 'value' => 50000.0],
+            ['barangay' => 'LAHUG', 'street' => 'AVIDA TOWERS RIALA', 'vicinity' => null, 'code' => 'RC', 'value' => 120000.0],
+        ];
+        $listing = ['barangay' => 'Lahug', 'city' => 'Cebu City', 'province' => 'Cebu'];
+
+        $this->assertSame(['J. SOLON DRIVE'], array_column(ZonalCommandService::listingMatches($rows, $listing + ['hints' => ['J. Solon Drive, Lahug, Cebu City']]), 'street'));
+        $this->assertSame(['AVIDA TOWERS RIALA'], array_column(ZonalCommandService::listingMatches($rows, $listing + ['hints' => ['Avida Towers Riala', 'Tower 2, Lahug']]), 'street'));
+        $this->assertSame([], ZonalCommandService::listingMatches($rows, $listing + ['hints' => ['Lahug, Cebu City, Philippines']]), 'The barangay\'s own name is not a street.');
+    }
+
+    /** The tables a listing's zonal answer reads (the full migration suite is MySQL-only). */
+    private function listingTables(): void
+    {
+        Schema::create('agents', function (Blueprint $t) {
+            $t->id();
+            $t->string('status')->default('active');
+            $t->timestamps();
+            $t->softDeletes();
+        });
+        foreach (['provinces' => null, 'cities' => 'province_id', 'barangays' => 'city_id', 'categories' => null, 'property_types' => null, 'property_subtypes' => 'property_type_id', 'projects' => null] as $table => $parent) {
+            Schema::create($table, function (Blueprint $t) use ($parent) {
+                $t->id();
+                $t->string('name');
+                if ($parent !== null) {
+                    $t->unsignedBigInteger($parent);
+                }
+            });
+        }
+        Schema::create('property_attributes', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('property_subtype_id');
+            $t->decimal('floor_area', 12, 2)->nullable();
+            $t->decimal('lot_area', 12, 2)->nullable();
+            $t->softDeletes();
+        });
+        Schema::create('properties', function (Blueprint $t) {
+            $t->id();
+            $t->string('name')->nullable();
+            $t->string('address')->nullable();
+            $t->text('description')->nullable();
+            $t->unsignedBigInteger('address_id')->nullable();
+            $t->unsignedBigInteger('geo_city_id')->nullable();
+            $t->unsignedBigInteger('geo_barangay_id')->nullable();
+            $t->unsignedBigInteger('project_id')->nullable();
+            $t->unsignedBigInteger('property_attribute_id');
+            $t->softDeletes();
+        });
+        Schema::create('listings', function (Blueprint $t) {
+            $t->id();
+            $t->string('name');
+            $t->decimal('price', 15, 2)->nullable();
+            $t->string('visibility')->default('public');
+            $t->unsignedBigInteger('property_id');
+            $t->unsignedBigInteger('agent_id');
+            $t->unsignedBigInteger('category_id');
+            $t->timestamps();
+            $t->softDeletes();
+        });
+        $province = DB::table('provinces')->insertGetId(['name' => 'Cebu']);
+        $city = DB::table('cities')->insertGetId(['name' => 'Cebu City', 'province_id' => $province]);
+        DB::table('barangays')->insert(['id' => 501, 'name' => 'Lahug', 'city_id' => $city]);
+        DB::table('agents')->insert(['id' => 1, 'status' => 'active']);
+    }
+
+    private function seedListing(string $type, string $subtype, string $category, float $price, float $floor, float $lot, string $address = '', ?string $project = null, string $name = 'A listing', string $visibility = 'public'): int
+    {
+        $typeId = DB::table('property_types')->where('name', $type)->value('id') ?? DB::table('property_types')->insertGetId(['name' => $type]);
+        $subtypeId = DB::table('property_subtypes')->insertGetId(['name' => $subtype, 'property_type_id' => $typeId]);
+        $categoryId = DB::table('categories')->where('name', $category)->value('id') ?? DB::table('categories')->insertGetId(['name' => $category]);
+        $projectId = $project !== null ? DB::table('projects')->insertGetId(['name' => $project]) : null;
+        $attributeId = DB::table('property_attributes')->insertGetId(['property_subtype_id' => $subtypeId, 'floor_area' => $floor, 'lot_area' => $lot]);
+        $propertyId = DB::table('properties')->insertGetId(['name' => $name, 'address' => $address, 'address_id' => 501, 'project_id' => $projectId, 'property_attribute_id' => $attributeId]);
+
+        return DB::table('listings')->insertGetId(['name' => $name, 'price' => $price, 'visibility' => $visibility, 'property_id' => $propertyId, 'agent_id' => 1, 'category_id' => $categoryId, 'created_at' => now(), 'updated_at' => now()]);
     }
 
     public function test_a_province_alone_offers_its_cities_to_tap(): void

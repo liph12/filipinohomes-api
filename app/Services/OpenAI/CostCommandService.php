@@ -104,6 +104,7 @@ class CostCommandService extends CacheService
             $insight['term_years'] !== 30 ? ['label' => 'Over 30 years', 'prompt' => "What will it really cost to buy {$ref} over 30 years?"] : ['label' => 'Over 15 years', 'prompt' => "What will it really cost to buy {$ref} over 15 years?"],
             ['label' => 'What can I afford at that monthly?', 'prompt' => sprintf('What can I afford at %s a month?', PriceCommandService::peso($insight['monthly']))],
             $asked['listing_id'] > 0 ? ['label' => 'Is it a good deal?', 'prompt' => "Is this a good deal? listing #{$asked['listing_id']}"] : null,
+            $asked['listing_id'] > 0 ? ['label' => 'BIR zonal value', 'prompt' => "What is the BIR zonal value of listing #{$asked['listing_id']}?"] : null,
         ]));
         AsaQuestionLog::outcome($req, 'answered');
 

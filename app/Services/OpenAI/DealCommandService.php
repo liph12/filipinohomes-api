@@ -45,6 +45,7 @@ class DealCommandService extends CacheService
             ['label' => 'Where is it?', 'prompt' => "Where is this? listing #{$listingId}"],
             ['label' => "What's nearby?", 'prompt' => "What's nearby? listing #{$listingId}"],
             ['label' => 'Total cost to buy', 'prompt' => "What will it really cost to buy listing #{$listingId}?"],
+            ['label' => 'BIR zonal value', 'prompt' => "What is the BIR zonal value of listing #{$listingId}?"],
             ['label' => 'As an investment', 'prompt' => "Is this a good investment? listing #{$listingId}"],
             ['label' => "Cheaper {$what}s in {$spot}", 'prompt' => "Show me {$what}s for sale in {$spot} under ".PriceCommandService::peso($insight['context']['median'])],
             ['label' => 'Similar ones nearby', 'prompt' => "Show me {$what}s for sale near {$spot}"],
