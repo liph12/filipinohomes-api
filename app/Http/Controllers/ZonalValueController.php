@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\OpenAI\ZonalCommandService;
 use App\Services\Zonal\ZonalValueService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -25,5 +26,18 @@ final class ZonalValueController extends Controller
         $summary = $zonal->summary((string) ($data['province'] ?? ''), $data['city'], $data['barangay'] ?? null);
 
         return response()->json(['zonal' => $summary])->header('Cache-Control', 'public, max-age=3600');
+    }
+
+    /**
+     * GET /zonal/listing/{listing} — the listing page's block: the summary of the listing's place
+     * (its map pin's barangay first) and what it means for this property — its land class and
+     * area, the BIR record its building or street falls under, the class's street rates to pick
+     * from and the "all other lots" rate. `{"zonal": null}` when there is nothing to show.
+     */
+    public function listing(int $listing, ZonalCommandService $zonal): JsonResponse
+    {
+        $data = $zonal->listingZonal($listing);
+
+        return response()->json($data ?? ['zonal' => null, 'estimate' => null])->header('Cache-Control', 'public, max-age=3600');
     }
 }

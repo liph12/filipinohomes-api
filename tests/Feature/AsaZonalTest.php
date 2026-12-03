@@ -439,6 +439,36 @@ final class AsaZonalTest extends TestCase
         $this->assertNotContains('Zonal vs asking prices', array_column($r['meta']['data']['follow_ups'], 'label'), 'Already answered.');
     }
 
+    public function test_the_listing_page_gets_its_class_rates_and_the_all_other_lots_rate(): void
+    {
+        $this->listingTables();
+        $house = $this->seedListing('House', 'House and Lot', 'For Sale', 17000000, floor: 120, lot: 300, address: 'Lahug, Cebu City, Cebu, Philippines');
+        $hidden = $this->seedListing('House', 'House and Lot', 'For Sale', 9000000, floor: 90, lot: 150, visibility: 'private');
+        $this->fakePartner(['LAHUG|' => [
+            self::row('LAHUG', 'GORORDO AVE', 'CR', 106000),
+            self::row('LAHUG', 'GORORDO AVE', 'RR', 87000),
+            self::row('LAHUG', 'BEVERLY HILLS SUBD', 'RR', 44500),
+            self::row('LAHUG', 'ALL OTHER LOTS', 'RR', 24000),
+            self::row('LAHUG', 'MIVESA GARDEN RESIDENCES', 'RC', 107500),
+        ]]);
+        $this->app->instance(Claude::class, $fake = new FakeClaude([]));
+
+        $r = $this->withoutMiddleware()->getJson("/api/zonal/listing/{$house}")->assertOk()->json();
+
+        $this->assertSame('LAHUG', $r['zonal']['barangay'], 'The place summary the block and its FAQ show.');
+        $e = $r['estimate'];
+        $this->assertSame('median', $e['basis'], 'Its address names no street the tables have.');
+        $this->assertSame('residential', $e['class']);
+        $this->assertSame(['GORORDO AVE', 'BEVERLY HILLS SUBD', 'ALL OTHER LOTS'], array_column($e['streets'], 's'), 'Residential land only, highest first: no commercial, no condo rates.');
+        $this->assertSame(['s' => 'ALL OTHER LOTS', 'c' => 'RR', 'p' => 24000], array_map(fn ($v) => is_float($v) ? (int) $v : $v, $e['others']));
+        $this->assertEquals(300, $e['area_sqm']);
+        $this->assertEquals(17000000, $e['price']);
+        $this->assertTrue($e['land_only']);
+
+        $this->assertSame(['zonal' => null, 'estimate' => null], $this->withoutMiddleware()->getJson("/api/zonal/listing/{$hidden}")->assertOk()->json());
+        $fake->assertNothingSent();
+    }
+
     /** The tables a listing's zonal answer reads (the full migration suite is MySQL-only). */
     private function listingTables(): void
     {

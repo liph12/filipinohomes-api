@@ -69,7 +69,10 @@ class ZonalCommandService extends CacheService
     private const MARKET_MIN = 3;
 
     /** Words in a listing's project or address that never identify its street ("Tower", "Avenue"). */
-    private const HINT_STOP = ['STREET', 'AVENUE', 'ROAD', 'DRIVE', 'BOULEVARD', 'HIGHWAY', 'LANE', 'EXTENSION', 'NATIONAL', 'SUBDIVISION', 'VILLAGE', 'HOMES', 'TOWER', 'TOWERS', 'CONDOMINIUM', 'CONDO', 'RESIDENCES', 'RESIDENCE', 'SUITES', 'PLACE', 'PHASE', 'BLOCK', 'UNIT', 'FLOOR', 'CITY', 'PROVINCE', 'BARANGAY', 'PHILIPPINES', 'NORTH', 'SOUTH', 'EAST', 'WEST', 'CENTRAL', 'POBLACION', 'PROPER', 'HOUSE', 'LAND', 'SALE', 'RENT', 'NEAR', 'ALONG', 'INSIDE', 'CORNER', 'BEHIND', 'FRONT', 'BESIDE'];
+    private const HINT_STOP = ['STREET', 'AVENUE', 'ROAD', 'DRIVE', 'BOULEVARD', 'HIGHWAY', 'LANE', 'EXTENSION', 'NATIONAL', 'SUBDIVISION', 'VILLAGE', 'HOMES', 'TOWER', 'TOWERS', 'CONDOMINIUM', 'CONDO', 'RESIDENCES', 'RESIDENCE', 'SUITES', 'PLACE', 'PHASE', 'BLOCK', 'UNIT', 'FLOOR', 'CITY', 'PROVINCE', 'BARANGAY', 'PHILIPPINES', 'NORTH', 'SOUTH', 'EAST', 'WEST', 'CENTRAL', 'POBLACION', 'PROPER', 'HOUSE', 'LAND', 'SALE', 'RENT', 'NEAR', 'ALONG', 'INSIDE', 'CORNER', 'BEHIND', 'FRONT', 'BESIDE', 'OTHER', 'LOTS', 'INTERIOR', 'RESIDENTIAL', 'COMMERCIAL', 'AGRICULTURAL'];
+
+    /** The BIR's catch-all record for land on no listed street ("ALL OTHER LOTS", "ALL AGRICULTURAL LOTS", "INTERIOR LOTS"). */
+    private const OTHERS = '/\bALL\s+OTHER\b|\bOTHER\s+LOTS?\b|\bALL\s+(?:[A-Z]+\s+)?LOTS?\b|\bINTERIOR\b/i';
 
     private Claude $claude;
 
@@ -204,6 +207,44 @@ class ZonalCommandService extends CacheService
         $note = sprintf("The BIR tables don't list this listing's barangay%s, so here is %s as a whole.", $listing['barangay'] !== '' ? " ({$listing['barangay']})" : '', ZonalValueService::title($place['city']));
 
         return $this->answer($this->cityInsight($city, $asked, $note), $req);
+    }
+
+    /**
+     * A listing's zonal value for its own page (GET /zonal/listing/{id}): the summary of the place
+     * it is in (the block's headline and the FAQ, the map pin's barangay first), and the estimate
+     * ASA's listing answer uses — its land class and area, the record its building or street
+     * matches, the class's street rates to pick from, and the BIR's "all other lots" rate that
+     * applies to a lot on no listed street. Null when the listing isn't public or the place is
+     * unknown; `estimate` null when the barangay has no rate of the listing's class.
+     *
+     * @return array{zonal: array, estimate: ?array}|null
+     */
+    public function listingZonal(int $listingId): ?array
+    {
+        $listing = $this->listingFacts($listingId);
+        if ($listing === null || $listing['city'] === '') {
+            return null;
+        }
+        $summary = $this->zonal->summary($listing['province'], $listing['city'], $listing['barangay'] !== '' ? $listing['barangay'] : null);
+        if ($summary === null) {
+            return null;
+        }
+        if (($summary['barangay'] ?? null) === null) {
+            return ['zonal' => $summary, 'estimate' => null];
+        }
+        $rows = $this->zonal->streets($summary['province'], $summary['city'], $summary['barangay'], null, self::ROW_CAP)['rows'] ?? [];
+        $estimate = self::estimate(self::listingMatches($rows, $listing), $rows, $listing['class'], $listing['area'], $listing['price'], $listing);
+        if ($estimate === null) {
+            return ['zonal' => $summary, 'estimate' => null];
+        }
+        $fits = array_values(array_filter($rows, fn (array $r) => self::rowIs($r, $listing['class'])));
+        usort($fits, fn (array $a, array $b) => $b['value'] <=> $a['value']);
+        $others = array_values(array_filter($fits, fn (array $r) => (bool) preg_match(self::OTHERS, (string) $r['street'])));
+
+        return ['zonal' => $summary, 'estimate' => $estimate + [
+            'streets' => self::compact($fits, false),
+            'others' => $others !== [] ? self::compact([end($others)], false)[0] : null,
+        ]];
     }
 
     /**

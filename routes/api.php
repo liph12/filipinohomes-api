@@ -248,6 +248,8 @@ Route::middleware('strip.tags')->group(function () {
             Route::get('/listings/price-context', [ListingController::class, 'priceContext']);
             // BIR zonal values for a listing's barangay (zonalvalue.ph partner API, key server-side, cached a day).
             Route::get('/zonal/summary', [ZonalValueController::class, 'summary'])->middleware('throttle:60,1');
+            // The same for one listing: its class, area, matched street record and the rates to pick from.
+            Route::get('/zonal/listing/{listing}', [ZonalValueController::class, 'listing'])->whereNumber('listing')->middleware('throttle:60,1');
             Route::get('/listings/{slug}', [ListingController::class, 'show']);
             Route::get('/listings', [ListingController::class, 'index']);
             Route::get('/categories', [CategoryController::class, 'index']);
