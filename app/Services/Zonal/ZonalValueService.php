@@ -39,6 +39,12 @@ final class ZonalValueService
         'COMPOSTELA VALLEY' => 'DAVAO DE ORO',
     ];
 
+    private const GROUP_LABELS = [
+        'residential' => 'Residential', 'commercial' => 'Commercial', 'agricultural' => 'Agricultural',
+        'industrial' => 'Industrial', 'parking' => 'Parking slot', 'institutional' => 'Institutional',
+        'government' => 'Government land', 'development' => 'Priority development area', 'other' => 'Other',
+    ];
+
     /** Abbreviations expanded before comparing names. */
     private const WORDS = [
         'STA' => 'SANTA', 'STO' => 'SANTO', 'GEN' => 'GENERAL', 'MT' => 'MOUNT',
@@ -168,6 +174,234 @@ final class ZonalValueService
         }
 
         return null;
+    }
+
+    /**
+     * A city in the BIR tables barangay by barangay, for ASA-GPT's "what is the zonal value in
+     * Cebu City?": the city's range and every barangay's, names in the BIR spelling as resolve()
+     * returns them. Null without a key, for a city the tables don't have, or when the partner API
+     * didn't answer (that last one is not remembered). Never throws.
+     *
+     * @return array{province: string, city: string, count: int, stats: ?array{count: int, min: float, max: float, median: float}, barangays: list<array{name: string, count: int, min: float, max: float, median: float, classifications: string[]}>}|null
+     */
+    public function city(string $province, string $city): ?array
+    {
+        if (! $this->configured() || trim($city) === '') {
+            return null;
+        }
+        $cacheKey = 'zonal:city:v1:'.md5($province.'|'.$city);
+        try {
+            $cached = Cache::get($cacheKey);
+            if ($cached !== null) {
+                return $cached === 'none' ? null : $cached;
+            }
+
+            $data = $this->partner('/partner/zonal-summary', ['province' => $province, 'city' => $city]);
+            if ($data === null) {
+                return null;
+            }
+            $out = null;
+            if ((int) ($data['count'] ?? 0) > 0) {
+                $barangays = [];
+                foreach ((array) ($data['barangays'] ?? []) as $row) {
+                    if (is_array($row) && trim((string) ($row['barangay'] ?? '')) !== '' && (int) ($row['count'] ?? 0) > 0) {
+                        $barangays[] = ['name' => (string) $row['barangay']] + self::stats($row) + [
+                            'classifications' => array_values(array_filter(array_map('strval', (array) ($row['classifications'] ?? [])))),
+                        ];
+                    }
+                }
+                usort($barangays, fn (array $a, array $b) => $b['median'] <=> $a['median'] ?: strcmp($a['name'], $b['name']));
+                $out = [
+                    'province' => $province,
+                    'city' => $city,
+                    'count' => (int) $data['count'],
+                    'stats' => is_array($data['city_stats'] ?? null) ? self::stats(['count' => $data['count']] + $data['city_stats']) : null,
+                    'barangays' => $barangays,
+                ];
+            }
+            Cache::put($cacheKey, $out ?? 'none', now()->addHours($out === null ? 6 : $this->cacheHours));
+
+            return $out;
+        } catch (\Throwable $e) {
+            Log::warning('zonal.city.failed', ['province' => $province, 'city' => $city, 'error' => $e->getMessage()]);
+
+            return null;
+        }
+    }
+
+    /**
+     * Street-level rows (₱ per sqm per street and class), highest first: every row of a
+     * barangay, or the rows whose street, vicinity or barangay contain $q across a city (or a
+     * whole province). Up to $cap rows; `total` is how many the tables hold. Null without a key
+     * or when the partner API didn't answer; an empty `rows` is a true "nothing there".
+     *
+     * @return array{rows: list<array{barangay: string, street: string, vicinity: ?string, code: string, value: float}>, total: int}|null
+     */
+    public function streets(string $province, ?string $city = null, ?string $barangay = null, ?string $q = null, int $cap = 800): ?array
+    {
+        if (! $this->configured() || trim($province) === '') {
+            return null;
+        }
+        $query = array_filter([
+            'province' => $province,
+            'city' => $city,
+            'barangay' => $barangay,
+            'q' => $q !== null && trim($q) !== '' ? trim($q) : null,
+        ], fn ($v) => $v !== null && $v !== '');
+        $cap = max(1, min(2000, $cap));
+        $cacheKey = 'zonal:streets:v1:'.md5(json_encode($query).'|'.$cap);
+        try {
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached)) {
+                return $cached;
+            }
+
+            $rows = [];
+            $total = 0;
+            $perPage = 100;
+            for ($page = 1; $page <= (int) ceil($cap / $perPage); $page++) {
+                $data = $this->partner('/partner/zonal-values', $query + ['sort' => 'value_desc', 'per_page' => $perPage, 'page' => $page]);
+                if ($data === null) {
+                    return null;
+                }
+                $total = (int) ($data['total'] ?? 0);
+                foreach ((array) ($data['data'] ?? []) as $r) {
+                    if (! is_array($r) || ! is_numeric($r['value_per_sqm'] ?? null)) {
+                        continue;
+                    }
+                    $vicinity = trim(preg_replace('/\s+/', ' ', (string) ($r['vicinity'] ?? '')) ?? '');
+                    $rows[] = [
+                        'barangay' => trim((string) ($r['barangay'] ?? '')),
+                        'street' => trim(preg_replace('/\s+/', ' ', (string) ($r['street_location'] ?? '')) ?? ''),
+                        'vicinity' => $vicinity !== '' ? $vicinity : null,
+                        'code' => trim((string) ($r['classification_code'] ?? '')),
+                        'value' => (float) $r['value_per_sqm'],
+                    ];
+                }
+                if ($page >= (int) ($data['last_page'] ?? 1) || count($rows) >= $cap) {
+                    break;
+                }
+            }
+            $out = ['rows' => array_slice($rows, 0, $cap), 'total' => max($total, count($rows))];
+            Cache::put($cacheKey, $out, now()->addHours($rows === [] ? 6 : $this->cacheHours));
+
+            return $out;
+        } catch (\Throwable $e) {
+            Log::warning('zonal.streets.failed', ['query' => $query, 'error' => $e->getMessage()]);
+
+            return null;
+        }
+    }
+
+    /** The cities and municipalities of a BIR province (its exact spelling, or ours via resolveProvince()). */
+    public function citiesOf(string $province): array
+    {
+        $out = [];
+        foreach ($this->pairs() as $pair) {
+            if (is_array($pair) && count($pair) >= 2 && (string) $pair[0] === $province) {
+                $out[] = (string) $pair[1];
+            }
+        }
+
+        return $out;
+    }
+
+    /** Our province name in the BIR spelling ("Metro Manila" → NCR), or null when the tables don't have it. */
+    public function resolveProvince(string $province): ?string
+    {
+        $key = self::norm($province);
+        $key = self::PROVINCE_ALIASES[$key] ?? $key;
+        $provinces = [];
+        foreach ($this->pairs() as $pair) {
+            if (is_array($pair) && count($pair) >= 2) {
+                $provinces[(string) $pair[0]] = true;
+            }
+        }
+
+        return self::match(self::index(array_keys($provinces)), $key);
+    }
+
+    /**
+     * A BIR classification code as a group and a label, the way the listing page decodes them
+     * (src/lib/zonal.ts zonalClass): RR residential, RC residential condominium, CR commercial,
+     * CC commercial condominium, PS parking slot, X institutional, GL government land, GP general
+     * purpose, APD priority development, R1… / C1… / I… / A… by their first letter.
+     *
+     * @return array{group: string, label: string}
+     */
+    public static function classOf(string $raw): array
+    {
+        $code = Str::upper(trim($raw));
+        $key = preg_replace('/[^A-Z0-9]/', '', $code) ?? '';
+        $first = preg_split('/[^A-Z]/', $key)[0] ?? '';
+        $is = fn (string $group, ?string $label = null) => ['group' => $group, 'label' => $label ?? self::GROUP_LABELS[$group]];
+
+        return match (true) {
+            $key === 'RR' => $is('residential'),
+            $key === 'RC' => $is('residential', 'Residential condominium'),
+            $key === 'CR' => $is('commercial'),
+            $key === 'CC' => $is('commercial', 'Commercial condominium'),
+            $key === 'PS' => $is('parking'),
+            $key === 'X' => $is('institutional'),
+            $key === 'GL' => $is('government'),
+            $key === 'GP' => $is('other', 'General purpose (raw land)'),
+            $key === 'APD' => $is('development'),
+            (bool) preg_match('/^R\d/', $key) => $is('residential'),
+            (bool) preg_match('/^C\d/', $key) => $is('commercial'),
+            (bool) preg_match('/^I\d*$/', $key) => $is('industrial'),
+            (bool) preg_match('/^A\d*/', $key) || (bool) preg_match('/^(AL|AGRI|COCO|CORN|RICE|SUGAR|FISH|PASTURE|ORCHARD|NIPA)/', $first),
+            str_contains($code, 'AGRICULTURAL') => $is('agricultural'),
+            default => $is('other', $code !== '' ? $code : 'Unclassified'),
+        };
+    }
+
+    /** Short names the BIR tables write in capitals that stay capitals (src/lib/zonal.ts ZONAL_ACRONYMS). */
+    private const ACRONYMS = ['IT', 'BGC', 'SM', 'BPI', 'BDO', 'CBP', 'BIR', 'NHA', 'GSIS', 'SSS', 'DBP', 'PNB', 'PLDT', 'MRT', 'LRT', 'EDSA', 'UP', 'AFP', 'PNP', 'II', 'III', 'IV'];
+
+    /** "LAPU-LAPU CITY" → "Lapu-Lapu City", "CENTRAL (POB.)" → "Central (Pob.)", "IT PARK" → "IT Park" (src/lib/zonal.ts zonalTitle). */
+    public static function title(string $name): string
+    {
+        $s = mb_strtolower(trim($name));
+        $s = preg_replace_callback('/(^|[\s\-(\/.])(\p{Ll})/u', fn (array $m) => $m[1].mb_strtoupper($m[2]), $s) ?? $s;
+
+        return preg_replace_callback('/\b[A-Za-z]{2,4}\b/', fn (array $m) => in_array(strtoupper($m[0]), self::ACRONYMS, true) ? strtoupper($m[0]) : $m[0], $s) ?? $s;
+    }
+
+    /** count / min / max / median of a list of ₱ per sqm values. */
+    public static function statsOf(array $values): ?array
+    {
+        $values = array_values(array_filter(array_map('floatval', $values), fn (float $v) => $v > 0));
+        if ($values === []) {
+            return null;
+        }
+        sort($values);
+        $n = count($values);
+        $median = $n % 2 ? $values[intdiv($n, 2)] : ($values[$n / 2 - 1] + $values[$n / 2]) / 2;
+
+        return ['count' => $n, 'min' => $values[0], 'max' => $values[$n - 1], 'median' => $median];
+    }
+
+    /** A keyed partner call: the JSON, or null when it didn't answer properly (logged). */
+    private function partner(string $path, array $query): ?array
+    {
+        $response = Http::withHeaders(['X-API-Key' => $this->key])
+            ->acceptJson()
+            ->connectTimeout(5)
+            ->timeout($this->timeout)
+            ->retry(2, 500, fn (\Throwable $e) => $e instanceof ConnectionException, false)
+            ->get($this->base.$path, $query);
+
+        if (! $response->ok()) {
+            Log::warning('zonal.partner.http', ['path' => $path, 'status' => $response->status(), 'query' => $query, 'body' => mb_substr($response->body(), 0, 200)]);
+
+            return null;
+        }
+        $data = $response->json();
+        if (! is_array($data) || (array_key_exists('ok', $data) && ! $data['ok'])) {
+            return null;
+        }
+
+        return $data;
     }
 
     /**

@@ -45,6 +45,7 @@ class AreaCommandService extends CacheService
         if ($place['barangay']) {
             $followUps[] = ['label' => "All of {$place['city']}", 'prompt' => "Tell me about {$place['city']} as an area"];
         }
+        $followUps[] = ['label' => "BIR zonal values in {$spot}", 'prompt' => 'What is the zonal value in '.($place['barangay'] ? "{$place['barangay']}, {$place['city']}" : $place['city']).'?'];
 
         AsaQuestionLog::outcome($req, 'answered', $insight['area']['label']);
 

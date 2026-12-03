@@ -22,6 +22,7 @@ use App\Services\OpenAI\InvestCommandService;
 use App\Services\OpenAI\MapCommandService;
 use App\Services\OpenAI\MoreListingsCommandService;
 use App\Services\OpenAI\NearbyCommandService;
+use App\Services\OpenAI\ZonalCommandService;
 use App\Services\OpenAI\AsaQuestionLog;
 use App\Models\Barangay;
 use Illuminate\Support\Facades\Http;
@@ -49,9 +50,11 @@ class OpenAIController extends Controller
     private $mapService;
     private $moreService;
     private $nearbyService;
+    private $zonalService;
 
-    public function __construct(CommandService $s, CacheService $c, DataLayerService $d, ListingCommandService $l, PriceCommandService $p, DealCommandService $deal, AreaCommandService $area, CountCommandService $count, CompareCommandService $compare, ProjectCommandService $project, LeadService $lead, AffordCommandService $afford, WorthCommandService $worth, CostCommandService $cost, RentBuyCommandService $rentBuy, InvestCommandService $invest, MapCommandService $map, MoreListingsCommandService $more, NearbyCommandService $nearby)
+    public function __construct(CommandService $s, CacheService $c, DataLayerService $d, ListingCommandService $l, PriceCommandService $p, DealCommandService $deal, AreaCommandService $area, CountCommandService $count, CompareCommandService $compare, ProjectCommandService $project, LeadService $lead, AffordCommandService $afford, WorthCommandService $worth, CostCommandService $cost, RentBuyCommandService $rentBuy, InvestCommandService $invest, MapCommandService $map, MoreListingsCommandService $more, NearbyCommandService $nearby, ZonalCommandService $zonal)
     {
+        $this->zonalService = $zonal;
         $this->moreService = $more;
         $this->nearbyService = $nearby;
         $this->affordService = $afford;
@@ -217,6 +220,14 @@ class OpenAIController extends Controller
             }
         }
 
+        // "What is the zonal value in Cebu City?" — BIR zonal values from zonalvalue.ph; the word is
+        // unambiguous, so no classifier (which would file it under price or small talk).
+        if ($question !== '' && preg_match(ZonalCommandService::PATTERN, $question)) {
+            AsaQuestionLog::start($request, $question, 'zonal');
+
+            return $this->zonalService->replyStream($thread, $request);
+        }
+
         $classification = $this->sqService->classifyMessage($thread);
 
         // "What house can I afford with a 5M budget in Lahug" is a listing search under ₱5M, not the
@@ -284,6 +295,11 @@ class OpenAIController extends Controller
             // "Is a 1BR in Lahug a good investment?" — yield, cash flow and break-even, from the area's rents.
             if ($classification === 'invest') {
                 return $this->investService->replyStream($thread, $request);
+            }
+
+            // "How much does the BIR value land in Lahug?" — zonal values, from zonalvalue.ph.
+            if ($classification === 'zonal') {
+                return $this->zonalService->replyStream($thread, $request);
             }
 
             // "Where is that?" — the listings just shown, on a map, with the way there.

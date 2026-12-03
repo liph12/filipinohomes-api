@@ -577,6 +577,7 @@ class CommandService extends CacheService
         - worth → user asks the VALUE of a property THEY OWN or want to sell / rent out ("what is my condo worth", "how much can I sell my house in Lahug for", "magkano mabenta ang bahay ko", "appraise my 200 sqm lot in Mandaue", "how much could I rent out my 2BR for") — a valuation, not a search
         - cost → user asks the TOTAL or true COST, fees, taxes, closing costs, cash needed up front, or the monthly payment OF BUYING a specific property or a stated price ("what are the fees when buying a 5M condo", "total cost of buying listing #123", "how much cash do I need upfront for a 4M house", "monthly amortization for a 3M condo over 20 years") — arithmetic on a price, not a budget question and not a search
         - invest → user asks whether a property, a price or a typical unit in a place is a good INVESTMENT / rental: yield, ROI, cash flow, rental income, "will it pay for itself", "is a 4M condo that rents for 22k worth it", "is a 1BR in Lahug a good investment" — an investor's question, not a search and not a buy-vs-rent for living in
+        - zonal → user asks the BIR ZONAL VALUE of a place, street or barangay, or how the BIR / government values land per square meter there for taxes ("zonal value in Lahug", "BIR value per sqm in Makati", "magkano ang zonal sa Mandaue", "show all zonal values in Banilad") — the tax table, not asking prices
         - locate → user asks WHERE a property they were already shown is, to see it on a map, how far it is from them or from a landmark, or how to get there ("where is that?", "where is it located", "show me on the map", "how far is it from me", "how do I get there", "saan yan", "asa na dapit") — about a listing already shown, not a search for new listings
         - rentbuy → user asks whether to RENT OR BUY in a place ("should I rent or buy in Lahug", "rent vs buy a condo in Cebu", "is it better to rent or to buy", "mag-rent o bumili") — a comparison of the two, not a search
         - project → user asks about a specific BUILDING, development or condo project by name ("tell me about Avida Towers Riala", "is 38 Park Avenue a good buy", "how many units are in Mivesa", "what's Horizon 101 like"), or to COMPARE two named developments ("Riala vs 38 Park Avenue")
@@ -601,11 +602,12 @@ class CommandService extends CacheService
         - "Rent or buy" in a place is: rentbuy — not area and not listing
         - "How many" / "ilan" / "number of" / "do you have any" about a city, barangay or area is: count — not listing and not area; the same question about a NAMED building or development is: project
         - Investment, yield, ROI, cash flow or rental income on a property or price is: invest — not price, not area, not rentbuy
+        - Zonal value / BIR value / BIR zonal of a place is: zonal — not price, not worth, not area
         - "Where is it / show me the map / how far / how do I get there" about something already shown is: locate — not listing and not area
         - Ignore emojis, filler words, repeated characters
         
         OUTPUT:
-        - Return EXACTLY one word: price OR count OR area OR project OR afford OR worth OR cost OR rentbuy OR invest OR locate OR listing OR agent OR normal
+        - Return EXACTLY one word: price OR count OR area OR project OR afford OR worth OR cost OR rentbuy OR invest OR zonal OR locate OR listing OR agent OR normal
         - No explanation
         - No punctuation
         - No extra text
@@ -623,7 +625,7 @@ class CommandService extends CacheService
     
         $classification = trim(strtolower($response->text));
     
-        if (!in_array($classification, ['normal', 'listing', 'agent', 'price', 'count', 'area', 'project', 'afford', 'worth', 'cost', 'rentbuy', 'invest', 'locate'])) {
+        if (!in_array($classification, ['normal', 'listing', 'agent', 'price', 'count', 'area', 'project', 'afford', 'worth', 'cost', 'rentbuy', 'invest', 'zonal', 'locate'])) {
             return 'normal';
         }
     

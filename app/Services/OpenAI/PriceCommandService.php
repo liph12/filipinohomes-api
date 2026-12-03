@@ -53,6 +53,7 @@ class PriceCommandService extends CacheService
             ['label' => "Listings in {$spot}", 'prompt' => "Show me properties for sale in {$spot}"],
             ['label' => "About {$spot}", 'prompt' => "Tell me about {$spot} as an area"],
             ['label' => 'Agents who work here', 'prompt' => "Find me the best agent for condos in {$spot}"],
+            ['label' => "BIR zonal values in {$spot}", 'prompt' => 'What is the zonal value in '.($place['barangay'] ? "{$place['barangay']}, {$place['city']}" : $place['city']).'?'],
         ];
 
         AsaQuestionLog::outcome($req, 'answered', $insight['area']['label']);
