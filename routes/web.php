@@ -343,7 +343,50 @@ if (config('app.debug')) {
                 ])->all(),
             ),
 
-            default    => abort(404, 'Unknown email type. Try one of: boss-report, birthdays, birthday-greeting, flagged, verified, ats-approved, ats-pending, ats-expired, ats-rejected, ats-expiring-soon, ats-expiry-expired, inquiry, contact-us, notification, inquiry-admin, inquiry-admin-unassigned, inquiry-team-leader, inquiry-agent, otp, natcon-invite, natcon-invite-no-photo, natcon-reminder, natcon-reminder-last'),
+            // Daily listing-inquiry report — the first person who has something to read for the day asked for
+            // (?date=2026-12-03, default yesterday in Manila), from live local data; sample rows when nobody has.
+            'inquiry-digest' => (function () {
+                $digest = app(\App\Services\Reports\InquiryDigestService::class);
+                $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) request('date')) ? (string) request('date') : now('Asia/Manila')->subDay()->toDateString();
+                $day = $digest->build($date);
+
+                foreach ($digest->recipients() as $person) {
+                    $report = $digest->reportFor($day, $person['agent_user_ids']);
+
+                    if ($report['totals']['all'] > 0) {
+                        return new \App\Mail\InquiryDigestMailer($report, \Illuminate\Support\Carbon::parse($date)->format('M j, Y'), $person['scope'], $person['role'], $person['name']);
+                    }
+                }
+
+                $row = fn (string $client, string $time, string $listing, string $state, string $label) => [
+                    'time' => $time, 'client' => $client, 'listing' => $listing, 'code' => 'FH-DEMO-00123',
+                    'link' => 'https://filipinohomes.com/', 'state' => $state, 'state_label' => $label,
+                ];
+
+                return new \App\Mail\InquiryDigestMailer(
+                    report: [
+                        'totals' => ['all' => 4, 'answered' => 2, 'unanswered' => 1, 'pending' => 1, 'closed' => 0, 'rejected' => 1],
+                        'agents' => [
+                            ['name' => 'Juan Dela Cruz', 'count' => 3, 'unanswered' => 1, 'rows' => [
+                                $row('Ana Reyes', '8:12 AM', 'For Sale: 3BR Condo in Centro, Mandaue City', 'answered', 'Answered'),
+                                $row('Pedro Santos', '1:40 PM', 'House and Lot in Talamban, Cebu City', 'unanswered', 'Not answered yet'),
+                                $row('Rosa Lim', '9:05 PM', 'For Rent: Studio near IT Park', 'pending', 'Waiting for approval'),
+                            ]],
+                            ['name' => 'Maria Santos', 'count' => 1, 'unanswered' => 0, 'rows' => [
+                                $row('Mark Uy', '10:30 AM', 'Lot for Sale in Liloan, Cebu', 'answered', 'Answered'),
+                            ]],
+                        ],
+                        'listed' => 4,
+                        'not_listed' => 0,
+                    ],
+                    dateLabel: \Illuminate\Support\Carbon::parse($date)->format('M j, Y'),
+                    scope: 'Team Alpha',
+                    role: \App\Services\Reports\InquiryDigestService::TEAM_LEADER,
+                    recipientName: 'Team Leader',
+                );
+            })(),
+
+            default    => abort(404, 'Unknown email type. Try one of: boss-report, inquiry-digest, birthdays, birthday-greeting, flagged, verified, ats-approved, ats-pending, ats-expired, ats-rejected, ats-expiring-soon, ats-expiry-expired, inquiry, contact-us, notification, inquiry-admin, inquiry-admin-unassigned, inquiry-team-leader, inquiry-agent, otp, natcon-invite, natcon-invite-no-photo, natcon-reminder, natcon-reminder-last'),
         };
     });
 }

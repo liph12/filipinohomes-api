@@ -34,6 +34,7 @@
         ],
         'Reports' => [
             'boss-report' => 'Site activity report',
+            'inquiry-digest' => 'Listing inquiries (daily, secretaries and team leaders)',
             'website-analytics' => 'Website analytics',
             'birthdays' => 'Birthdays (daily digest)',
             'birthday-greeting' => 'Agent birthday greeting',

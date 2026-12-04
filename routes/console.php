@@ -59,6 +59,15 @@ Schedule::command('reports:send-birthdays')
     ->timezone('Asia/Manila')
     ->withoutOverlapping();
 
+// Daily listing-inquiry report — yesterday's inquiries (a Manila day) on the listings of the agents a person
+// looks after: to each secretary (the agents of their office region) and each team leader (their team's
+// members). Nobody is written to about a day with nothing in it, and nobody twice for the same day.
+// `php artisan reports:send-inquiry-digest --dry-run` prints who would get what and sends nothing.
+Schedule::command('reports:send-inquiry-digest')
+    ->dailyAt('07:10')
+    ->timezone('Asia/Manila')
+    ->withoutOverlapping();
+
 // Daily Website Analytics (GA4) email — recipients + send time are admin-
 // configured (settings KV, Website Analytics dashboard); sendTime() falls
 // back to 07:30 and never throws, since this file runs on every artisan
