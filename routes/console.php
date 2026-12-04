@@ -59,12 +59,13 @@ Schedule::command('reports:send-birthdays')
     ->timezone('Asia/Manila')
     ->withoutOverlapping();
 
-// Daily listing-inquiry report — yesterday's inquiries (a Manila day) on the listings of the agents a person
-// looks after: to each secretary (the agents of their office region) and each team leader (their team's
-// members). Nobody is written to about a day with nothing in it, and nobody twice for the same day.
+// Daily listing-inquiry report — at midnight in Manila, as soon as the day is done: that day's inquiries on the
+// listings of the agents a person looks after, to each secretary (the agents of their office region) and each
+// team leader (their team's members). The command reports "yesterday", which at 00:00 is the day that just
+// ended. Nobody is written to about a day with nothing in it, and nobody twice for the same day.
 // `php artisan reports:send-inquiry-digest --dry-run` prints who would get what and sends nothing.
 Schedule::command('reports:send-inquiry-digest')
-    ->dailyAt('07:10')
+    ->dailyAt('00:00')
     ->timezone('Asia/Manila')
     ->withoutOverlapping();
 

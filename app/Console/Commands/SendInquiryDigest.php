@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\Mail;
 /**
  * Sends the daily listing-inquiry report: yesterday's inquiries (a Manila day) on the listings of the agents a
  * person looks after, to every secretary (the agents of their office region) and every team leader (the members
- * of the teams they lead). Scheduled each morning (routes/console.php). See InquiryDigestService.
+ * of the teams they lead). Scheduled at midnight in Manila, when the day it reports has just ended
+ * (routes/console.php). See InquiryDigestService.
  *
  * Nobody is written to about a day with nothing in it: a person whose agents had no inquiry gets no email.
  *
