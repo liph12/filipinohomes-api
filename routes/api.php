@@ -77,6 +77,7 @@ use App\Http\Controllers\SeoCommandController;
 use App\Http\Controllers\SeoInventoryController;
 use App\Http\Controllers\SessionController;
 use App\Http\Controllers\SitemapController;
+use App\Http\Controllers\ListingImprovementController;
 use App\Http\Controllers\ListingPriceController;
 use App\Http\Controllers\TeamAgentController;
 use App\Http\Controllers\TeamController;
@@ -654,6 +655,11 @@ Route::middleware('strip.tags')->group(function () {
             Route::get('/my-listings/price-issues', [ListingPriceController::class, 'issues']);
             Route::post('/listings/{listing}/price/confirm', [ListingPriceController::class, 'confirm']);
             Route::post('/listings/{listing}/price/correct', [ListingPriceController::class, 'correct']);
+            // "Needs improvement": listings that fall short on quality or SEO, found from their own data (no edit
+            // or audit needed), and an AI-suggested title/description for one. Scoped like the audit queue, plus
+            // every agent's own. See ListingImprovementController.
+            Route::get('/listing-improvements', [ListingImprovementController::class, 'index']);
+            Route::post('/listing-improvements/{listing}/suggest', [ListingImprovementController::class, 'suggest'])->middleware('throttle:20,1');
             // Per-listing audit history (admin + team leader of that listing).
             // NOTE: the audit-queue list route lives up in the guest-token group
             // (before `/listings/{slug}`) so its literal segment isn't read as a
