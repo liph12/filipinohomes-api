@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\Sanctum;
+use Tests\Concerns\CreatesCompanyEventTables;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
 
@@ -27,6 +28,7 @@ use Tests\TestCase;
  */
 class MorningBriefTest extends TestCase
 {
+    use CreatesCompanyEventTables;
     use CreatesExecutiveReportTables;
 
     /** The admins with an email: the two made here, and the fixture's staff account. */
@@ -75,11 +77,10 @@ class MorningBriefTest extends TestCase
             '2026_11_23_000001_create_inquiry_reads_table.php',
             '2026_11_11_000002_create_inquiry_ai_replies.php',
             '2026_11_20_000001_create_reactivation_requests_table.php',
-            '2026_09_07_000001_create_company_events_tables.php',
-            '2026_09_15_000001_add_public_page_and_registrations_to_company_events.php',
         ] as $file) {
             (require database_path('migrations/'.$file))->up();
         }
+        $this->createCompanyEventTables();
 
         Schema::table('client_briefs', function (Blueprint $table) {
             $table->string('budget', 20)->nullable();

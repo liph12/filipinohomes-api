@@ -13,7 +13,10 @@ use App\Models\User;
 use App\Services\AiActions\Kinds\EventChangeAction;
 use App\Services\AiActions\Kinds\EventCoverAction;
 use App\Services\AiActions\Kinds\EventCreateAction;
+use App\Services\Events\Canonical;
 use App\Services\Events\CompanyEventWriter;
+use App\Services\Events\EventSeats;
+use App\Services\Events\EventSummary;
 use Carbon\Carbon;
 use Illuminate\Support\Arr;
 use Illuminate\Validation\ValidationException;
@@ -32,6 +35,10 @@ use Illuminate\Validation\ValidationException;
  *
  * An admin may do either for any event; an agent or a team leader only for the events they created (the rule of
  * CompanyEventController::mustManage), and an event that is not theirs is answered like one that does not exist.
+ *
+ * The days, the video and the sign-up questions go through the writer like every other field, and what it makes of them
+ * (the days padded to their number, the questions with the keys it gave them) is what is kept in the payload, so what a
+ * person confirms is exactly what is saved. The map pin is the person's to set in the editor: Claude has no way to.
  */
 final class EventPreparer
 {
@@ -42,6 +49,12 @@ final class EventPreparer
 
     /** The flags of the form that a new event does not take from here. */
     private const NOT_FOR_A_NEW_EVENT = ['is_public', 'registration_open'];
+
+    /** The map pin: set by the person in the event's editor, never from here. */
+    private const PIN = ['place_lat', 'place_lng', 'place_id'];
+
+    /** What the writer works out from what it is given, and so what the payload keeps in its place (the days padded, the questions with their keys). */
+    private const CLEANED = ['event_days', 'day_times', 'day_seats', 'video_url', 'registration_fields'];
 
     /** How long an identical save is taken for the same call again. */
     private const REPEAT_MINUTES = 5;
@@ -57,7 +70,7 @@ final class EventPreparer
      * Saves a new event hidden, with registration closed.
      *
      * @param  array<string, mixed>  $fields  the form's fields (is_public and registration_open are not taken)
-     * @return array{event: array<string, mixed>, action: McpPendingAction, open_to_finish: string, notes: list<string>}
+     * @return array{event: array<string, mixed>, action: McpPendingAction, open_to_finish: string, notes: list<string>, not_set_yet: list<string>}
      *
      * @throws ValidationException when the form's rules say no (nothing is saved)
      * @throws Refusal when the person has saved as many as are allowed in a day
@@ -70,10 +83,10 @@ final class EventPreparer
             $notes[] = 'New events are saved hidden with registration closed, so is_public and registration_open were not used. Publish the event and open registration on the website.';
         }
 
-        $fields = self::normalize(Arr::except($fields, self::NOT_FOR_A_NEW_EVENT));
+        $fields = self::normalize(Arr::except($fields, [...self::NOT_FOR_A_NEW_EVENT, ...self::PIN]));
 
-        // The form's own rules (everything required to create), before anything is saved or counted.
-        $this->writer->prepare($fields, creating: true);
+        // The form's own rules (everything required to create), before anything is saved or counted; and what the writer made of the days and the questions is what is kept.
+        $fields = array_merge($fields, array_intersect_key($this->writer->prepare($fields, creating: true), array_flip(self::CLEANED)));
         $this->mayStillSave($actor->user);
 
         $role = $actor->role;
@@ -84,8 +97,9 @@ final class EventPreparer
                 User::query()->whereKey($actor->user->id)->lockForUpdate()->first(['id']);
 
                 // The same call twice (a retry, or two at once) is one event: what was saved a moment ago is not saved again.
+                // Compared as the values they are: a JSON column hands the keys back in an order of its own, which `===` on arrays reads as another call.
                 $again = McpPendingAction::query()->where('user_id', $actor->user->id)->where('kind', EventCreateAction::KEY)->where('id', '!=', $running->id)
-                    ->where('created_at', '>', now()->subMinutes(self::REPEAT_MINUTES))->get()->first(fn (McpPendingAction $earlier): bool => (array) $earlier->payload === $fields);
+                    ->where('created_at', '>', now()->subMinutes(self::REPEAT_MINUTES))->get()->first(fn (McpPendingAction $earlier): bool => Canonical::same((array) $earlier->payload, $fields));
 
                 if ($again !== null) {
                     throw new Refusal('An event with exactly these details was saved a moment ago (id '.$again->record_id.'), so nothing new was saved. Change a detail if a second event is meant.');
@@ -114,6 +128,7 @@ final class EventPreparer
             'action' => $action,
             'open_to_finish' => McpLinks::eventPhotos($role, (int) $event->id),
             'notes' => $notes,
+            'not_set_yet' => $this->notSetYet($event),
         ];
     }
 
@@ -121,7 +136,7 @@ final class EventPreparer
      * Prepares a change to an event for the person to confirm. Nothing is changed.
      *
      * @param  array<string, mixed>  $fields  only the form's fields to change
-     * @return array{action: McpPendingAction, preview: Preview, event: array<string, mixed>}
+     * @return array{action: McpPendingAction, preview: Preview, event: array<string, mixed>, told: list<string>}
      *
      * @throws ValidationException when a rule of the form says no
      * @throws Refusal when there is no such event for this person, or nothing would change
@@ -136,7 +151,7 @@ final class EventPreparer
         }
 
         // The same rules as the form, against the event as it is now (an end before the start is refused here too).
-        $this->writer->prepare($fields, creating: false, event: $event);
+        $fields = array_merge($fields, array_intersect_key($this->writer->prepare($fields, creating: false, event: $event), array_flip(self::CLEANED)));
         $changed = EventChangeAction::changed($event, $fields);
 
         if ($changed === []) {
@@ -151,7 +166,7 @@ final class EventPreparer
 
         $action = $this->actions->propose($actor->user, $actor->role, EventChangeAction::KEY, $changed, 'event', (int) $event->id, $actor->key, $actor->connection);
 
-        return ['action' => $action, 'preview' => $preview, 'event' => $described];
+        return ['action' => $action, 'preview' => $preview, 'event' => $described, 'told' => EventChangeAction::clientLines($event, $changed)];
     }
 
     /**
@@ -354,8 +369,36 @@ final class EventPreparer
     }
 
     /**
+     * What a new event still lacks that the form can have, so that Claude can offer it: a video link, questions on the
+     * sign-up form, a seat limit, and the venue pin (which only the person sets, in the editor).
+     *
+     * @return list<string>
+     */
+    private function notSetYet(CompanyEvent $event): array
+    {
+        $lacks = [];
+
+        if (EventSummary::video($event) === null) {
+            $lacks[] = 'a video link';
+        }
+        if (EventSummary::questions($event) === null) {
+            $lacks[] = 'extra sign-up questions (the form asks name, email and mobile number)';
+        }
+        if ($event->capacity === null && (array) ($event->day_seats ?? []) === []) {
+            $lacks[] = 'a seat limit';
+        }
+        if (! EventSummary::venuePinned($event)) {
+            $lacks[] = 'the venue pinned on the map (the person does that in the event\'s editor)';
+        }
+
+        return $lacks;
+    }
+
+    /**
      * The event as the tool answers: its values in words (times as the dashboard shows them), registrations closed and
-     * hidden when it was just made, and no public page until it is published.
+     * hidden when it was just made, and no public page until it is published. The days come as lines of seats in words, the
+     * video as the provider it is on, and the sign-up questions as a list in a box that says an agent wrote them
+     * (EventSummary).
      *
      * @return array<string, mixed>
      */
@@ -374,8 +417,14 @@ final class EventPreparer
             // Written by an agent: boxed, and cut, as every text someone wrote is when it goes to the AI.
             'description' => ClientText::fence($event->description, 400, 'an agent'),
             'seats' => $event->capacity,
+            'days' => $event->dayCount(),
+            'schedule' => EventSummary::days($event, EventSeats::takenByDay([$event])[$event->id] ?? null),
+            'video' => EventSummary::video($event),
+            'venue_pinned' => EventSummary::venuePinned($event),
+            'sign_up_questions' => EventSummary::questions($event),
             'shown_on_public_site' => (bool) $event->is_public,
-            'accepting_registrations' => (bool) $event->registration_open,
+            // Whether the form takes sign-ups now: the switch, and not past the automatic close.
+            'accepting_registrations' => $event->acceptsRegistrations(),
             'has_photo' => $event->livePhotos()->exists(),
         ];
     }

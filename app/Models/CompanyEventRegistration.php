@@ -13,6 +13,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  *
  * `phone` is stored normalised (09XXXXXXXXX) and is unique per event; the
  * controller turns the duplicate into a friendly 422.
+ *
+ * What the form asks now is a name, an email, a mobile number, who invited the person (`invited_by`), the days they
+ * chose (`days`) and the answers to the event's own questions (`answers`, keyed by each question's key). `address` and
+ * `notes` are what the form asked before: old rows keep them and a new row stores an empty address (the column is
+ * NOT NULL). `days` is always an explicit list on a new sign-up; null is only a row from before the column, which
+ * counts for every day of the event.
  */
 class CompanyEventRegistration extends Model
 {
@@ -25,7 +31,15 @@ class CompanyEventRegistration extends Model
         'email',
         'address',
         'notes',
+        'answers',
+        'invited_by',
+        'days',
         'ip_hash',
+    ];
+
+    protected $casts = [
+        'answers' => 'array',
+        'days' => 'array',
     ];
 
     public function event(): BelongsTo

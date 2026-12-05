@@ -496,13 +496,13 @@ final class AgentKnowledge
     {
         return [
             'how' => [
-                'Events (in the menu) is the manager for the company events you created: title, description, start and end time, place and a cover photo. Times are in the event\'s own time zone, Asia/Manila unless changed.',
+                'Events (in the menu) is the manager for the company events you created: title, description, start and end time, place, a video link and a cover photo. An event can run up to 7 consecutive days, each with its own time and seats. Times are in the event\'s own time zone, Asia/Manila unless changed.',
                 'Each event has a public page at /events/{slug} with a registration form. The address is made once from the title and never changes, so shared links keep working.',
-                'An event can be taken off the public site without deleting it (not public), and registration can be closed. An optional capacity limits sign-ups; registration also closes by itself once the event is over, and a person can register once per mobile number.',
+                'An event can be taken off the public site without deleting it (not public), and registration can be closed. An optional capacity limits sign-ups; registration also closes by itself a day after the last day of the event starts (or when it ends, if that is later), and a person can register once per mobile number. The sign-up form asks name, email and mobile number, then the event\'s own questions (up to 20) and who invited the person.',
                 'An event card has: who signed up (a list, a CSV and a printable attendance sheet), a QR code for the public page, a raffle drawn from the people who signed up, and edit. An admin deletes an event; you do not.',
                 'The raffle is not saved: its winners are gone when the window closes. A cover photo can be a JPEG, PNG or WebP of up to 15 MB.',
-                self::line('my_events', 'my_events lists your events with when and where, whether they are public, seats and how many signed up (not who).'),
-                self::line('my_event_prepare', 'my_event_prepare saves a new event hidden, with registration closed, and prepares a change to one of your events: a new event is saved at once, but you add its photo and publish it on the Events page, and a change waits for you to open the link and press the button on the website, where you see each field before and after. Claude repeats the details first, and nothing changes until you confirm.'),
+                self::line('my_events', 'my_events lists your events with when and where, how many days, whether they are public, seats and how many signed up (not who); with an event_id it opens one in full.'),
+                self::line('my_event_prepare', 'my_event_prepare saves a new event hidden, with registration closed, and prepares a change to one of your events: a new event is saved at once, but you add its photo and publish it on the Events page, and a change waits for you to open the link and press the button on the website, where you see each field before and after. For a new event Claude first asks for what is missing (the date, the venue, the days, the seats, a video link, extra sign-up questions) and repeats it back; a change to an event changes nothing until you confirm it on the website.'),
             ],
             'pages' => [
                 ['Events', '/agent/events', 'create and edit your events; sign-ups, QR code, raffle'],
@@ -510,7 +510,7 @@ final class AgentKnowledge
             ],
             'ask' => [
                 ['What events do I have coming up?', 'my_events'],
-                ['Save an event: Open House at Mandaue, Dec 13 2026, 9am to 4pm.', 'my_event_prepare'],
+                ['Create an event: Open House at Mandaue, Dec 13 2026, 9am.', 'my_event_prepare'],
             ],
             'see_also' => ['resources', 'overview'],
         ];

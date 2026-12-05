@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Tests\Concerns\CallsOwnMcpTools;
+use Tests\Concerns\CreatesCompanyEventTables;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
 
@@ -38,6 +39,7 @@ use Tests\TestCase;
 class FhMyTodayTest extends TestCase
 {
     use CallsOwnMcpTools;
+    use CreatesCompanyEventTables;
     use CreatesExecutiveReportTables;
 
     private const SITE = 'https://example.test';
@@ -84,11 +86,10 @@ class FhMyTodayTest extends TestCase
             '2026_11_24_000002_add_who_to_mcp_keys_table.php',
             '2026_11_24_000003_let_mcp_keys_be_permanent.php',
             '2026_11_11_000002_create_inquiry_ai_replies.php',
-            '2026_09_07_000001_create_company_events_tables.php',
-            '2026_09_15_000001_add_public_page_and_registrations_to_company_events.php',
         ] as $file) {
             (require database_path('migrations/'.$file))->up();
         }
+        $this->createCompanyEventTables();
 
         // What a brief holds beyond the fixture's who and when.
         Schema::table('client_briefs', function (Blueprint $table) {

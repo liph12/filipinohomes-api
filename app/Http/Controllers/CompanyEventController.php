@@ -8,8 +8,12 @@ use App\Models\CompanyEventRegistration;
 use App\Natcon\Services\LandingCachePurger;
 use App\Services\CompanyEventPhotoService;
 use App\Services\Events\CompanyEventWriter;
+use App\Services\Events\EventSeats;
+use App\Services\Events\RegistrationFields;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -20,8 +24,8 @@ use RuntimeException;
  * events they created (created_by) — anyone else's answers 404, as if it were not there. Deleting an
  * event or a sign-up is admin-only. Then the PUBLIC PAGE trio at the bottom: publicIndex / publicShow (token-
  * less reads for the site's SSR and Googlebot) and register (guest token +
- * throttle), which collects name, mobile, email, address and a note into
- * company_event_registrations. Sign-ups never leave the admin API.
+ * throttle), which collects name, email, mobile number, who invited the person, the days they will attend and the
+ * answers to the event's own questions into company_event_registrations. Sign-ups never leave the admin API.
  *
  * Every write purges the Next cache for /events and /events/{slug} (tags
  * `company-events`, `company-event-{slug}`) through LandingCachePurger.
@@ -51,8 +55,10 @@ class CompanyEventController extends Controller
             ->orderByDesc('starts_at')
             ->get();
 
+        $taken = EventSeats::takenByDay($events);
+
         return response()->json([
-            'data' => $events->map(fn (CompanyEvent $e) => $this->present($e))->values(),
+            'data' => $events->map(fn (CompanyEvent $e) => $this->present($e, $taken[$e->id] ?? null))->values(),
         ]);
     }
 
@@ -97,6 +103,9 @@ class CompanyEventController extends Controller
             'meta' => [
                 'count' => $rows->count(),
                 'capacity' => $event->capacity,
+                // The event's questions now, and the ones removed after people answered them: the table and the export need both.
+                'fields' => RegistrationFields::stored($event->registration_fields),
+                'retired_fields' => RegistrationFields::stored($event->retired_registration_fields),
             ],
         ]);
     }
@@ -121,11 +130,12 @@ class CompanyEventController extends Controller
     {
         $events = CompanyEvent::published()->with('livePhotos')->withCount('registrations')->get();
         [$upcoming, $past] = $events->partition(fn (CompanyEvent $e) => ! $e->isPast());
+        $taken = EventSeats::takenByDay($events);
 
         return response()->json([
             'data' => $upcoming->sortBy('starts_at')->values()
                 ->concat($past->sortByDesc('starts_at')->values())
-                ->map(fn (CompanyEvent $e) => $this->presentPublic($e))
+                ->map(fn (CompanyEvent $e) => $this->presentPublic($e, $taken[$e->id] ?? null))
                 ->values(),
         ]);
     }
@@ -142,10 +152,17 @@ class CompanyEventController extends Controller
     }
 
     /**
-     * POST /events/{slug}/register — guest token + throttle. One seat per
-     * mobile number per event; every refusal is a 422 with a sentence the form
-     * can show as-is. Nothing here may answer 401 (the frontend interceptor
-     * would read it as a dead login).
+     * POST /events/{slug}/register — guest token + throttle. One seat per mobile number per event; every refusal is
+     * a 422 with a sentence the form can show as-is. Nothing here may answer 401 (the frontend interceptor would read it
+     * as a dead login).
+     *
+     * The form asks name, email and mobile number, then (for an event of several days) which days, then the event's own
+     * questions, then who invited the person. The event is read again under a lock before anything is counted, so
+     * two people who press the button for the last seat of a day at once cannot both have it; the seats are counted
+     * day by day from the sign-ups, and a day that is full refuses while the others still accept. Answers that are
+     * missing or not valid are `answers.<key>` errors, a duplicate number is `phone`, a day that is full is `days`,
+     * and every refusal that is about the days, or about the form being closed, carries the days as they are now so
+     * the form can grey the full one, or all of them.
      */
     public function register(Request $request, string $slug): JsonResponse
     {
@@ -153,24 +170,33 @@ class CompanyEventController extends Controller
         if (! $event) {
             return response()->json(['message' => 'Event not found.'], 404);
         }
-        if (! $event->registration_open) {
-            return response()->json(['message' => 'Registration for this event is closed.'], 422);
-        }
-        if ($event->isPast()) {
-            return response()->json(['message' => 'This event has already taken place.'], 422);
+        if (($closed = $this->closedMessage($event)) !== null) {
+            // A page drawn before the close redraws from the days in the answer, with none of them open.
+            return response()->json(['message' => $closed] + $this->freshDays($event), 422);
         }
 
         $data = $request->validate([
             'name' => 'required|string|max:120',
             'phone' => 'required|string|max:32',
-            'email' => 'nullable|email|max:191',
-            'address' => 'required|string|max:255',
-            'notes' => 'nullable|string|max:500',
+            'email' => 'required|email|max:191',
+            'invited_by' => 'nullable|string|max:120',
+            'days' => 'nullable|array|max:'.CompanyEvent::MAX_DAYS,
+            'days.*' => 'integer|min:1|max:'.CompanyEvent::MAX_DAYS,
+            'answers' => 'nullable|array',
+            // What the form asked before this one: still stored when an older page sends them.
+            'address' => 'sometimes|nullable|string|max:255',
+            'notes' => 'sometimes|nullable|string|max:500',
         ], [
             'name.required' => 'Please enter your name.',
             'phone.required' => 'Please enter your mobile number.',
-            'address.required' => 'Please enter your address.',
+            'email.required' => 'Please enter your email address.',
             'email.email' => 'That email address does not look right.',
+            // One sentence for every way a day can be wrong (not a number, not a day this event has, too many of them).
+            'days.array' => 'Choose from the days of this event.',
+            'days.max' => 'Choose from the days of this event.',
+            'days.*.integer' => 'Choose from the days of this event.',
+            'days.*.min' => 'Choose from the days of this event.',
+            'days.*.max' => 'Choose from the days of this event.',
         ]);
 
         $phone = $this->normalizePhone($data['phone']);
@@ -181,37 +207,147 @@ class CompanyEventController extends Controller
             ], 422);
         }
 
-        $count = $event->registrations()->count();
-        if ($event->capacity !== null && $count >= $event->capacity) {
-            return response()->json(['message' => 'This event is fully booked.'], 422);
-        }
-        if ($event->registrations()->where('phone', $phone)->exists()) {
-            return response()->json([
-                'message' => 'This mobile number is already registered for this event.',
-                'errors' => ['phone' => ['This mobile number is already registered for this event.']],
-            ], 422);
+        try {
+            $outcome = DB::transaction(function () use ($slug, $data, $phone, $request): array {
+                // The first statement: the event, locked, so what follows (the seats, the closing time) is read as it is
+                // while this sign-up is the only one being counted.
+                $event = CompanyEvent::published()->where('slug', $slug)->lockForUpdate()->first();
+
+                if (! $event) {
+                    return ['refused' => [404, ['message' => 'Event not found.']]];
+                }
+                if (($closed = $this->closedMessage($event)) !== null) {
+                    return ['refused' => [422, ['message' => $closed] + $this->freshDays($event)]];
+                }
+
+                $answers = RegistrationFields::validateAnswers((array) $event->registration_fields, $data['answers'] ?? null);
+                $chosen = $this->chosenDays($event, $data['days'] ?? null, EventSeats::takenByDay([$event])[$event->id]);
+
+                if (is_string($chosen)) {
+                    return ['refused' => [422, ['message' => $chosen, 'errors' => ['days' => [$chosen]]] + $this->freshDays($event)]];
+                }
+                if ($event->registrations()->where('phone', $phone)->exists()) {
+                    return ['refused' => [422, $this->duplicatePhone()]];
+                }
+
+                $registration = $event->registrations()->create([
+                    'name' => trim($data['name']),
+                    'phone' => $phone,
+                    'email' => Str::lower(trim($data['email'])),
+                    'invited_by' => isset($data['invited_by']) && trim($data['invited_by']) !== '' ? trim($data['invited_by']) : null,
+                    'days' => $chosen,
+                    'answers' => $answers === [] ? null : $answers,
+                    // The column is NOT NULL: a sign-up that was not asked for an address keeps none.
+                    'address' => trim((string) ($data['address'] ?? '')),
+                    'notes' => isset($data['notes']) && trim($data['notes']) !== '' ? trim($data['notes']) : null,
+                    'ip_hash' => hash('sha256', (string) $request->ip().'|'.(string) config('app.key')),
+                ]);
+
+                return ['registration' => $registration, 'event' => $event];
+            });
+        } catch (UniqueConstraintViolationException) {
+            // Two sign-ups with the same number at once: the unique index decides, and the answer is the same as above.
+            $outcome = ['refused' => [422, $this->duplicatePhone()]];
         }
 
-        $reg = $event->registrations()->create([
-            'name' => trim($data['name']),
-            'phone' => $phone,
-            'email' => isset($data['email']) ? Str::lower(trim($data['email'])) : null,
-            'address' => trim($data['address']),
-            'notes' => isset($data['notes']) ? trim($data['notes']) : null,
-            'ip_hash' => hash('sha256', (string) $request->ip().'|'.(string) config('app.key')),
-        ]);
-        // The page shows the seat count, so it is stale the moment someone signs up.
+        if (isset($outcome['refused'])) {
+            [$status, $body] = $outcome['refused'];
+
+            return response()->json($body, $status);
+        }
+
+        $event = $outcome['event'];
+
+        // The page shows the seat counts, so it is stale the moment someone signs up (after the sign-up is kept).
         $this->purger->purgeCompanyEvents($event->slug);
+
+        $fresh = $this->freshDays($event);
 
         return response()->json([
             'data' => [
-                'id' => $reg->id,
-                'name' => $reg->name,
+                'id' => $outcome['registration']->id,
+                'name' => $outcome['registration']->name,
                 'event' => $event->title,
-                'registered' => $count + 1,
-                'spots_left' => $event->capacity !== null ? max(0, $event->capacity - $count - 1) : null,
+                'registered' => $event->registrations()->count(),
+                'spots_left' => $this->spotsLeft($fresh['days']),
+                'days' => $fresh['days'],
             ],
-        ], 201);
+        ] + $fresh, 201);
+    }
+
+    /** @return array<string, mixed> */
+    private function duplicatePhone(): array
+    {
+        $message = 'This mobile number is already registered for this event.';
+
+        return ['message' => $message, 'errors' => ['phone' => [$message]]];
+    }
+
+    /** Why the form is closed to everyone now, or null when it takes sign-ups. */
+    private function closedMessage(CompanyEvent $event): ?string
+    {
+        if (! $event->registration_open) {
+            return 'Registration for this event is closed.';
+        }
+
+        return $event->acceptsRegistrations() ? null : 'This event has already taken place.';
+    }
+
+    /**
+     * The days this person signs up for: all of an event of one day, otherwise the ones they chose. A sentence when
+     * that cannot be: no day chosen, a day the event does not have, or a day that is full.
+     *
+     * @param  list<int>  $taken  the sign-ups of each day now
+     * @return list<int>|string
+     */
+    private function chosenDays(CompanyEvent $event, mixed $asked, array $taken): array|string
+    {
+        $count = $event->dayCount();
+
+        if ($count === 1) {
+            $chosen = [1];
+        } else {
+            $chosen = array_values(array_unique(array_map('intval', (array) $asked)));
+            sort($chosen);
+
+            if ($chosen === []) {
+                return 'Choose the day or days you will attend.';
+            }
+            if ($chosen[0] < 1 || $chosen[count($chosen) - 1] > $count) {
+                return 'Choose from the days of this event.';
+            }
+        }
+
+        $full = array_values(array_filter($chosen, function (int $day) use ($event, $taken): bool {
+            $seats = $event->seatLimit($day);
+
+            return $seats !== null && ($taken[$day - 1] ?? 0) >= $seats;
+        }));
+
+        if ($full === []) {
+            return $chosen;
+        }
+        if ($count === 1) {
+            return 'This event is fully booked.';
+        }
+
+        return count($full) === 1
+            ? 'Day '.$full[0].' is fully booked. Choose another day.'
+            : 'Days '.implode(', ', $full).' are fully booked. Choose other days.';
+    }
+
+    /**
+     * The days as they are now, for an answer the form redraws from (a day that just filled up is greyed out). They are in
+     * `days` at the top of the body, where a refusal keeps `message` and `errors`, and in `data.days` where a success keeps
+     * its fields, and a refusal about the days has them in both places too, so the form finds them where it looks.
+     *
+     * @return array{days: list<array<string, mixed>>, data: array{days: list<array<string, mixed>>}}
+     */
+    private function freshDays(CompanyEvent $event): array
+    {
+        $days = $this->days($event, EventSeats::takenByDay([$event])[$event->id]);
+
+        return ['days' => $days, 'data' => ['days' => $days]];
     }
 
     /**
@@ -290,7 +426,14 @@ class CompanyEventController extends Controller
         return $this->isAdmin($request) ? 'admin_company_events' : 'agent_company_events';
     }
 
-    private function present(CompanyEvent $e): array
+    /**
+     * The event as the dashboard's editor reads it: every field it can send back, the schedule, and whether the sign-up
+     * form takes sign-ups now (`accepting_registrations`, which is the switch AND the automatic close) and whether the
+     * event is over.
+     *
+     * @param  list<int>|null  $taken  the sign-ups of each day, when the caller worked them out for a list
+     */
+    private function present(CompanyEvent $e, ?array $taken = null): array
     {
         $tz = $e->timezone ?: 'Asia/Manila';
         $photos = $e->relationLoaded('livePhotos') ? $e->livePhotos : $e->livePhotos()->get();
@@ -310,18 +453,26 @@ class CompanyEventController extends Controller
             'registration_open' => (bool) $e->registration_open,
             'capacity' => $e->capacity,
             'registration_count' => $this->registrationCount($e),
+            'is_past' => $e->isPast(),
             'photo_count' => $photos->count(),
             'photos' => $photos->map(fn (CompanyEventPhoto $p) => $this->presentPhoto($p))->values(),
             'created_at' => $e->created_at?->toIso8601String(),
-        ];
+        ] + $this->schedule($e, $taken);
     }
 
-    /** What the public page gets: facts, photos, and the seat count — no sign-up data. */
-    private function presentPublic(CompanyEvent $e): array
+    /**
+     * What the public page gets: facts, photos, the days with their seats and the seat count: no sign-up data. The
+     * numbers before days existed are kept (`registered`, `spots_left`, `is_full`) for a page that does not know them: for an
+     * event of one day they are what they were, for several days `spots_left` is the seats left in all (none when a
+     * day has no limit) and `is_full` means every day is.
+     *
+     * @param  list<int>|null  $taken  the sign-ups of each day, when the caller worked them out for a list
+     */
+    private function presentPublic(CompanyEvent $e, ?array $taken = null): array
     {
         $tz = $e->timezone ?: 'Asia/Manila';
         $photos = $e->relationLoaded('livePhotos') ? $e->livePhotos : $e->livePhotos()->get();
-        $count = $this->registrationCount($e);
+        $schedule = $this->schedule($e, $taken);
 
         return [
             'id' => $e->id,
@@ -337,11 +488,83 @@ class CompanyEventController extends Controller
             'photos' => $photos->map(fn (CompanyEventPhoto $p) => $this->presentPhoto($p))->values(),
             'registration_open' => (bool) $e->registration_open,
             'capacity' => $e->capacity,
-            'registered' => $count,
-            'spots_left' => $e->capacity !== null ? max(0, $e->capacity - $count) : null,
-            'is_full' => $e->capacity !== null && $count >= $e->capacity,
+            'registered' => $this->registrationCount($e),
+            'spots_left' => $this->spotsLeft($schedule['days']),
+            'is_full' => $schedule['days'] !== [] && collect($schedule['days'])->every(fn (array $day): bool => $day['full']),
             'is_past' => $e->isPast(),
+        ] + $schedule;
+    }
+
+    /**
+     * The schedule and the sign-up form's parts, as the contract names them: how many days, each day's time and seats as
+     * stored (one entry per day, day 1's time is `starts_at`), the video, the pin, the form's questions, and the days in
+     * full: date, start, seats, taken, left, full, open.
+     *
+     * @param  list<int>|null  $taken
+     * @return array<string, mixed>
+     */
+    private function schedule(CompanyEvent $e, ?array $taken): array
+    {
+        $count = $e->dayCount();
+
+        return [
+            'event_days' => $count,
+            'day_times' => array_slice(array_pad(array_values((array) ($e->day_times ?? [])), $count, null), 0, $count),
+            'day_seats' => array_slice(array_pad(array_values((array) ($e->day_seats ?? [])), $count, null), 0, $count),
+            'video_url' => $e->video_url,
+            'place_lat' => $e->place_lat,
+            'place_lng' => $e->place_lng,
+            'place_id' => $e->place_id,
+            'registration_fields' => RegistrationFields::stored($e->registration_fields),
+            'days' => $this->days($e, $taken ?? (EventSeats::takenByDay([$e])[$e->id] ?? [])),
+            'accepting_registrations' => $e->acceptsRegistrations(),
         ];
+    }
+
+    /**
+     * Each day of the event with its seats. A day is `open` while the form takes sign-ups and it has a seat left: it
+     * stays selectable after its own start, because the form closes once for the whole event.
+     *
+     * @param  list<int>  $taken  the sign-ups of each day (day 1 first)
+     * @return list<array<string, mixed>>
+     */
+    private function days(CompanyEvent $e, array $taken): array
+    {
+        $tz = $e->timezone ?: 'Asia/Manila';
+        $accepting = $e->acceptsRegistrations();
+        $days = [];
+
+        foreach (range(1, $e->dayCount()) as $day) {
+            $start = $e->dayStart($day)?->clone()->setTimezone($tz);
+            $seats = $e->seatLimit($day);
+            $count = (int) ($taken[$day - 1] ?? 0);
+            $full = $seats !== null && $count >= $seats;
+
+            $days[] = [
+                'day' => $day,
+                'date' => $start?->format('Y-m-d'),
+                'starts_at_local' => $start?->format('Y-m-d\TH:i'),
+                'seats' => $seats,
+                'taken' => $count,
+                'left' => $seats === null ? null : max(0, $seats - $count),
+                'full' => $full,
+                'open' => $accepting && ! $full,
+            ];
+        }
+
+        return $days;
+    }
+
+    /**
+     * The seats left in all the days (what an event of one day always had); null when a day has no limit.
+     *
+     * @param  list<array<string, mixed>>  $days
+     */
+    private function spotsLeft(array $days): ?int
+    {
+        $left = array_column($days, 'left');
+
+        return $left !== [] && ! in_array(null, $left, true) ? (int) array_sum($left) : null;
     }
 
     private function registrationCount(CompanyEvent $e): int
@@ -349,6 +572,7 @@ class CompanyEventController extends Controller
         return isset($e->registrations_count) ? (int) $e->registrations_count : $e->registrations()->count();
     }
 
+    /** A sign-up as the dashboard's table reads it: `answers` is an object (empty when there are none), `days` null for a sign-up from before days existed (every day). */
     private function presentRegistration(CompanyEventRegistration $r): array
     {
         return [
@@ -358,6 +582,9 @@ class CompanyEventController extends Controller
             'email' => $r->email,
             'address' => $r->address,
             'notes' => $r->notes,
+            'invited_by' => $r->invited_by,
+            'days' => $r->days,
+            'answers' => (object) ($r->answers ?? []),
             'created_at' => $r->created_at?->toIso8601String(),
         ];
     }

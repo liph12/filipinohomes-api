@@ -22,6 +22,12 @@ class McpRecordHelpersTest extends TestCase
     public function test_a_less_than_sign_that_is_not_a_tag_does_not_cost_the_rest_of_the_text(): void
     {
         $this->assertSame('love it <3 can we view tomorrow, my budget is <5M', ClientText::fence('love it <3 can we view tomorrow, my budget is <5M')['text']);
+
+        // A tag that is only whole once another is taken out is taken out as well; a less-than sign that starts no tag stays.
+        foreach (['<scr<b>ipt>alert(1)</scr</b>ipt>', '<<b>b>x', '<!<!-- c -->-- y -->z', str_repeat('<b', 40).str_repeat('>', 40)] as $nested) {
+            $this->assertDoesNotMatchRegularExpression('/<\/?[a-z!]/i', ClientText::fence($nested.' ok')['text'], $nested);
+        }
+        $this->assertSame('alert(1) budget <5M', ClientText::fence('<scr<b>ipt>alert(1)</scr</b>ipt> budget <5M')['text']);
         $this->assertSame('Price <8M negotiable. Call anytime.', ClientText::fence('Price <8M negotiable. Call anytime.', writer: 'an agent')['text']);
         $this->assertSame('hello world', ClientText::fence('<p class="x">hello <!-- hidden --><b>world</b></p>')['text']);
         $this->assertSame('alert(1)', ClientText::fence('<script>alert(1)</script>')['text']);

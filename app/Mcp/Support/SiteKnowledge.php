@@ -544,9 +544,10 @@ final class SiteKnowledge
     {
         return [
             'how' => [
-                'Events (in the menu\'s Agents group) is the company events manager: title, description, start and end time, place and pictures. Times are shown in the event\'s own time zone, Asia/Manila unless changed.',
+                'Events (in the menu\'s Agents group) is the company events manager: title, description, start and end time, place, a video link and pictures. An event can run up to 7 consecutive days, each with its own time and seats. Times are shown in the event\'s own time zone, Asia/Manila unless changed.',
                 'Each event has a public page at /events/{slug} with a registration form. The address is made once from the title and never changes, so shared links keep working.',
-                'An event can be taken off the public site without deleting it (not public), and registration can be closed. An optional capacity limits sign-ups. Registration also closes by itself once the event is over, and a person can register once per mobile number.',
+                'An event can be taken off the public site without deleting it (not public), and registration can be closed. An optional capacity limits sign-ups (each day of a longer event can have its own). Registration also closes by itself a day after the last day of the event starts, or when it ends if that is later, and a person can register once per mobile number.',
+                'The sign-up form asks name, email and mobile number, which days (for an event of several days), the event\'s own questions (up to 20: short or long text, number, date, email, phone, dropdown or yes/no) and who invited the person.',
                 'An event card has: who signed up (a list, a CSV and a printable attendance sheet as a PDF), a QR code for the public page, a raffle drawn from the people who signed up, edit and delete.',
                 'The raffle is not saved: its winners are gone when the window closes.',
                 'Deleting an event only changes its status from active to deleted, so its photos are kept. Deleting one sign-up removes it for good.',
@@ -752,7 +753,7 @@ final class SiteKnowledge
                 'fh_traffic: website visitors and where they came from (the Audience Insights numbers).',
                 'fh_ai_visibility: how AI assistants see and send people to the website (the AI Visibility numbers).',
                 'fh_clients: the client journey, repeat inquiries and what a missed reply costs (the Client Insights numbers).',
-                'fh_events: the company events, with how many signed up and each one\'s public page. With the "Changes" switch on, fh_event_prepare saves a new event hidden, with registration closed (the person adds its photo and publishes it on the Events page), or prepares a change to an event, which the person confirms on the website after seeing each field before and after; nothing changes until they do. It cannot delete an event or show who signed up.',
+                'fh_events: the company events, with how many signed up and each one\'s public page (with an event_id, one in full). With the "Changes" switch on, fh_event_prepare asks for what is missing and saves a new event hidden, with registration closed (the person adds its photo and publishes it on the Events page), or prepares a change to an event, which the person confirms on the website after seeing each field before and after. It cannot delete an event, pin its venue or show who signed up.',
                 'fh_site_guide: how the website works (this guide). fh_guide says what can be asked of the numbers.',
                 'fh_find: finds an agent, listing, team or event by name and gives the link to its page. fh_today: a one-call morning check. fh_system_status: how the website is doing (maintenance, outgoing messages, the approver and the assistant, the queue, the AI switches).',
                 implode(', ', $more->tools()).' open with the "'.$more->title().'" switch (System Settings > AI access: Off, Admins only or Everyone). They are not listed while it is Off. Their answers link to the page on the website.',

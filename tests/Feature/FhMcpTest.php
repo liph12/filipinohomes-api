@@ -36,6 +36,7 @@ use InvalidArgumentException;
 use ReflectionClass;
 use RuntimeException;
 use Symfony\Component\Finder\Finder;
+use Tests\Concerns\CreatesCompanyEventTables;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
 
@@ -50,6 +51,7 @@ use Tests\TestCase;
  */
 class FhMcpTest extends TestCase
 {
+    use CreatesCompanyEventTables;
     use CreatesExecutiveReportTables;
 
     private const ENDPOINT = '/mcp/filipinohomes';
@@ -78,9 +80,10 @@ class FhMcpTest extends TestCase
         Carbon::setTestNow(Carbon::parse('2026-11-10 14:00', 'Asia/Manila'));
         $this->createExecutiveReportTables();
 
-        foreach (['2026_11_24_000001_create_mcp_keys_and_calls_tables.php', '2026_11_24_000002_add_who_to_mcp_keys_table.php', '2026_11_24_000003_let_mcp_keys_be_permanent.php', '2026_09_07_000001_create_company_events_tables.php', '2026_09_15_000001_add_public_page_and_registrations_to_company_events.php'] as $file) {
+        foreach (['2026_11_24_000001_create_mcp_keys_and_calls_tables.php', '2026_11_24_000002_add_who_to_mcp_keys_table.php', '2026_11_24_000003_let_mcp_keys_be_permanent.php'] as $file) {
             (require database_path('migrations/'.$file))->up();
         }
+        $this->createCompanyEventTables();
 
         $this->createVisitTables();
         $this->fakeClientInsights();

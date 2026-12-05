@@ -7,12 +7,19 @@ use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
 use App\Mcp\Tools\ReportTool;
 use App\Models\CompanyEvent;
+use App\Services\Events\EventSeats;
+use App\Services\Events\EventSummary;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 
 /**
  * The company events, as the dashboard's Events page lists them — an admin every event, anyone else
  * (an agent, a team leader) the events they created: upcoming soonest first, then past newest first. Read-only. How many signed up, never who: the sign-ups are people's details and stay
  * in the admin dashboard.
+ *
+ * With an event_id it opens that one event in full: its days with their seats and sign-ups, whether the venue is pinned,
+ * the video as the provider it is on, and the sign-up questions with their keys, which is what a change to the questions
+ * starts from (the questions are sent back as the whole list the form should have afterwards). Whether an event is over is
+ * the model's own answer (the last day, and its end), not three copies of "its end, or its start".
  */
 abstract class EventsTool extends ReportTool
 {
@@ -22,6 +29,7 @@ abstract class EventsTool extends ReportTool
         return [
             'search' => $schema->string()->max(80)->description('Words in the title or place, to narrow the list.'),
             'when' => $schema->string()->enum(['upcoming', 'past', 'all'])->default('all')->description('Upcoming, past, or all (default).'),
+            'event_id' => $schema->integer()->min(1)->description('Open this one event in full: its days with seats and sign-ups, its video (the provider only), whether the venue is pinned, and its sign-up questions with their keys.'),
         ];
     }
 
@@ -30,6 +38,7 @@ abstract class EventsTool extends ReportTool
         return [
             'search' => ['nullable', 'string', 'max:80'],
             'when' => ['nullable', 'in:upcoming,past,all'],
+            'event_id' => ['nullable', 'integer', 'min:1'],
         ];
     }
 
@@ -37,26 +46,30 @@ abstract class EventsTool extends ReportTool
     {
         $search = trim((string) ($input['search'] ?? ''));
         $when = (string) ($input['when'] ?? 'all');
-        $now = now();
+        $one = isset($input['event_id']) ? (int) $input['event_id'] : null;
 
         $events = CompanyEvent::live()
             ->when($actor->role !== McpRole::Admin, fn ($q) => $q->where('created_by', $actor->user->id))
+            ->when($one !== null, fn ($q) => $q->whereKey($one))
             ->withCount(['registrations', 'livePhotos'])
             ->when($search !== '', fn ($q) => $q->where(fn ($w) => $w->where('title', 'like', "%{$search}%")->orWhere('place', 'like', "%{$search}%")))
             ->get()
             ->filter(fn (CompanyEvent $e) => match ($when) {
-                'upcoming' => ($e->ends_at ?? $e->starts_at)?->greaterThanOrEqualTo($now) ?? false,
-                'past' => ($e->ends_at ?? $e->starts_at)?->lessThan($now) ?? false,
+                'upcoming' => ! $e->isPast(),
+                'past' => $e->isPast(),
                 default => true,
             })
-            ->sortBy(fn (CompanyEvent $e) => [($e->ends_at ?? $e->starts_at)?->lessThan($now) ? 1 : 0, ($e->ends_at ?? $e->starts_at)?->lessThan($now) ? -$e->starts_at?->getTimestamp() : $e->starts_at?->getTimestamp()])
+            ->sortBy(fn (CompanyEvent $e) => [$e->isPast() ? 1 : 0, $e->isPast() ? -$e->starts_at?->getTimestamp() : $e->starts_at?->getTimestamp()])
             ->take(50)
             ->values();
 
+        $taken = $one === null ? [] : EventSeats::takenByDay($events);
+
         return [
             'count' => $events->count(),
-            'events' => $events->map(function (CompanyEvent $e) use ($actor) {
+            'events' => $events->map(function (CompanyEvent $e) use ($actor, $one, $taken) {
                 $tz = $e->timezone ?: 'Asia/Manila';
+                $questions = EventSummary::questions($e);
 
                 return [
                     'id' => $e->id,
@@ -64,15 +77,22 @@ abstract class EventsTool extends ReportTool
                     'place' => $e->place,
                     'starts' => $e->starts_at?->clone()->setTimezone($tz)->format('Y-m-d H:i'),
                     'ends' => $e->ends_at?->clone()->setTimezone($tz)->format('Y-m-d H:i'),
+                    'days' => $e->dayCount(),
                     'shown_on_public_site' => (bool) $e->is_public,
-                    'accepting_registrations' => (bool) $e->registration_open,
+                    'accepting_registrations' => $e->acceptsRegistrations(),
                     'seats' => $e->capacity,
                     'signed_up' => (int) $e->registrations_count,
+                    'video' => EventSummary::video($e),
+                    'sign_up_question_count' => count($questions['questions'] ?? []),
                     'has_cover_photo' => $e->live_photos_count > 0,
                     'public_page' => McpLinks::companyEvent($e->slug),
                     'add_cover_photo' => McpLinks::eventPhotos($actor->role, (int) $e->id),
                     'open_to_edit' => McpLinks::eventEditor($actor->role, (int) $e->id),
-                ];
+                ] + ($one === null ? [] : [
+                    'schedule' => EventSummary::days($e, $taken[$e->id] ?? null),
+                    'venue_pinned' => EventSummary::venuePinned($e),
+                    'sign_up_questions' => $questions,
+                ]);
             })->all(),
             'times' => 'Manila time (each event\'s own timezone). At most 50, upcoming soonest first, then past newest first.',
         ];

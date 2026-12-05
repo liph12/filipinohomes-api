@@ -10,6 +10,9 @@ namespace App\Mcp\Support;
  */
 final class ClientText
 {
+    /** The most times the markup is taken out of one text before what is left of it is cut at its "<". */
+    private const MARKUP_PASSES = 10;
+
     /** @param  string  $writer  who wrote it, as a reader would say it: "a client", "an agent" */
     public static function note(string $writer): string
     {
@@ -38,9 +41,25 @@ final class ClientText
     /**
      * Comments and real tags (`<b>`, `</p>`, `<a href="...">`) taken out, and nothing else: a "<" that is not the start of a
      * tag is what people write ("love it <3", "budget <5M"), and strip_tags() would throw away everything after it.
+     *
+     * One pass is not enough: taking `<b>` out of `<scr<b>ipt>` leaves `<script>`. So it goes on until the text stops
+     * changing, and since that is bounded, whatever is still shaped like the start of a tag after the last pass (a "<" followed
+     * by a letter, "/" or "!") loses its "<": no input ends as a tag.
      */
-    private static function withoutMarkup(string $text): string
+    public static function withoutMarkup(string $text): string
     {
-        return (string) preg_replace(['/<!--.*?-->/s', '/<\/?[a-z][a-z0-9]*(?:\s[^<>]*)?\/?>/i'], '', $text);
+        $patterns = ['/<!--.*?-->/s', '/<\/?[a-z][a-z0-9]*(?:\s[^<>]*)?\/?>/i'];
+
+        for ($pass = 0; $pass < self::MARKUP_PASSES; $pass++) {
+            $next = (string) preg_replace($patterns, '', $text);
+
+            if ($next === $text) {
+                return $text;
+            }
+
+            $text = $next;
+        }
+
+        return (string) preg_replace('/<(?=[a-z\/!])/i', '', (string) preg_replace($patterns, '', $text));
     }
 }

@@ -11,7 +11,7 @@ use Laravel\Mcp\Server\Attributes\Title;
 
 #[Name('my_events')]
 #[Title('My events')]
-#[Description('The company events YOU created (not deleted): id, title, place, start and end (Manila), whether it is shown on the public site and accepting registrations, seats, how many signed up, whether it has its cover photo (with the link to add or change it), and its public page. Upcoming first. Each event\'s id is what a change to it is prepared against. Read-only.')]
+#[Description('The company events YOU created (not deleted): id, title, place, start and end (Manila), how many days it runs, whether it is shown on the public site and accepting registrations, seats, how many signed up, its video (the provider), how many extra sign-up questions it has, whether it has its cover photo (with the link to add or change it), and its public page. Upcoming first (an event is over once its end, or with none the start of its last day, is behind us). Each event\'s id is what a change to it is prepared against. With an event_id it opens that one event in full: each day with its start, seats and sign-ups, whether the venue is pinned and the sign-up questions with their keys. Read-only.')]
 final class MyEvents extends EventsTool
 {
     protected function policy(): McpPolicy
