@@ -125,19 +125,27 @@ final class MagazineLibrary
         foreach ($words as $w) {
             $q->where('text', 'like', self::like($w));
         }
-        $phrase = implode(' ', $words);
+        // The database finds the words anywhere; a page counts only where each one starts a word ("tuna" and "tunas",
+        // not "Fortunately").
+        $starts = fn (string $w): string => '/(?<![\p{L}\p{N}])'.preg_quote($w, '/').'/iu';
+        $phrase = $starts(implode(' ', $words));
         $hits = [];
-        foreach ($q->limit(300)->get(['magazine_id', 'page', 'text']) as $row) {
+        foreach ($q->limit(500)->get(['magazine_id', 'page', 'text']) as $row) {
             $text = (string) $row->text;
-            $lower = mb_strtolower($text);
-            $mentions = array_sum(array_map(fn (string $w) => substr_count($lower, $w), $words));
-            $at = mb_strpos($lower, count($words) > 1 && str_contains($lower, $phrase) ? $phrase : $words[0]);
+            $counts = array_map(fn (string $w) => preg_match_all($starts($w), $text), $words);
+            if (in_array(0, $counts, true)) {
+                continue;
+            }
+            $whole = count($words) > 1 && preg_match($phrase, $text, $m, PREG_OFFSET_CAPTURE) === 1;
+            if (! $whole) {
+                preg_match($starts($words[0]), $text, $m, PREG_OFFSET_CAPTURE);
+            }
             $hits[] = [
                 'magazine_id' => (int) $row->magazine_id,
                 'page' => (int) $row->page,
-                'mentions' => $mentions,
-                'phrase' => count($words) > 1 && str_contains($lower, $phrase),
-                'snippet' => self::snippet($text, $at === false ? 0 : $at),
+                'mentions' => array_sum($counts),
+                'phrase' => $whole,
+                'snippet' => self::snippet($text, isset($m[0][1]) ? mb_strlen(substr($text, 0, $m[0][1])) : 0),
             ];
         }
         usort($hits, fn (array $a, array $b) => [$b['phrase'], $b['mentions'], $a['magazine_id'], $a['page']] <=> [$a['phrase'], $a['mentions'], $b['magazine_id'], $b['page']]);

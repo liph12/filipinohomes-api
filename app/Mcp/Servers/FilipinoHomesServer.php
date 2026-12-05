@@ -73,6 +73,7 @@ use App\Mcp\Tools\TeamLeader\TeamMetricsCatalog;
 use App\Mcp\Tools\TeamLeader\TeamRoster;
 use App\Mcp\Tools\TeamLeader\TeamToday;
 use App\Mcp\Apps\EventCoverApp;
+use App\Mcp\Apps\MagazinesApp;
 use App\Mcp\Tools\Actions\EventCoverFromApp;
 use App\Mcp\Tools\Actions\EventCoverPhoto;
 use App\Mcp\Tools\Actions\EventCoverUploadLink;
@@ -251,9 +252,10 @@ class FilipinoHomesServer extends Server
         FixMyListings::class,
     ];
 
-    /** The "Add cover photo" box Claude shows in the chat (an MCP App; it turns on the server's UI extension). */
+    /** The boxes Claude shows in the chat (MCP Apps; they turn on the server's UI extension): "Add cover photo", and the magazines' covers. */
     protected array $resources = [
         EventCoverApp::class,
+        MagazinesApp::class,
     ];
 
     /** @var list<string>|null */

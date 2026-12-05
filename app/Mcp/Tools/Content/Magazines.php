@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools\Content;
 
+use App\Mcp\Apps\MagazinesApp;
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
@@ -12,17 +13,20 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
 use InvalidArgumentException;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
+use Laravel\Mcp\Server\Attributes\RendersApp;
 use Laravel\Mcp\Server\Attributes\Title;
 
 /**
  * The Filipino Homes magazines: the issues by city, year and words, the pages whose words match (the words inside
  * each PDF, read by MagazineText), one issue's pages with how each begins, and one page's words, each with the link
  * that opens the reader on the website at that page. They are published, so every role is offered the tool, with
- * no switch, through any AI. It only reads (MagazineLibrary).
+ * no switch, through any AI. It only reads (MagazineLibrary). In Claude its answer is also drawn as a box in the chat
+ * (MagazinesApp): the covers with their titles, and the pages found, each opening the reader.
  */
 #[Name('magazines')]
 #[Title('Filipino Homes magazines')]
 #[Description('The Filipino Homes real estate and tourism magazines published on the website: list them (newest first), by city or province and year, or find the ones whose title, description, city or pages mention some words ("Costa Mira", "tuna", "Ayala Land"), with the pages that do, a snippet of each, and the link that opens the reader at that page. magazine_id gives one issue with its pages and how each begins (its contents); with page, that page\'s words, to read or sum up an article. Every issue and page has its link on filipinohomes.com, to share. Read-only.')]
+#[RendersApp(MagazinesApp::class)]
 final class Magazines extends FhTool
 {
     private const LIMIT = 10;

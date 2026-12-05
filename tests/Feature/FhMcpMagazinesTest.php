@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Jobs\ReadMagazineText;
+use App\Mcp\Apps\MagazinesApp;
 use App\Models\Magazine;
 use App\Services\Magazines\MagazineText;
 use Illuminate\Database\Schema\Blueprint;
@@ -14,6 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Symfony\Component\Process\ExecutableFinder;
 use Tests\Concerns\CallsOwnMcpTools;
 use Tests\Concerns\CreatesExecutiveReportTables;
@@ -177,6 +179,40 @@ final class FhMcpMagazinesTest extends TestCase
         $this->assertStringContainsString('not read yet', $this->tool('magazines', ['magazine_id' => $id['gensan'], 'page' => 2], $this->agentKey)['text']);
         $this->assertTrue($this->tool('magazines', ['magazine_id' => 999], $this->agentKey)['is_error']);
         $this->assertTrue($this->tool('magazines', ['page' => 2], $this->agentKey)['is_error']);
+    }
+
+    public function test_claude_shows_the_answer_as_a_box_of_covers_that_only_loads_images_from_our_storage(): void
+    {
+        config(['filesystems.disks.s3.url' => 'https://covers.example.com/', 'filesystems.disks.s3.bucket' => 'fh-bucket', 'filesystems.disks.s3.region' => 'ap-southeast-1']);
+
+        $tool = collect($this->rpc('tools/list', [], $this->agentKey)->json('result.tools'))->firstWhere('name', 'magazines');
+        $this->assertSame('ui://filipinohomes/magazines', $tool['_meta']['ui']['resourceUri']);
+        $this->assertSame(['model', 'app'], $tool['_meta']['ui']['visibility']);
+
+        $page = $this->rpc('resources/read', ['uri' => 'ui://filipinohomes/magazines'], $this->agentKey);
+        $this->assertSame('text/html;profile=mcp-app', $page->json('result.contents.0.mimeType'));
+        // The box's own script, after the library's SDK (which can call tools; the box does not).
+        $mine = Str::after((string) $page->json('result.contents.0.text'), '<script type="module">');
+        $this->assertStringContainsString('onToolResult', $mine);
+        $this->assertStringNotContainsString('callServerTool', $mine, 'It draws the answer and opens links; it calls no tool.');
+        $this->assertStringNotContainsString('innerHTML', $mine, 'Every value goes in as text.');
+
+        $meta = app(MagazinesApp::class)->resolvedAppMeta();
+        $this->assertSame(['https://covers.example.com', 'https://fh-bucket.s3.ap-southeast-1.amazonaws.com'], $meta['csp']['resourceDomains']);
+        $this->assertArrayNotHasKey('connectDomains', $meta['csp'], 'It fetches nothing.');
+        $this->assertArrayNotHasKey('domain', $meta, 'As for the event box: a domain from the API host would not match the connector address.');
+        $this->assertSame(['ttlMs' => 3_600_000, 'cacheScope' => 'public'], app(MagazinesApp::class)->cacheable()?->toArray());
+    }
+
+    public function test_a_word_counts_only_where_it_starts_a_word(): void
+    {
+        $id = $this->issues();
+        DB::table('magazine_pages')->insert(['magazine_id' => $id['davao'], 'page' => 9, 'text' => 'Fortunately the market held, and tunas are landed daily.']);
+
+        $pages = $this->tool('magazines', ['text' => 'tuna'], $this->agentKey)['data']['found_in_pages'];
+
+        $this->assertSame([[$id['davao'], 7], [$id['davao'], 9]], array_map(fn (array $p) => [$p['magazine_id'], $p['page']], $pages), '"tunas" counts, "Fortunately" does not.');
+        $this->assertSame(1, $pages[1]['mentions']);
     }
 
     public function test_calling_it_writes_nothing_but_the_record_of_the_call(): void
