@@ -16,6 +16,10 @@ Schedule::command('ats:expiry-reminders')->dailyAt('00:00')->withoutOverlapping(
 Schedule::command('listings:review-expired-ats')->dailyAt('00:05')->withoutOverlapping();
 Schedule::command('agents:recompute-response-metrics')->hourly()->withoutOverlapping();
 
+// The words inside the magazines, for searching them (MCP magazines tool): any issue not read yet or whose PDF
+// changed. An issue is read right after it is saved too; this catches the ones before that and any that failed.
+Schedule::command('magazines:read-text')->hourlyAt(41)->withoutOverlapping(60);
+
 // Automatic inquiry approver — admin-configured in System Settings (days +
 // optional hour window, Asia/Manila). Gating happens INSIDE the command
 // (InquiryAutoApprovalService::isWindowOpen), not here, so a settings change

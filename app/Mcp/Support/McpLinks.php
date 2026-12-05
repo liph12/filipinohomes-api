@@ -26,6 +26,12 @@ final class McpLinks
         return self::site(rawurlencode($slug));
     }
 
+    /** A magazine's reader on the website, opened at a page of its PDF when one is given. */
+    public static function magazine(string $slug, ?int $page = null): string
+    {
+        return self::site('magazine/'.rawurlencode($slug)).($page !== null && $page > 1 ? '?page='.$page : '');
+    }
+
     /** An agent's public profile (the website reads the id at the end of the slug). */
     public static function agent(string $slug): string
     {

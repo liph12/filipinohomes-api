@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use App\Http\Resources\MagazineResourceCollection;
 use App\Http\Resources\MagazineResource;
+use App\Jobs\ReadMagazineText;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 class MagazineController extends Controller
@@ -140,6 +141,11 @@ class MagazineController extends Controller
             'pdf_file' => $request->pdf_file,
         ]);
 
+        // Its words, for searching the magazines (MagazineText), once the dashboard has its answer.
+        if (! empty($magazine->pdf_file)) {
+            ReadMagazineText::dispatchAfterResponse($magazine->id);
+        }
+
         return new MagazineResource($magazine);
     }
 
@@ -166,6 +172,11 @@ class MagazineController extends Controller
             'cover_photo',
             'pdf_file',
         ]));
+
+        // A new PDF: its words are read again.
+        if ($magazine->wasChanged('pdf_file') && ! empty($magazine->pdf_file)) {
+            ReadMagazineText::dispatchAfterResponse($magazine->id);
+        }
 
         return new MagazineResource($magazine->load('city.province'));
     }

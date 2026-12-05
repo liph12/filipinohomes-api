@@ -205,6 +205,14 @@ abstract class GuideTool extends ReportTool
             'examples' => ['What is the zonal value in Lahug, Cebu City?', 'Zonal value of a 300 sqm lot on Gorordo Avenue, Cebu City, selling for 12 million', 'Zonal values vs asking prices in Banilad, Cebu City'],
         ];
 
+        // Everyone's too: the published magazines and what is in them (magazines).
+        $sections[] = [
+            'title' => 'Magazines',
+            'tools' => ['magazines'],
+            'covers' => ['the Filipino Homes magazines: by city, year or words, newest first, each with its link', 'which issue and page mentions a project, a developer or a place', 'an issue\'s pages with how each begins, and the words of a page to read or sum up'],
+            'examples' => ['What magazines do we have?', 'Do we have a magazine about Cebu?', 'Which issue talks about Costa Mira?', 'Send me the link to the September 2026 issue'],
+        ];
+
         $splits = array_map(fn (string $dim): string => BreakdownService::DIMENSIONS[$dim]['label'] ?? $dim, $policy->dimensions());
 
         return [

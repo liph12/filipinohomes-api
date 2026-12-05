@@ -55,6 +55,7 @@ use App\Mcp\Tools\Agent\MyMetricsCatalog;
 use App\Mcp\Tools\Agent\MyToday;
 use App\Mcp\Tools\Drafts\MyListingDrafts;
 use App\Mcp\Tools\Drafts\SaveListingDraft;
+use App\Mcp\Tools\Content\Magazines;
 use App\Mcp\Tools\Places\ZonalValue;
 use App\Mcp\Tools\TeamLeader\TeamGuide;
 use App\Mcp\Tools\TeamLeader\TeamInbox;
@@ -118,9 +119,10 @@ use ReflectionClass;
  * own form service (CompanyEventWriter) makes it. They cannot delete an event or see who signed up
  * (Tools/Actions, Services/AiActions/EventPreparer).
  *
- * And one for everyone, with no switch: zonal_value, the BIR zonal values from zonalvalue.ph (a city, a barangay, a
- * street or building, a size and its sale taxes, a listing's own), the answers ASA-GPT gives. It is public reference
- * data, not FH's records, and it reads (Tools/Places/ZonalValue).
+ * And two for everyone, with no switch, on what is public: zonal_value, the BIR zonal values from zonalvalue.ph (a
+ * city, a barangay, a street or building, a size and its taxes, a listing's own, a budget, bargains), the answers
+ * ASA-GPT gives (Tools/Places/ZonalValue); and magazines, the published issues and the words on their pages
+ * (Tools/Content/Magazines). Both only read.
  *
  * What is NOT here is the point. There is no tool that publishes, deletes, sends
  * or runs anything, no way to reach the database, a file or a server, and no
@@ -163,6 +165,8 @@ class FilipinoHomesServer extends Server
         FhEvents::class,
         // BIR zonal values (zonalvalue.ph) for every role and any AI: public reference data, no switch.
         ZonalValue::class,
+        // The published magazines and the words on their pages, for every role and any AI: no switch.
+        Magazines::class,
         // Company events for an admin: a new one saved hidden, or a change prepared for the person to confirm; behind the Changes switch (Capability::Actions).
         FhEventPrepare::class,
         // A one-time address for the cover photo of an event that is still hidden, for a photo attached in the chat (Claude's sandbox sends it).
