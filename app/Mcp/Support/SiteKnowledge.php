@@ -341,7 +341,7 @@ final class SiteKnowledge
                 'A chat lead reaches an agent when a listing inquiry is approved, or when a client messages the agent directly.',
                 'A chat lead is answered when a person on the agent\'s side replies in the FH chat (the assistant\'s automatic messages do not count). Calls, texts and WhatsApp cannot be seen. One with no reply after 24 hours counts as never answered.',
                 'Leads that went to an agent who did nothing on FH in the same days are counted on their own ("Leads to agents not on FH").',
-                'Where to see them: Listing Inquiries and Messages (chat leads), Unanswered Inquiries (approved inquiries with no reply), Buyer & Seller Leads (briefs), and the AI Report\'s Leads and inquiries page.',
+                'Where to see them: Listing Inquiries and Messages (chat leads), Unanswered Inquiries (approved inquiries with no reply), Buyer & Seller Leads (briefs), and the AI Report\'s Leads and inquiries page. fh_inquiry_summary gives one day\'s inquiries by office region (what the secretaries and team leaders get by email each morning).',
                 'Only a buyer\'s brief is graded: '.$grades.'.',
             ],
             'pages' => [
@@ -482,6 +482,7 @@ final class SiteKnowledge
                 'On a listing card an admin changes status, visibility and ATS status, or deletes the listing. A deleted listing can be restored.',
                 'Live listings are public and still available. All listings is every listing that is not deleted.',
                 'An agent who tells a client a listing is sold but does not mark it sold shows in the AI Report as "Said sold, still listed".',
+                'Listing quality: fh_listing_quality (the "'.Capability::Records->title().'" switch) says which live listings fall short on photos, description, map pin, city, area, price, amenities, Authority to Sell, audit and title (including a title or description another listing also has), and which are not in search and why. With no argument it counts how many fail each check, for the company, an office region, a team or one agent, and names the agents with the most to fix; with check it lists the listings that fail one; with listing_id it opens one with every check and what to do about it. Live means public, with an active property and an active agent. The checks the Needs Improvement page also makes are counted as that page counts them, and every answer links to it: that is where an AI-suggested title or description is asked for. It gives counts, ids, names and lengths: no photo address, contact detail or description text.',
             ],
             'pages' => [
                 ['Create Listing', '/admin/create-listing', 'make or edit a listing'],
@@ -499,6 +500,7 @@ final class SiteKnowledge
                 ['Find a listing by its name.', 'fh_find'],
                 ['Open listing 12345 in full: its audit, Authority to Sell and how many inquiries wait.', 'fh_listings'],
                 ['Which listings were viewed the most in the last 30 days?', 'fh_listings'],
+                ['Which listings need more photos, a longer description or a better title?', 'fh_listing_quality'],
             ],
             'see_also' => ['audit', 'agents'],
         ];

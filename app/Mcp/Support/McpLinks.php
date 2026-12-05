@@ -64,6 +64,17 @@ final class McpLinks
         return self::portal($role, 'create-listing?edit='.$listingId);
     }
 
+    /**
+     * The Needs Improvement page: the listings that fall short on quality or SEO, with an AI-suggested title and description. An admin has it
+     * as a tile of the Listings hub; an agent, and a team leader for the team, in the agent portal.
+     */
+    public static function needsImprovement(McpRole $role, bool $team = false): string
+    {
+        return $role === McpRole::Admin
+            ? self::portal($role, 'listings-projects/needs-improvement')
+            : self::portal($role, 'listing-improvements?scope='.($team ? 'team' : 'mine'));
+    }
+
     /** An agent's page on the admin's website (a team leader has it for the members of their team). */
     public static function agentPage(McpRole $role, int $agentId): string
     {

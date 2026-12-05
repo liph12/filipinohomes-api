@@ -63,15 +63,10 @@ Schedule::command('reports:send-birthdays')
     ->timezone('Asia/Manila')
     ->withoutOverlapping();
 
-// Daily listing-inquiry report — at midnight in Manila, as soon as the day is done: that day's inquiries on the
-// listings of the agents a person looks after, to each secretary (the agents of their office region) and each
-// team leader (their team's members). The command reports "yesterday", which at 00:00 is the day that just
-// ended. Nobody is written to about a day with nothing in it, and nobody twice for the same day.
-// `php artisan reports:send-inquiry-digest --dry-run` prints who would get what and sends nothing.
-Schedule::command('reports:send-inquiry-digest')
-    ->dailyAt('00:00')
-    ->timezone('Asia/Manila')
-    ->withoutOverlapping();
+// `reports:send-inquiry-digest` (InquiryDigestService: yesterday's inquiries to each secretary and team leader) is not
+// scheduled: the daily inquiry summary below, `reports:send-inquiry-summaries`, counts the same inquiries, reaches the same
+// people and is the one that is sent, with an off switch and a test mode. The digest command stays for running by hand
+// (`php artisan reports:send-inquiry-digest --dry-run` prints who would get what and sends nothing).
 
 // Daily Website Analytics (GA4) email — recipients + send time are admin-
 // configured (settings KV, Website Analytics dashboard); sendTime() falls
@@ -81,6 +76,27 @@ Schedule::command('reports:send-website-analytics')
     ->dailyAt(\App\Services\Reports\WebsiteAnalyticsReportService::sendTime())
     ->timezone('Asia/Manila')
     ->withoutOverlapping();
+
+// Daily inquiry summary — yesterday's listing inquiries, one email to each office region's secretaries (and the extra
+// addresses an admin added) and one to each team leader for their team. The Manila time is admin-set (System Settings); sendTime() falls back to 07:00 and never
+// throws, since this file runs on every artisan invocation. The command itself does nothing while the setting is off,
+// and what may leave the server is DIGEST_SEND_MODE (off by default). A live send is claimed in the shared database, so two
+// scheduler hosts never send it twice.
+Schedule::command('reports:send-inquiry-summaries')
+    ->dailyAt(\App\Services\Reports\Digest\InquirySummarySettings::sendTime())
+    ->timezone('Asia/Manila')
+    ->withoutOverlapping();
+
+// Admins' morning brief — what is waiting, what is not running, yesterday's inquiries by office region; one email to each admin.
+// The Manila time is admin-set (System Settings), as for the summary above; the command does nothing while it is off.
+Schedule::command('reports:send-morning-brief')
+    ->dailyAt(\App\Services\Reports\Digest\MorningBriefSettings::sendTime())
+    ->timezone('Asia/Manila')
+    ->withoutOverlapping();
+
+// Urgent alerts — the queue has stopped, or email is running on its second account: one email to the admins, not again for
+// six hours. Does nothing while "Urgent alerts" is off in System Settings.
+Schedule::command('alerts:check')->everyTenMinutes()->withoutOverlapping(10);
 
 // Executive Report — agent replies saying a listing is already sold / rented /
 // taken, read once into listing_sold_claims so the report never reads message

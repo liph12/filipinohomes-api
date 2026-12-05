@@ -2,11 +2,13 @@
 
 namespace App\Mcp\Servers;
 
+use App\Mcp\Prompts\Admin\ListingQualityReview;
 use App\Mcp\Prompts\Admin\MorningCheck;
 use App\Mcp\Prompts\Admin\QuietAgentsReview;
 use App\Mcp\Prompts\Admin\SellerLeadReview;
 use App\Mcp\Prompts\Admin\WeeklyOwnerReport;
 use App\Mcp\Prompts\Agent\FindForAClient;
+use App\Mcp\Prompts\Agent\FixMyListings;
 use App\Mcp\Prompts\Agent\NewListingFromFlyer;
 use App\Mcp\Prompts\Agent\ReplyToMyInquiries;
 use App\Mcp\Support\McpInstructions;
@@ -29,7 +31,9 @@ use App\Mcp\Tools\Admin\FhEvents;
 use App\Mcp\Tools\Admin\FhFind;
 use App\Mcp\Tools\Admin\FhGuide;
 use App\Mcp\Tools\Admin\FhInquiries;
+use App\Mcp\Tools\Admin\FhInquirySummary;
 use App\Mcp\Tools\Admin\FhLeads;
+use App\Mcp\Tools\Admin\FhListingQuality;
 use App\Mcp\Tools\Admin\FhListings;
 use App\Mcp\Tools\Admin\FhLookup;
 use App\Mcp\Tools\Admin\FhMetric;
@@ -45,6 +49,7 @@ use App\Mcp\Tools\Agent\MyFindListings;
 use App\Mcp\Tools\Agent\MyGuide;
 use App\Mcp\Tools\Agent\MyInbox;
 use App\Mcp\Tools\Agent\MyLeads;
+use App\Mcp\Tools\Agent\MyListingQuality;
 use App\Mcp\Tools\Agent\MyListings;
 use App\Mcp\Tools\Agent\MyLookup;
 use App\Mcp\Tools\Agent\MyMarketPrices;
@@ -59,6 +64,7 @@ use App\Mcp\Tools\Content\Magazines;
 use App\Mcp\Tools\Places\ZonalValue;
 use App\Mcp\Tools\TeamLeader\TeamGuide;
 use App\Mcp\Tools\TeamLeader\TeamInbox;
+use App\Mcp\Tools\TeamLeader\TeamListingQuality;
 use App\Mcp\Tools\TeamLeader\TeamListings;
 use App\Mcp\Tools\TeamLeader\TeamMetric;
 use App\Mcp\Tools\TeamLeader\TeamMetricBreakdown;
@@ -94,10 +100,11 @@ use ReflectionClass;
  * only while that switch lets the person's role in (CapabilitySwitch), and they are off until someone turns it on.
  * They only read, every link is built by McpLinks, and none gives a contact detail, a photo or an avatar.
  *
- * Five more are opened by the "Leads and inquiries" switch (Capability::Records): fh_leads (buyer and seller leads),
+ * Six more are opened by the "Leads and inquiries" switch (Capability::Records): fh_leads (buyer and seller leads),
  * fh_agents (agents' status and activity), fh_inquiries (the inquiry queues, and one thread), fh_listings (one
- * listing in full, and the most viewed and most inquired) and fh_activity (who did what: System Logs, without the mail
- * rows, IP addresses or field values). They read the records themselves, so they are held to the
+ * listing in full, and the most viewed and most inquired), fh_activity (who did what: System Logs, without the mail
+ * rows, IP addresses or field values) and fh_inquiry_summary (one day's inquiries by office region, as the secretaries'
+ * morning email says them). They read the records themselves, so they are held to the
  * hardest rules: no contact detail is ever selected (a contact block says what is on file), what a client or an agent
  * wrote comes boxed as data (ClientText), a thread is read without being marked read, and the Listing and Property
  * models, which write when they are read, are not used.
@@ -162,6 +169,8 @@ class FilipinoHomesServer extends Server
         FhInquiries::class,
         // Who did what on the website (System Logs, without email rows, IP addresses or field values); behind the Leads and inquiries switch (Capability::Records).
         FhActivity::class,
+        // One day's inquiries by office region: the secretaries' morning email, asked for any day; behind the Leads and inquiries switch (Capability::Records).
+        FhInquirySummary::class,
         FhEvents::class,
         // BIR zonal values (zonalvalue.ph) for every role and any AI: public reference data, no switch.
         ZonalValue::class,
@@ -208,6 +217,10 @@ class FilipinoHomesServer extends Server
         MyLeads::class,
         MyToday::class,
         TeamToday::class,
+        // Listing quality and SEO checks (read-only): the company's, an agent's own and a team's; behind the "Leads and inquiries" switch (Capability::Records), Claude only.
+        FhListingQuality::class,
+        MyListingQuality::class,
+        TeamListingQuality::class,
         // Behind the "Changes" switch (Capability::Actions): prepared for a person to confirm on the website, or (a reply) sent by the agent.
         FhActions::class,
         MyActions::class,
@@ -234,6 +247,8 @@ class FilipinoHomesServer extends Server
         ReplyToMyInquiries::class,
         FindForAClient::class,
         NewListingFromFlyer::class,
+        ListingQualityReview::class,
+        FixMyListings::class,
     ];
 
     /** The "Add cover photo" box Claude shows in the chat (an MCP App; it turns on the server's UI extension). */

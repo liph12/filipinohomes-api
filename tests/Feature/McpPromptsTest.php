@@ -140,16 +140,16 @@ class McpPromptsTest extends TestCase
         }
     }
 
-    public function test_leads_and_inquiries_adds_the_two_reviews_for_an_admin_and_two_for_agents_when_it_is_everyone(): void
+    public function test_leads_and_inquiries_adds_the_reviews_for_an_admin_and_three_for_agents_when_it_is_everyone(): void
     {
         $this->switches(records: 'admins');
-        $this->assertSame(['quiet_agents_review', 'seller_lead_review', 'weekly_owner_report'], $this->prompts('admin'));
+        $this->assertSame(['listing_quality_review', 'quiet_agents_review', 'seller_lead_review', 'weekly_owner_report'], $this->prompts('admin'));
         $this->assertSame([], $this->prompts('agent'), 'admins only: an agent is not offered the inbox yet');
 
         $this->switches(records: 'on');
-        $this->assertSame(['quiet_agents_review', 'seller_lead_review', 'weekly_owner_report'], $this->prompts('admin'));
-        $this->assertSame(['find_for_a_client', 'reply_to_my_inquiries'], $this->prompts('agent'));
-        $this->assertSame(['find_for_a_client', 'reply_to_my_inquiries'], $this->prompts('leader'));
+        $this->assertSame(['listing_quality_review', 'quiet_agents_review', 'seller_lead_review', 'weekly_owner_report'], $this->prompts('admin'));
+        $this->assertSame(['find_for_a_client', 'fix_my_listings', 'reply_to_my_inquiries'], $this->prompts('agent'));
+        $this->assertSame(['find_for_a_client', 'fix_my_listings', 'reply_to_my_inquiries'], $this->prompts('leader'));
     }
 
     public function test_a_listing_from_a_flyer_follows_the_prepared_listings_switch(): void
@@ -262,6 +262,41 @@ class McpPromptsTest extends TestCase
         $this->switches(records: 'on');
 
         $this->assertStringContainsString('my_market_prices', (string) $this->prompt('agent', 'find_for_a_client', ['client' => 'a house']));
+    }
+
+    public function test_the_listing_quality_prompts_follow_the_switch_name_their_own_tool_and_ask_for_nothing_that_changes_data(): void
+    {
+        $this->switches();
+        $this->assertNull($this->prompt('admin', 'listing_quality_review'), 'the switch for the records is off');
+        $this->assertNull($this->prompt('agent', 'fix_my_listings'));
+
+        $this->switches(records: 'on');
+
+        $admin = (string) $this->prompt('admin', 'listing_quality_review');
+        $this->assertStringContainsString('fh_listing_quality', $admin);
+        $this->assertStringContainsString('for the whole company', $admin);
+        $this->assertStringContainsString('Do not change anything', $admin);
+        $this->assertStringNotContainsString('my_listing_quality', $admin);
+
+        // What the person types is their own words, one clean line cut to a length.
+        $where = (string) $this->prompt('admin', 'listing_quality_review', ['where' => "the Cebu\u{200B} office <b>region</b>\n\n".str_repeat('x', 900)]);
+        $this->assertStringContainsString('this part of the company: the Cebu office region', $where);
+        $this->assertStringNotContainsString("\u{200B}", $where);
+        $this->assertStringNotContainsString('<b>', $where);
+        $this->assertLessThan(2200, mb_strlen($where));
+
+        foreach (['agent', 'leader'] as $who) {
+            $text = (string) $this->prompt($who, 'fix_my_listings');
+            $this->assertStringContainsString('my_listing_quality', $text, $who);
+            $this->assertStringNotContainsString('team_listing_quality', $text, $who);
+            $this->assertStringNotContainsString('fh_listing_quality', $text, $who);
+            $this->assertStringContainsString('Do not change anything', $text, $who);
+            $this->assertStringContainsString('never invent a price', $text, $who);
+        }
+
+        // An agent's prompt is not an admin's, and the other way round.
+        $this->assertNull($this->prompt('agent', 'listing_quality_review'));
+        $this->assertNull($this->prompt('admin', 'fix_my_listings'));
     }
 
     // ── Everything a prompt names is real, and is offered to whoever is offered the prompt ──

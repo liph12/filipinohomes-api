@@ -1015,7 +1015,7 @@ class FhMcpTest extends TestCase
         $forbidden = '/(->save\(|->saveQuietly|->update\(|->updateQuietly|->delete\(|->insert|->create\(|->forceDelete|->forceFill|->fill\(|->touch\(|->(?:firstOrCreate|createOrFirst|updateOrCreate|updateOrInsert|createMany|saveMany|forceCreate)\(|->truncate|->upsert|->increment|->decrement|->restore\(|->sync\(|->attach\(|->detach\(|::(?:create|forceCreate|insert|insertOrIgnore|update|upsert|destroy|truncate|firstOrCreate|updateOrCreate)\(|Cache::(?:put|forever|add|increment|decrement|flush|set|many|putMany|remember|rememberForever|lock)|Schema::(?:create|drop|table)|Artisan::|Process::|Http::|Mail::|Notification::|Storage::|Queue::|(?<![A-Za-z])Event::|Bus::|dispatch\(|\\b(?:event|mail)\\(|\\bListing::|\\bProperty::|(?:\\\\|\\b)Models\\\\(?:Listing|Property)\\b|DB::(?:statement|unprepared|insert|update|delete|affectingStatement)|unprepared)/';
         $scanned = 0;
 
-        foreach (['McpLeads', 'McpAgents', 'McpInquiries', 'McpListings', 'McpListingSearch', 'McpMyLeads', 'McpMyToday'] as $directory) {
+        foreach (['McpLeads', 'McpAgents', 'McpInquiries', 'McpListings', 'McpListingSearch', 'McpMyLeads', 'McpMyToday', 'McpListingQuality'] as $directory) {
             foreach ((new Finder)->files()->in(app_path('Services/'.$directory))->name('*.php') as $file) {
                 $scanned++;
                 $this->assertDoesNotMatchRegularExpression($forbidden, $file->getContents(), $directory.'/'.$file->getFilename().' writes, or reads through a model whose reading writes');
@@ -1059,7 +1059,7 @@ class FhMcpTest extends TestCase
     {
         $tools = (new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'];
 
-        $this->assertCount(57, $tools);
+        $this->assertCount(61, $tools);
 
         foreach ($tools as $class) {
             $this->assertTrue(is_subclass_of($class, McpTool::class), "{$class} does not run through McpTool, so it would skip the checks every tool gets");

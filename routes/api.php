@@ -1359,6 +1359,18 @@ Route::middleware('strip.tags')->group(function () {
                 Route::put('/admin/analytics/report-settings', [AnalyticsController::class, 'updateReportSettings']);
                 Route::post('/admin/analytics/report-test', [AnalyticsController::class, 'sendTestReport'])
                     ->middleware('throttle:3,1'); // GA + Claude + SMTP per click
+                // Daily inquiry summary to each office region's secretaries and each team leader: settings, and a sample to the calling admin.
+                Route::get('/admin/inquiry-summary/settings', [\App\Http\Controllers\Admin\InquirySummaryController::class, 'show']);
+                Route::put('/admin/inquiry-summary/settings', [\App\Http\Controllers\Admin\InquirySummaryController::class, 'update'])
+                    ->middleware('throttle:20,1');
+                Route::post('/admin/inquiry-summary/test', [\App\Http\Controllers\Admin\InquirySummaryController::class, 'test'])
+                    ->middleware('throttle:3,1');
+                // The admins' morning email and urgent alerts: settings, and a sample to the calling admin.
+                Route::get('/admin/morning-brief/settings', [\App\Http\Controllers\Admin\MorningBriefController::class, 'show']);
+                Route::put('/admin/morning-brief/settings', [\App\Http\Controllers\Admin\MorningBriefController::class, 'update'])
+                    ->middleware('throttle:20,1');
+                Route::post('/admin/morning-brief/test', [\App\Http\Controllers\Admin\MorningBriefController::class, 'test'])
+                    ->middleware('throttle:3,1');
                 // FH Analytics Assistant (Claude tool loop over GA/GSC).
                 Route::post('/admin/analytics/chat', [AnalyticsController::class, 'chat'])
                     ->middleware('throttle:20,1');

@@ -53,7 +53,7 @@ enum Capability: string
     {
         return match ($this) {
             self::More => 'How the website works, finding an agent, listing, team or event by name, a one-call morning check, and how the website is doing (maintenance, outgoing messages, the queue, the AI switches). Every answer links to the page on the website.',
-            self::Records => 'Buyer and seller leads, agents\' status, inquiries and listings, each with a link to the record, who did what on the website (the activity log, without emails or IP addresses), and an agent\'s own inbox, leads and listings. Contact details stay hidden. Claude only: another AI is not offered it.',
+            self::Records => 'Buyer and seller leads, agents\' status, inquiries and listings, each with a link to the record, who did what on the website (the activity log, without emails or IP addresses), one day\'s inquiries by office region, an agent\'s own inbox, leads and listings, and listing quality and SEO checks (photos, description, pin, price, Authority to Sell, title; which listings fall short, and what to fix). Contact details stay hidden. Claude only: another AI is not offered it.',
             self::Actions => 'Preparing a change that the person confirms on the website: an agent\'s status, an event, inquiries to accept or reject, an agent\'s reactivation request, a listing\'s status, visibility or price; and a reply to an inquiry that the agent sends themselves. Nothing changes until they do. The ones that work from a list also need Leads and inquiries. Claude only.',
         };
     }
@@ -68,10 +68,12 @@ enum Capability: string
         return match ($this) {
             self::More => ['fh_site_guide', 'fh_find', 'fh_today', 'fh_system_status'],
             self::Records => [
-                'fh_leads', 'fh_agents', 'fh_inquiries', 'fh_listings', 'fh_activity',
+                'fh_leads', 'fh_agents', 'fh_inquiries', 'fh_listings', 'fh_activity', 'fh_inquiry_summary',
                 // An agent's own, and a team leader's team (Everyone opens them to agents and team leaders).
                 'my_today', 'my_inbox', 'my_leads', 'my_listings', 'my_find_listings', 'my_market_prices',
                 'team_today', 'team_inbox', 'team_listings',
+                // Listing quality and SEO checks, read-only: the company's, and an agent's own and a team leader's team's.
+                'fh_listing_quality', 'my_listing_quality', 'team_listing_quality',
             ],
             // What is prepared for a person to confirm on the website (an agent's status, an event), and a reply the agent sends
             // from the inquiry's own message box.

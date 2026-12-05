@@ -97,6 +97,7 @@ final class AgentKnowledge
         'my_inbox' => ['agent', 'what needs a reply, what is unread, and one thread'],
         'my_leads' => ['agent', 'your leads, the hottest first, and one lead in full'],
         'my_listings' => ['agent', 'your listings that need attention, audit notes and Authority to Sell days left'],
+        'my_listing_quality' => ['agent', 'what to fix on your listings (photos, description, map pin, price, Authority to Sell, title), and one listing in full'],
         'my_find_listings' => ['agent', 'live listings that fit a client, to forward'],
         'my_market_prices' => ['agent', 'the price and the price per square meter for a place and type'],
         'my_today' => ['agent', 'your day in one answer'],
@@ -107,6 +108,7 @@ final class AgentKnowledge
         'team_metric_records' => ['team', 'the records behind your team\'s number'],
         'team_inbox' => ['team', 'your team\'s inquiries waiting for approval or for a reply'],
         'team_listings' => ['team', 'your team\'s listings that need attention'],
+        'team_listing_quality' => ['team', 'what to fix on your team\'s listings, by member'],
         'team_today' => ['team', 'your team\'s day in one answer'],
     ];
 
@@ -371,6 +373,7 @@ final class AgentKnowledge
                 'A prepared listing from Claude is not a listing. It waits on My Listings and on the AI page; open it, add the photos, the ATS file and the map pin, and press Create.',
                 $leader ? 'The listings of your team are on Team Listings and Audit Team Listings (see team).' : null,
                 self::line('my_listings', 'my_listings lists your listings that need attention: flagged, awaiting re-audit, or with the ATS about to expire.'),
+                self::line('my_listing_quality', 'my_listing_quality says what to fix on your live listings: fewer than 5 photos, no main photo, a short description, a map pin that is missing or wrong, no city, no area, a price the website does not accept, no amenities, an ATS that is missing, expired or ending, and a title outside 5 to 18 words, in capitals, with an exclamation mark, that does not name the place or start with its category phrase, or that is the same as another of your listings (a description another listing has fails too). It lists the listings that fail one check, or opens one with every check and the step of the listing form that fixes it, and links to the Improve My Listings page, where an AI-suggested title or description is asked for.'),
             ],
             'pages' => [
                 ['Create Listing', '/agent/create-listing', 'make or edit a listing'],
@@ -385,6 +388,7 @@ final class AgentKnowledge
                 ['Which of my Authorities to Sell expire in the next 30 days?', 'my_metric_records', 'ats.expiring_30d'],
                 ['Which of my listings did I say were sold but never marked?', 'my_metric_records', 'claims.sold_unmarked'],
                 ['Which of my listings need attention?', 'my_listings'],
+                ['What should I fix on my listings: photos, description, title?', 'my_listing_quality'],
                 ['Show my prepared listings.', 'my_listing_drafts'],
             ],
             'see_also' => ['inquiries', 'resources'],
@@ -659,6 +663,7 @@ final class AgentKnowledge
                 'An agent can be on more than one team. The reports count that agent only for the team with the lowest id. If you lead more than one team, say which team a number is for.',
                 self::line('team_roster', 'team_roster lists the teams you lead and who is in each, with the ids the team numbers take.'),
                 self::line('team_inbox', 'team_inbox lists your team\'s inquiries waiting for approval and for a reply.'),
+                self::line('team_listing_quality', 'team_listing_quality says what to fix on your team\'s live listings (photos, description, map pin, price, Authority to Sell, title), how many failed checks each member has, and which listings fail one check. Every answer links to the Team Improvements page.'),
             ],
             'pages' => [
                 ['Team Activity', '/agent/team-activity', 'the hub: team inquiries, listings audit, members'],
@@ -675,6 +680,7 @@ final class AgentKnowledge
                 ['Which of my members went quiet this month?', 'team_metric_records', 'agents.gone_quiet'],
                 ['Which of my team\'s listings are flagged, by member?', 'team_metric_breakdown', 'audit.flagged', 'agent'],
                 ['What does my team\'s day look like?', 'team_today'],
+                ['Which of my team\'s listings need better photos or titles, by member?', 'team_listing_quality'],
             ],
             'see_also' => ['inquiries', 'numbers'],
         ];
