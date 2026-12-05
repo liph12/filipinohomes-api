@@ -55,6 +55,7 @@ use App\Mcp\Tools\Agent\MyMetricsCatalog;
 use App\Mcp\Tools\Agent\MyToday;
 use App\Mcp\Tools\Drafts\MyListingDrafts;
 use App\Mcp\Tools\Drafts\SaveListingDraft;
+use App\Mcp\Tools\Places\ZonalValue;
 use App\Mcp\Tools\TeamLeader\TeamGuide;
 use App\Mcp\Tools\TeamLeader\TeamInbox;
 use App\Mcp\Tools\TeamLeader\TeamListings;
@@ -117,6 +118,10 @@ use ReflectionClass;
  * own form service (CompanyEventWriter) makes it. They cannot delete an event or see who signed up
  * (Tools/Actions, Services/AiActions/EventPreparer).
  *
+ * And one for everyone, with no switch: zonal_value, the BIR zonal values from zonalvalue.ph (a city, a barangay, a
+ * street or building, a size and its sale taxes, a listing's own), the answers ASA-GPT gives. It is public reference
+ * data, not FH's records, and it reads (Tools/Places/ZonalValue).
+ *
  * What is NOT here is the point. There is no tool that publishes, deletes, sends
  * or runs anything, no way to reach the database, a file or a server, and no
  * generic "run this" tool to add one through. A request to delete the tables has
@@ -156,6 +161,8 @@ class FilipinoHomesServer extends Server
         // Who did what on the website (System Logs, without email rows, IP addresses or field values); behind the Leads and inquiries switch (Capability::Records).
         FhActivity::class,
         FhEvents::class,
+        // BIR zonal values (zonalvalue.ph) for every role and any AI: public reference data, no switch.
+        ZonalValue::class,
         // Company events for an admin: a new one saved hidden, or a change prepared for the person to confirm; behind the Changes switch (Capability::Actions).
         FhEventPrepare::class,
         // A one-time address for the cover photo of an event that is still hidden, for a photo attached in the chat (Claude's sandbox sends it).

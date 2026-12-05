@@ -54,9 +54,9 @@ class FhMcpTest extends TestCase
 
     private const ENDPOINT = '/mcp/filipinohomes';
 
-    private const ADMIN_TOOLS = ['fh_ai_visibility', 'fh_clients', 'fh_events', 'fh_guide', 'fh_lookup', 'fh_metric', 'fh_metric_breakdown', 'fh_metric_records', 'fh_metrics_catalog', 'fh_traffic'];
+    private const ADMIN_TOOLS = ['fh_ai_visibility', 'fh_clients', 'fh_events', 'fh_guide', 'fh_lookup', 'fh_metric', 'fh_metric_breakdown', 'fh_metric_records', 'fh_metrics_catalog', 'fh_traffic', 'zonal_value'];
 
-    private const AGENT_TOOLS = ['my_events', 'my_guide', 'my_lookup', 'my_metric', 'my_metric_breakdown', 'my_metric_records', 'my_metrics_catalog'];
+    private const AGENT_TOOLS = ['my_events', 'my_guide', 'my_lookup', 'my_metric', 'my_metric_breakdown', 'my_metric_records', 'my_metrics_catalog', 'zonal_value'];
 
     private const TEAM_TOOLS = ['team_guide', 'team_metric', 'team_metric_breakdown', 'team_metric_records', 'team_metrics_catalog', 'team_roster'];
 
@@ -395,8 +395,8 @@ class FhMcpTest extends TestCase
             ->assertOk()
             ->assertJsonPath('result.serverInfo.name', 'Filipino Homes');
 
-        // It can see what exists (all twenty-two read-only ones; the tools that prepare changes are off), to add the connector...
-        $everything = [...self::ADMIN_TOOLS, ...self::AGENT_TOOLS, ...self::TEAM_TOOLS];
+        // It can see what exists (all twenty-three read-only ones, zonal_value once; the tools that prepare changes are off), to add the connector...
+        $everything = array_values(array_unique([...self::ADMIN_TOOLS, ...self::AGENT_TOOLS, ...self::TEAM_TOOLS]));
         sort($everything);
         $this->assertSame($everything, collect($this->rpc('tools/list')->assertOk()->json('result.tools'))->pluck('name')->sort()->values()->all());
 
@@ -752,7 +752,11 @@ class FhMcpTest extends TestCase
         $this->assertNotContains('Teams', $agentTitles);
         $this->assertStringNotContainsString('fh_', $agent['text']);
         foreach ($agent['data']['sections'] as $section) {
-            $this->assertSame($section['title'] === 'Your events' ? ['my_events'] : ['my_metric', 'my_metric_breakdown', 'my_metric_records'], $section['tools']);
+            $this->assertSame(match ($section['title']) {
+                'Your events' => ['my_events'],
+                'BIR zonal values' => ['zonal_value'],
+                default => ['my_metric', 'my_metric_breakdown', 'my_metric_records'],
+            }, $section['tools']);
         }
 
         // Neither can open the other's.
@@ -1054,7 +1058,7 @@ class FhMcpTest extends TestCase
     {
         $tools = (new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'];
 
-        $this->assertCount(55, $tools);
+        $this->assertCount(56, $tools);
 
         foreach ($tools as $class) {
             $this->assertTrue(is_subclass_of($class, McpTool::class), "{$class} does not run through McpTool, so it would skip the checks every tool gets");

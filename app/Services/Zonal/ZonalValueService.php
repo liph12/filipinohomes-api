@@ -145,8 +145,9 @@ final class ZonalValueService
                 $candidates[] = $provinceIndex[$k];
             }
         }
-        if (($match = self::match($provinceIndex, $provinceKey)) !== null) {
-            $candidates[] = $match;
+        $named = self::match($provinceIndex, $provinceKey);
+        if ($named !== null) {
+            $candidates[] = $named;
         }
         if ($candidates === []) {
             // No usable province: the city is accepted when exactly one province has it.
@@ -160,7 +161,19 @@ final class ZonalValueService
             }
         }
 
-        foreach (array_unique($candidates) as $prov) {
+        // The name exactly beats a looser match: "Quezon City" is NCR's QUEZON CITY, not the town of
+        // Quezon in Quezon province, which the city-as-province rule above also catches. Without a
+        // province we know, the one province that has the name exactly is it.
+        $candidates = array_values(array_unique($candidates));
+        $exact = fn (string $prov): bool => isset(self::index($byProvince[$prov])[$cityKey]);
+        $hits = array_values(array_filter($candidates, $exact));
+        if ($hits === [] && $named === null) {
+            $elsewhere = array_values(array_filter(array_map('strval', array_keys($byProvince)), $exact));
+            $hits = count($elsewhere) === 1 ? $elsewhere : [];
+        }
+        $candidates = array_values(array_unique([...$hits, ...$candidates]));
+
+        foreach ($candidates as $prov) {
             $cityName = self::match(self::index($byProvince[$prov]), $cityKey);
             if ($cityName === null) {
                 continue;
@@ -356,7 +369,7 @@ final class ZonalValueService
     }
 
     /** Short names the BIR tables write in capitals that stay capitals (src/lib/zonal.ts ZONAL_ACRONYMS). */
-    private const ACRONYMS = ['IT', 'BGC', 'SM', 'BPI', 'BDO', 'CBP', 'BIR', 'NHA', 'GSIS', 'SSS', 'DBP', 'PNB', 'PLDT', 'MRT', 'LRT', 'EDSA', 'UP', 'AFP', 'PNP', 'II', 'III', 'IV'];
+    private const ACRONYMS = ['NCR', 'IT', 'BGC', 'SM', 'BPI', 'BDO', 'CBP', 'BIR', 'NHA', 'GSIS', 'SSS', 'DBP', 'PNB', 'PLDT', 'MRT', 'LRT', 'EDSA', 'UP', 'AFP', 'PNP', 'II', 'III', 'IV'];
 
     /** "LAPU-LAPU CITY" → "Lapu-Lapu City", "CENTRAL (POB.)" → "Central (Pob.)", "IT PARK" → "IT Park" (src/lib/zonal.ts zonalTitle). */
     public static function title(string $name): string

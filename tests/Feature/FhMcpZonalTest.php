@@ -1,0 +1,268 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Services\OpenAI\PriceCommandService;
+use App\Services\OpenAI\ZonalCommandService;
+use App\Services\Zonal\ZonalValueService;
+use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\RateLimiter;
+use Mockery\MockInterface;
+use Tests\Concerns\CallsOwnMcpTools;
+use Tests\Concerns\CreatesExecutiveReportTables;
+use Tests\TestCase;
+
+/**
+ * zonal_value on FH's MCP server: the BIR zonal values ASA-GPT answers with (zonalvalue.ph), for every role, with
+ * no switch. A place's records, a size valued at its rate with the sale taxes, a listing's own, and the mistakes
+ * told plainly; it writes nothing but the call's record.
+ */
+final class FhMcpZonalTest extends TestCase
+{
+    use CallsOwnMcpTools;
+    use CreatesExecutiveReportTables;
+
+    /** @var array<string, int> */
+    private array $id = [];
+
+    private string $adminKey;
+
+    private string $agentKey;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Cache::flush();
+        RateLimiter::clear('x');
+
+        Carbon::setTestNow(Carbon::parse('2026-11-10 14:00', 'Asia/Manila')->utc());
+        $this->createExecutiveReportTables();
+        foreach (['2026_11_24_000001_create_mcp_keys_and_calls_tables.php', '2026_11_24_000002_add_who_to_mcp_keys_table.php', '2026_11_24_000003_let_mcp_keys_be_permanent.php'] as $file) {
+            (require database_path('migrations/'.$file))->up();
+        }
+        $this->id = $this->seedExecutiveScenario();
+        $this->id['admin'] = $this->makeUser(self::ADMIN, ['name' => 'The Boss', 'email' => 'boss@example.com']);
+
+        $this->adminKey = $this->keyFor($this->id['admin']);
+        $this->agentKey = $this->keyFor($this->id['u3']);
+
+        config(['services.zonal.key' => 'zvp_test_key', 'services.zonal.base_url' => 'https://zonal.test/api']);
+        $this->fakePartner();
+        // Our own places (a name the BIR tables do not have, and the asking-price comparison) are ASA's tests', and read
+        // tables this fixture does not build: here none matches.
+        $this->mock(PriceCommandService::class, fn (MockInterface $mock) => $mock->shouldReceive('resolvePlace')->andReturn(null));
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    private static function row(string $barangay, string $street, string $code, float $value, ?string $vicinity = null, string $city = 'CEBU CITY'): array
+    {
+        return ['province' => 'CEBU', 'city_municipality' => $city, 'barangay' => $barangay, 'street_location' => $street, 'vicinity' => $vicinity, 'classification_code' => $code, 'value_per_sqm' => number_format($value, 2, '.', '')];
+    }
+
+    /** The partner API: the name index (with the two Quezons), Cebu City's and Quezon City's summaries, and street rows by "barangay|q". */
+    private function fakePartner(): void
+    {
+        $rows = [
+            'LAHUG|' => [
+                self::row('LAHUG', 'AVIDA TOWERS RIALA', 'RC', 115000),
+                self::row('LAHUG', 'GORORDO AVE', 'RR', 87000, 'SALINAS-PADGET CMPD'),
+                self::row('LAHUG', 'ESCARIO ST', 'RR', 30000),
+                self::row('LAHUG', 'ALL OTHER LOTS', 'RR', 24000),
+            ],
+            '|GORORDO' => [self::row('LAHUG', 'GORORDO AVE', 'RR', 40000, 'JY SQUARE')],
+        ];
+        Http::fake(function (HttpRequest $r) use ($rows) {
+            $url = $r->url();
+            parse_str((string) parse_url($url, PHP_URL_QUERY), $q);
+            if (str_contains($url, '/facets/city-province-index')) {
+                return Http::response(['pairs' => [['CEBU', 'CEBU CITY'], ['BOHOL', 'TAGBILARAN CITY'], ['BOHOL', 'ALICIA'], ['BOHOL', 'PANGLAO'], ['NCR', 'QUEZON CITY'], ['QUEZON', 'QUEZON'], ['QUEZON', 'LUCENA CITY']]]);
+            }
+            if (str_contains($url, '/facets/barangays')) {
+                return Http::response(['barangays' => ($q['city'] ?? '') === 'CEBU CITY' ? ['LAHUG', 'APAS'] : ['BAGUMBAYAN']]);
+            }
+            if (str_contains($url, '/partner/zonal-summary')) {
+                $city = (string) ($q['city'] ?? '');
+
+                return Http::response([
+                    'ok' => true, 'province' => $q['province'] ?? '', 'city' => $city, 'count' => 100,
+                    'city_stats' => ['min' => 1000, 'max' => 200000, 'median' => 40000],
+                    'barangays' => $city === 'CEBU CITY'
+                        ? [['barangay' => 'LAHUG', 'count' => 4, 'min' => 24000, 'max' => 115000, 'median' => 58500, 'classifications' => ['RR', 'RC']], ['barangay' => 'APAS', 'count' => 2, 'min' => 30000, 'max' => 90000, 'median' => 60000, 'classifications' => ['RC']]]
+                        : [['barangay' => 'BAGUMBAYAN', 'count' => 3, 'min' => 20000, 'max' => 60000, 'median' => 35000, 'classifications' => ['RR']]],
+                ]);
+            }
+            if (str_contains($url, '/partner/zonal-values')) {
+                $all = $rows[($q['barangay'] ?? '').'|'.($q['q'] ?? '')] ?? [];
+
+                return Http::response(['current_page' => 1, 'data' => $all, 'last_page' => 1, 'per_page' => 100, 'total' => count($all)]);
+            }
+
+            return Http::response([], 404);
+        });
+    }
+
+    public function test_every_role_is_offered_it_read_only_and_with_no_switch(): void
+    {
+        foreach ([$this->adminKey, $this->agentKey] as $key) {
+            $tool = collect($this->rpc('tools/list', [], $key)->json('result.tools'))->firstWhere('name', 'zonal_value');
+            $this->assertNotNull($tool);
+            $this->assertTrue($tool['annotations']['readOnlyHint']);
+            $this->assertFalse($tool['annotations']['destructiveHint']);
+        }
+        $this->assertStringContainsString('zonal_value', (string) $this->rpc('initialize', ['protocolVersion' => '2025-06-18', 'capabilities' => (object) [], 'clientInfo' => ['name' => 't', 'version' => '1']], $this->agentKey)->json('result.instructions'));
+        $guide = $this->tool('my_guide', [], $this->agentKey)['data'];
+        $this->assertContains('BIR zonal values', array_column($guide['sections'], 'title'));
+    }
+
+    public function test_a_barangay_values_a_size_at_the_class_median_and_works_out_the_taxes(): void
+    {
+        $answer = $this->tool('zonal_value', ['barangay' => 'Lahug', 'city' => 'Cebu City', 'area_sqm' => 300, 'land_class' => 'residential'], $this->agentKey);
+
+        $this->assertFalse($answer['is_error'], $answer['text']);
+        $d = $answer['data'];
+        $this->assertSame('barangay', $d['scope']);
+        $this->assertSame('Lahug, Cebu City', $d['place']);
+        $this->assertSame(['Residential', 'Residential condominium'], array_column($d['classes'], 'class'));
+        // The class's own records, highest first; the condo is not residential land.
+        $this->assertSame(4, $d['records_total']);
+        $this->assertSame(['GORORDO AVE', 'ESCARIO ST', 'ALL OTHER LOTS'], array_column($d['records'], 'street'));
+        $e = $d['estimate'];
+        $this->assertSame(['median', 'Residential', 'lot'], [$e['basis'], $e['class'], $e['area_kind']]);
+        $this->assertNull($e['rate_per_sqm']);
+        $this->assertEquals(['about' => 9000000, 'min' => 7200000, 'max' => 26100000], $e['zonal_value']); // 30,000 median × 300, and the class's 24,000 to 87,000
+        $this->assertSame('zonal value (about)', $e['sale_taxes']['computed_on']);
+        $this->assertEquals([540000, 135000, 67500], [$e['sale_taxes']['capital_gains_tax'], $e['sale_taxes']['documentary_stamp_tax'], $e['sale_taxes']['transfer_tax_up_to']]);
+        $this->assertSame('https://zonalvalue.ph/zonal-value/cebu-city/lahug', $d['page']);
+        $this->assertStringContainsString('may differ from market prices', $d['disclaimer']);
+    }
+
+    public function test_a_street_record_is_the_rate_and_the_taxes_are_on_the_higher_of_price_and_zonal_value(): void
+    {
+        $below = $this->tool('zonal_value', ['street' => 'Gorordo Avenue', 'city' => 'Cebu City', 'area_sqm' => 300, 'price' => 10000000], $this->adminKey)['data'];
+
+        $this->assertSame('street', $below['scope']);
+        $e = $below['estimate'];
+        $this->assertSame('record', $e['basis']);
+        $this->assertEquals(40000, $e['rate_per_sqm']);
+        $this->assertEquals(12000000, $e['zonal_value']);
+        $this->assertSame(['Lahug', 'GORORDO AVE', 'JY SQUARE'], [$e['records'][0]['barangay'], $e['records'][0]['street'], $e['records'][0]['vicinity']]);
+        $this->assertSame('zonal value', $e['sale_taxes']['computed_on']);
+        $this->assertEquals(720000, $e['sale_taxes']['capital_gains_tax']);
+
+        $above = $this->tool('zonal_value', ['street' => 'Gorordo Avenue', 'city' => 'Cebu City', 'area_sqm' => 300, 'price' => 15000000], $this->adminKey)['data']['estimate'];
+        $this->assertSame('price', $above['sale_taxes']['computed_on']);
+        $this->assertEquals([900000, 225000, 112500], [$above['sale_taxes']['capital_gains_tax'], $above['sale_taxes']['documentary_stamp_tax'], $above['sale_taxes']['transfer_tax_up_to']]);
+        $this->assertEquals(1.25, $above['price_vs_zonal']);
+
+        // A price and no size: the taxes are at least those on the price.
+        $noSize = $this->tool('zonal_value', ['street' => 'Gorordo Avenue', 'city' => 'Cebu City', 'price' => 15000000], $this->adminKey)['data']['estimate'];
+        $this->assertArrayNotHasKey('zonal_value', $noSize);
+        $this->assertTrue($noSize['sale_taxes']['at_least']);
+        $this->assertEquals(900000, $noSize['sale_taxes']['capital_gains_tax']);
+    }
+
+    public function test_a_city_ranks_its_barangays_and_a_province_lists_its_cities(): void
+    {
+        $city = $this->tool('zonal_value', ['city' => 'Cebu City', 'area_sqm' => 200], $this->agentKey)['data'];
+        $this->assertSame('city', $city['scope']);
+        $this->assertSame(['Apas', 'Lahug'], array_column($city['barangays'], 'barangay'));
+        $this->assertArrayNotHasKey('classes', $city);
+        $this->assertStringContainsString('needs the barangay', implode(' ', $city['notes']));
+
+        $province = $this->tool('zonal_value', ['province' => 'Bohol'], $this->agentKey)['data'];
+        $this->assertSame('province', $province['scope']);
+        $this->assertSame(['Tagbilaran City', 'Alicia', 'Panglao'], $province['cities']);
+    }
+
+    public function test_quezon_city_is_the_city_in_ncr_not_the_town_in_quezon_province(): void
+    {
+        $zonal = app(ZonalValueService::class);
+        foreach (['', 'Metro Manila', 'NCR'] as $province) {
+            $this->assertSame(['province' => 'NCR', 'city' => 'QUEZON CITY', 'barangay' => 'BAGUMBAYAN'], $zonal->resolve($province, 'Quezon City', 'Bagumbayan'), $province);
+        }
+        $this->assertSame(['province' => 'QUEZON', 'city' => 'QUEZON', 'barangay' => null], $zonal->resolve('Quezon', 'Quezon'));
+        $this->assertSame(['province' => 'QUEZON', 'city' => 'LUCENA CITY', 'barangay' => null], $zonal->resolve('Quezon', 'Lucena City'));
+
+        $d = $this->tool('zonal_value', ['city' => 'Quezon City'], $this->agentKey)['data'];
+        $this->assertSame(['Quezon City', 'NCR'], [$d['place'], $d['province']]);
+    }
+
+    public function test_a_listing_answers_with_its_own_class_size_and_price(): void
+    {
+        $this->mock(ZonalCommandService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('listingZonal')->with(615)->once()->andReturn([
+                'zonal' => ['province' => 'CAMARINES SUR', 'city' => 'NAGA CITY', 'barangay' => 'SAN FELIPE', 'barangay_stats' => ['count' => 20, 'min' => 1000, 'max' => 9600, 'median' => 6600], 'city_stats' => null, 'source' => 'zonalvalue.ph', 'source_url' => 'https://zonalvalue.ph/zonal-value/naga-city/san-felipe', 'disclaimer' => ZonalValueService::DISCLAIMER],
+                'estimate' => [
+                    'class' => 'residential', 'class_label' => 'Residential', 'area_sqm' => 189.0, 'area_kind' => 'lot', 'price' => 6500000.0, 'basis' => 'median', 'candidates' => [],
+                    'min' => 4000, 'max' => 9600, 'median' => 6000, 'count' => 3,
+                    'listing' => ['id' => 615, 'name' => 'Japanese-inspired 2-storey home', 'asking' => 6500000.0, 'kind' => 'house and lot'],
+                    'land_only' => true, 'rental' => false, 'assume' => false, 'rates' => ['cgt' => 6.0, 'dst' => 1.5, 'transfer' => 0.75],
+                    'streets' => [['s' => 'MAGSAYSAY AVE', 'c' => 'RR', 'p' => 9600], ['s' => 'SAN FELIPE ROAD', 'c' => 'RR', 'p' => 6000], ['s' => 'ALL OTHER LOTS', 'c' => 'RR', 'p' => 4000]],
+                    'others' => ['s' => 'ALL OTHER LOTS', 'c' => 'RR', 'p' => 4000],
+                ],
+            ]);
+        });
+
+        $d = $this->tool('zonal_value', ['listing_id' => 615], $this->agentKey)['data'];
+
+        $this->assertSame(['listing', 'San Felipe, Naga City'], [$d['scope'], $d['place']]);
+        $this->assertSame(['id' => 615, 'name' => 'Japanese-inspired 2-storey home', 'kind' => 'house and lot', 'asking_price' => 6500000], $d['listing']);
+        $e = $d['estimate'];
+        $this->assertEquals(['about' => 1134000, 'min' => 756000, 'max' => 1814400], $e['zonal_value']);
+        $this->assertSame('price', $e['sale_taxes']['computed_on']);
+        $this->assertEquals(390000, $e['sale_taxes']['capital_gains_tax']);
+        $this->assertStringContainsString('land only', $e['land_only']);
+        $this->assertSame(['MAGSAYSAY AVE', 'SAN FELIPE ROAD', 'ALL OTHER LOTS'], array_column($d['records'], 'street'));
+        $this->assertEquals(4000, $d['all_other_lots']['per_sqm']);
+    }
+
+    public function test_mistakes_are_told_plainly_and_on_record(): void
+    {
+        $nothing = $this->tool('zonal_value', [], $this->agentKey);
+        $this->assertTrue($nothing['is_error']);
+        $this->assertStringContainsString('Name a place', $nothing['text']);
+
+        $unknown = $this->tool('zonal_value', ['city' => 'Atlantis'], $this->agentKey);
+        $this->assertTrue($unknown['is_error']);
+        $this->assertStringContainsString('no place called Atlantis', $unknown['text']);
+
+        $this->assertTrue($this->tool('zonal_value', ['city' => 'Cebu City', 'land_class' => 'castle'], $this->agentKey)['is_error']);
+
+        config(['services.zonal.key' => null]);
+        $this->app->forgetInstance(ZonalValueService::class);
+        $off = $this->tool('zonal_value', ['city' => 'Cebu City'], $this->agentKey);
+        $this->assertTrue($off['is_error']);
+        $this->assertStringContainsString('not available right now', $off['text']);
+
+        $this->assertSame(4, DB::table('mcp_calls')->where('tool', 'zonal_value')->where('outcome', 'error')->count());
+    }
+
+    public function test_it_writes_nothing_but_the_record_of_the_call(): void
+    {
+        $writes = [];
+        DB::listen(function ($query) use (&$writes): void {
+            if (preg_match('/^\s*(insert|update|delete|replace|create|alter|drop|truncate)\b/i', $query->sql) === 1) {
+                $writes[] = $query->sql;
+            }
+        });
+
+        foreach ([['barangay' => 'Lahug', 'city' => 'Cebu City', 'area_sqm' => 300], ['street' => 'Gorordo Avenue', 'city' => 'Cebu City'], ['city' => 'Cebu City', 'asking_prices' => true], ['province' => 'Bohol']] as $arguments) {
+            $this->assertFalse($this->tool('zonal_value', $arguments, $this->agentKey)['is_error']);
+        }
+
+        $this->assertNotEmpty($writes);
+        foreach ($writes as $sql) {
+            $this->assertSame(1, preg_match('/^\s*(?:insert\s+into|update|delete\s+from)\s+[`"\[]?(\w+)/i', $sql, $target), $sql);
+            $this->assertContains($target[1], ['mcp_calls', 'mcp_keys'], $sql);
+        }
+    }
+}

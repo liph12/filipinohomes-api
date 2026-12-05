@@ -116,19 +116,37 @@ class ZonalCommandService extends CacheService
             return $this->empty('Which place would you like the BIR zonal values for? Name a city, a barangay or a street — for example **"What is the zonal value in Lahug, Cebu City?"** or **"zonal value of Gorordo Avenue, Cebu City"**.', $req);
         }
 
+        $found = $this->lookup($asked);
+        if ($found['insight'] === null) {
+            AsaQuestionLog::outcome($req, 'no_data', $found['where']);
+
+            return $this->empty($found['text'], $req);
+        }
+
+        return $this->answer($found['insight'], $req);
+    }
+
+    /**
+     * A place's answer, ASA's and the MCP server's zonal_value tool's alike: the city, barangay or
+     * street insight (its panel data and text), or, when there is none, what to say instead and why
+     * (`unknown`: the place is not in the BIR tables; `unavailable`: zonalvalue.ph did not answer).
+     *
+     * @param  array<string, mixed>  $asked  extract()'s fields, plus `in_barangay`
+     * @return array{insight: ?array, text: string, where: string, reason: ?string}
+     */
+    public function lookup(array $asked): array
+    {
+        $where = trim(implode(', ', array_filter([$asked['street'], $asked['barangay'], $asked['city'], $asked['province']])));
         $place = $this->resolve($asked);
         if ($place === null) {
-            AsaQuestionLog::outcome($req, 'no_data', $where);
-
-            return $this->empty("I couldn't find **{$where}** in the BIR zonal value tables. Check the spelling, or tell me the city or municipality it belongs to.", $req);
+            return ['insight' => null, 'text' => "I couldn't find **{$where}** in the BIR zonal value tables. Check the spelling, or tell me the city or municipality it belongs to.", 'where' => $where, 'reason' => 'unknown'];
         }
 
         $city = $this->zonal->city($place['province'], $place['city']);
         if ($city === null) {
-            AsaQuestionLog::outcome($req, 'no_data', ZonalValueService::title($place['city']));
-            $url = ZonalValueService::pageUrl($place['city']);
+            $cityName = ZonalValueService::title($place['city']);
 
-            return $this->empty(sprintf("I couldn't get the BIR zonal values for **%s** just now. Try again in a minute, or see them on [zonalvalue.ph](%s).", ZonalValueService::title($place['city']), $url), $req);
+            return ['insight' => null, 'text' => sprintf("I couldn't get the BIR zonal values for **%s** just now. Try again in a minute, or see them on [zonalvalue.ph](%s).", $cityName, ZonalValueService::pageUrl($place['city'])), 'where' => $cityName, 'reason' => 'unavailable'];
         }
 
         $note = null;
@@ -149,25 +167,31 @@ class ZonalCommandService extends CacheService
         if ($asked['street'] !== '') {
             $insight = $this->streetInsight($place, $city, $asked);
             if ($insight !== null) {
-                return $this->answer($insight, $req);
+                return self::found($insight);
             }
             $note = sprintf('The BIR tables have no street or building named **%s** in %s, so here is %s as a whole.', $asked['street'], ZonalValueService::title($place['barangay'] ?? $place['city']), ZonalValueService::title($place['barangay'] ?? $place['city']));
         }
         if ($place['barangay'] !== null) {
             $insight = $this->barangayInsight($place, $city, $asked, $note);
             if ($insight !== null) {
-                return $this->answer($insight, $req);
+                return self::found($insight);
             }
         } elseif ($place['wanted'] !== '' && $note === null) {
             // A district or village the BIR files under its streets ("BGC", "Salcedo Village"): search for it.
             $insight = $this->streetInsight($place, $city, ['street' => $place['wanted']] + $asked);
             if ($insight !== null) {
-                return $this->answer($insight, $req);
+                return self::found($insight);
             }
             $note = sprintf("The BIR tables don't list a barangay named **%s** in %s, so here is the whole city.", $place['wanted'], ZonalValueService::title($place['city']));
         }
 
-        return $this->answer($this->cityInsight($city, $asked, $note), $req);
+        return self::found($this->cityInsight($city, $asked, $note));
+    }
+
+    /** @return array{insight: array, text: string, where: string, reason: null} */
+    private static function found(array $insight): array
+    {
+        return ['insight' => $insight, 'text' => $insight['text'], 'where' => $insight['outcome_place'], 'reason' => null];
     }
 
     /** "What is the BIR zonal value of listing #123?" (a chip on a listing's answers): its own barangay, class, size and price. */
@@ -557,18 +581,15 @@ class ZonalCommandService extends CacheService
 
     private function askCity(string $province, $req): StreamedResponse
     {
-        $bir = $this->zonal->resolveProvince($province);
-        $cities = $bir !== null ? $this->zonal->citiesOf($bir) : [];
-        if ($cities === []) {
+        $found = $this->provinceCities($province);
+        if ($found === null) {
             AsaQuestionLog::outcome($req, 'no_data', $province);
 
             return $this->empty("I couldn't find **{$province}** in the BIR zonal value tables. Which city or municipality do you mean?", $req);
         }
-        // Cities first (they hold most of the records), then municipalities, alphabetically.
-        usort($cities, fn (string $a, string $b) => [! str_contains($a, 'CITY'), $a] <=> [! str_contains($b, 'CITY'), $b]);
-        $provinceName = ZonalValueService::title($bir);
-        $picks = array_slice($cities, 0, 4);
-        $names = array_map(fn (string $c) => ZonalValueService::title(rtrim($c, '*')), $picks);
+        $provinceName = $found['province'];
+        $cities = $found['cities'];
+        $names = array_slice($cities, 0, 4);
         AsaQuestionLog::outcome($req, 'no_data', $provinceName);
 
         // Not "empty": the page draws the cities as chips to tap (an empty panel shows nothing).
@@ -578,6 +599,24 @@ class ZonalCommandService extends CacheService
             count($cities),
             implode(', ', $names),
         ), array_map(fn (string $n) => ['label' => "Zonal values in {$n}", 'prompt' => "What is the zonal value in {$n}, {$provinceName}?"], $names), $req);
+    }
+
+    /**
+     * A province's cities and municipalities in the BIR tables, cities first (they hold most of the
+     * records), then municipalities, alphabetically. Null when the tables have no such province.
+     *
+     * @return array{province: string, cities: list<string>}|null
+     */
+    public function provinceCities(string $province): ?array
+    {
+        $bir = $this->zonal->resolveProvince($province);
+        $cities = $bir !== null ? $this->zonal->citiesOf($bir) : [];
+        if ($cities === []) {
+            return null;
+        }
+        usort($cities, fn (string $a, string $b) => [! str_contains($a, 'CITY'), $a] <=> [! str_contains($b, 'CITY'), $b]);
+
+        return ['province' => ZonalValueService::title($bir), 'cities' => array_map(fn (string $c) => ZonalValueService::title(rtrim($c, '*')), $cities)];
     }
 
     /**
@@ -880,7 +919,7 @@ class ZonalCommandService extends CacheService
     }
 
     /** "residential" is RR land, not RC condominiums; "condominium" is either kind of condo. */
-    private static function rowIs(array $row, string $class): bool
+    public static function rowIs(array $row, string $class): bool
     {
         $c = ZonalValueService::classOf((string) $row['code']);
         $label = mb_strtolower($c['label']);

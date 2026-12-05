@@ -22,7 +22,7 @@ use Illuminate\Validation\ValidationException;
  * the catalog through the person's own policy, so the guide never offers something their tools would
  * refuse and stays right as numbers are added; only the topics' titles and example questions are
  * written here. An admin's guide also has the tools that are not catalog numbers (traffic, AI
- * visibility, the client journey).
+ * visibility, the client journey), and everyone's has the BIR zonal values.
  *
  * An agent's and a team leader's guide also takes an optional topic (AgentKnowledge): how the agent side of the
  * website works, as reference text with the pages and their links. Without one, the answer is what it always was plus
@@ -196,6 +196,14 @@ abstract class GuideTool extends ReportTool
                 'examples' => $examples[$audience],
             ];
         }
+
+        // Everyone's, and not a catalog number: the BIR zonal values (zonal_value).
+        $sections[] = [
+            'title' => 'BIR zonal values',
+            'tools' => ['zonal_value'],
+            'covers' => ['the BIR zonal value per sqm of a city (every barangay), a barangay (every street, subdivision and condominium record, by land class), or a street or building', 'what a lot or unit of a given size is worth at it, and the sale taxes on a price', 'a listing\'s own zonal value', 'what listings for sale ask against the zonal value'],
+            'examples' => ['What is the zonal value in Lahug, Cebu City?', 'Zonal value of a 300 sqm lot on Gorordo Avenue, Cebu City, selling for 12 million', 'Zonal values vs asking prices in Banilad, Cebu City'],
+        ];
 
         $splits = array_map(fn (string $dim): string => BreakdownService::DIMENSIONS[$dim]['label'] ?? $dim, $policy->dimensions());
 
