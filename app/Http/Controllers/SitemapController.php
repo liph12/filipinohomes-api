@@ -99,7 +99,9 @@ class SitemapController extends Controller
         $query = Listing::query()
             ->publiclyListed()
             ->select('id', 'slug', 'name', 'featured_photo', 'property_id', 'updated_at')
-            ->with('property:id,photos')
+            // `status` rides along: the website's listing sitemap drops sold / rented / leased listings by reading
+            // property.status (their pages are noindex), and cannot while it is not sent.
+            ->with('property:id,photos,status')
             ->orderBy('id');
         $this->withRealLastmod($query);
         $paginator = $query->paginate($perPage);
