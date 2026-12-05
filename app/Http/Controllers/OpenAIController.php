@@ -227,8 +227,9 @@ class OpenAIController extends Controller
         }
 
         // "What is the zonal value in Cebu City?" — BIR zonal values from zonalvalue.ph; the word is
-        // unambiguous, so no classifier (which would file it under price or small talk).
-        if ($question !== '' && preg_match(ZonalCommandService::PATTERN, $question)) {
+        // unambiguous, so no classifier (which would file it under price or small talk). So are the
+        // taxes on land passing on: estate and donor's tax, who pays in a sale, a title transfer.
+        if ($question !== '' && (preg_match(ZonalCommandService::PATTERN, $question) || preg_match(ZonalCommandService::TAX_PATTERN, $question))) {
             AsaQuestionLog::start($request, $question, 'zonal');
 
             return $this->zonalService->replyStream($thread, $request);

@@ -3,10 +3,12 @@
 namespace App\Mcp\Tools\Places;
 
 use App\Mcp\Support\McpActor;
+use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
 use App\Mcp\Tools\FhTool;
 use App\Models\User;
 use App\Services\OpenAI\ZonalCommandService;
+use App\Services\Zonal\PropertyTaxes;
 use App\Services\Zonal\ZonalValueService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Validation\Rule;
@@ -28,13 +30,16 @@ use RuntimeException;
  */
 #[Name('zonal_value')]
 #[Title('BIR zonal value')]
-#[Description('The BIR zonal value (the government\'s value per square metre for tax purposes, from zonalvalue.ph) of a place in the Philippines: a city or municipality (every barangay, highest first), a barangay (its street, subdivision and condominium records by land class), or a street, subdivision or condominium building (searched across its city). Give area_sqm for the zonal value of a lot or unit of that size, price for the sale taxes (capital gains tax 6% and documentary stamp tax 1.5% on the higher of the price and the zonal value, transfer tax up to 0.75%), or listing_id for a Filipino Homes listing\'s own zonal value. A province alone lists its cities. To compare places, call it once for each. Read-only.')]
+#[Description('The BIR zonal value (the government\'s value per square metre for tax purposes, from zonalvalue.ph) of a place in the Philippines: a city or municipality (every barangay, highest first), a barangay (its street, subdivision and condominium records by land class), or a street, subdivision or condominium building (searched across its city). Give area_sqm for the zonal value of a lot or unit of that size. transfer_by works out the taxes on the higher of price (or the value given) and the zonal value: "sale" for who pays what (seller: capital gains tax 6%; buyer: documentary stamp tax 1.5%, transfer tax up to 0.75% in a city or 0.5% in a province\'s town, registration and notarial fees), "inheritance" for the estate tax, "donation" for the donor\'s tax; without a place it works on the price alone. budget with area_sqm, or max_per_sqm, finds where in a city (or barangay) the zonal value fits. bargains lists Filipino Homes listings for sale priced closest to the zonal value. listing_id gives a listing\'s own zonal value. A province alone lists its cities. To compare places, call it once for each. Read-only.')]
 final class ZonalValue extends FhTool
 {
     /** The land classes a caller may narrow to (ZonalCommandService::rowIs() reads them). */
     private const CLASSES = ['residential', 'commercial', 'condominium', 'residential condominium', 'commercial condominium', 'agricultural', 'industrial'];
 
     private const NAME_MAX = 120;
+
+    /** How the land passes on, for the taxes: ZonalCommandService's tasks for each. */
+    private const TRANSFERS = ['sale', 'inheritance', 'donation'];
 
     private const RECORDS = 50;
 
@@ -63,7 +68,13 @@ final class ZonalValue extends FhTool
             'price' => $schema->number()->min(1)->max(100000000000)->description('A selling price in pesos, for the sale taxes and how it compares with the zonal value.'),
             'listing_id' => $schema->integer()->min(1)->description('A Filipino Homes listing\'s id, for the zonal value of the listing itself: its place, land class, area and asking price are the listing\'s. The other arguments are then not used.'),
             'asking_prices' => $schema->boolean()->description('Also set what Filipino Homes listings for sale ask per sqm against the zonal value, for a city (its barangays with the most listings). A barangay answer has it whenever there are enough listings.'),
-            'records' => $schema->integer()->min(1)->max(self::RECORDS_MAX)->default(self::RECORDS)->description('How many street records to return, highest value first (default '.self::RECORDS.', up to '.self::RECORDS_MAX.').'),
+            'transfer_by' => $schema->string()->enum(self::TRANSFERS)->description('The taxes to work out: "sale" (who pays what), "inheritance" (estate tax, for a death from 2018 on) or "donation" (donor\'s tax). With area_sqm, or a price (the value given for an inheritance or a donation).'),
+            'conjugal' => $schema->boolean()->description('For an inheritance or a donation: the land was owned with a husband or wife who is alive (conjugal or community property), so half is theirs.'),
+            'family_home' => $schema->boolean()->description('For an inheritance: it was the family home of the person who died (a deduction of up to ₱10,000,000).'),
+            'budget' => $schema->number()->min(10000)->max(100000000000)->description('A total budget in pesos: with area_sqm, where in the city (or barangay) the zonal value of that size fits it.'),
+            'max_per_sqm' => $schema->number()->min(1)->max(10000000)->description('A ceiling in pesos per sqm: where in the city (or barangay) the zonal value is at or below it.'),
+            'bargains' => $schema->boolean()->description('List the Filipino Homes condos and lots for sale in the city (or barangay) priced closest to their zonal value, and how many were left out as prices to check.'),
+            'records' => $schema->integer()->min(1)->max(self::RECORDS_MAX)->default(self::RECORDS)->description('How many street records (for a budget, barangays) to return, highest value first (default '.self::RECORDS.', up to '.self::RECORDS_MAX.').'),
         ];
     }
 
@@ -81,6 +92,12 @@ final class ZonalValue extends FhTool
             'price' => ['nullable', 'numeric', 'min:1', 'max:100000000000'],
             'listing_id' => ['nullable', 'integer', 'min:1'],
             'asking_prices' => ['nullable', 'boolean'],
+            'transfer_by' => ['nullable', 'string', Rule::in(self::TRANSFERS)],
+            'conjugal' => ['nullable', 'boolean'],
+            'family_home' => ['nullable', 'boolean'],
+            'budget' => ['nullable', 'numeric', 'min:10000', 'max:100000000000'],
+            'max_per_sqm' => ['nullable', 'numeric', 'min:1', 'max:10000000'],
+            'bargains' => ['nullable', 'boolean'],
             'records' => ['nullable', 'integer', 'min:1', 'max:'.self::RECORDS_MAX],
         ];
     }
@@ -109,13 +126,33 @@ final class ZonalValue extends FhTool
             'price' => (float) ($input['price'] ?? 0),
             'places' => [],
             'vs_market' => (bool) ($input['asking_prices'] ?? false),
+            'task' => match (true) {
+                (bool) ($input['bargains'] ?? false) => 'bargains',
+                isset($input['budget']) || isset($input['max_per_sqm']) => 'budget',
+                default => match ($input['transfer_by'] ?? null) {
+                    'sale' => 'sale_costs',
+                    'inheritance' => 'estate',
+                    'donation' => 'donation',
+                    default => 'value',
+                },
+            },
+            'budget' => (float) ($input['budget'] ?? 0),
+            'max_per_sqm' => (float) ($input['max_per_sqm'] ?? 0),
+            'conjugal' => (bool) ($input['conjugal'] ?? false),
+            'family_home' => (bool) ($input['family_home'] ?? false),
         ];
         // A street is looked for in the barangay named with it first, then across the city.
         $asked['in_barangay'] = $asked['barangay'] !== '';
 
+        if ($asked['task'] === 'budget' && $asked['max_per_sqm'] <= 0 && $asked['area_sqm'] <= 0) {
+            throw new InvalidArgumentException('Give area_sqm with the budget (the size of the lot or unit), or max_per_sqm instead, to find where it fits.');
+        }
         if ($asked['city'] === '' && $asked['barangay'] === '' && $asked['street'] === '') {
+            if (in_array($asked['task'], ['sale_costs', 'estate', 'donation'], true) && $asked['price'] > 0) {
+                return $this->taxOnly($asked);
+            }
             if ($asked['province'] === '') {
-                throw new InvalidArgumentException('Name a place: a city or municipality, a barangay, or a street or building with its city. Or give a listing_id.');
+                throw new InvalidArgumentException('Name a place: a city or municipality, a barangay, or a street or building with its city. Or give a listing_id, or a price with transfer_by for the taxes alone.');
             }
 
             return $this->province($zonal, $asked['province']);
@@ -123,9 +160,11 @@ final class ZonalValue extends FhTool
 
         $found = $zonal->lookup($asked);
         if ($found['insight'] === null) {
-            throw $found['reason'] === 'unavailable'
-                ? new RuntimeException("zonalvalue.ph did not answer for {$found['where']} just now. Try again in a minute, or see https://zonalvalue.ph.")
-                : new InvalidArgumentException("The BIR zonal value tables have no place called {$found['where']}. Check the spelling, or give the city or municipality it is in.");
+            throw match ($found['reason']) {
+                'unavailable' => new RuntimeException("zonalvalue.ph did not answer for {$found['where']} just now. Try again in a minute, or see https://zonalvalue.ph."),
+                'needs' => new InvalidArgumentException(self::plain($found['text'])),
+                default => new InvalidArgumentException("The BIR zonal value tables have no place called {$found['where']}. Check the spelling, or give the city or municipality it is in."),
+            };
         }
 
         $answer = $this->place($found['insight']['data'], $limit);
@@ -218,6 +257,56 @@ final class ZonalValue extends FhTool
             if (count($rows) > $limit) {
                 $out['notes'][] = sprintf('The %d highest of %d records are listed. Ask with a street, a land class or more records for the rest.', $limit, count($rows));
             }
+        }
+
+        if (isset($d['budget'])) {
+            $b = $d['budget'];
+            $out['budget'] = [
+                'budget' => $b['amount'],
+                'area_sqm' => $b['area_sqm'],
+                'max_per_sqm' => $b['max_per_sqm'],
+                'class' => $b['class_label'],
+                'records_within' => $b['fits'],
+                'records_of_the_class' => $b['total'],
+                'complete' => $b['complete'],
+                'lowest' => $b['lowest'] !== null ? self::records([$b['lowest']])[0] : null,
+                'barangays_within' => $b['barangay_count'] ?? count($b['barangays']),
+                'barangays' => array_map(fn (array $g): array => [
+                    'barangay' => ZonalValueService::title($g['name']),
+                    'records_within' => $g['count'],
+                    'min' => $g['min'],
+                    'max' => $g['max'],
+                    'highest_records' => self::records(array_slice($g['rows'], 0, 3)),
+                ], array_slice($b['barangays'], 0, $limit)),
+            ];
+            if (! $b['complete']) {
+                $out['notes'][] = 'Only the first records were read, so the counts are at least these.';
+            }
+            $out['notes'][] = 'The zonal value is the BIR\'s value for taxes, not the market price: listings usually ask more.';
+        }
+        if (isset($d['bargains'])) {
+            $b = $d['bargains'];
+            $out['bargains'] = [
+                'listings' => array_map(fn (array $it): array => [
+                    'id' => $it['id'],
+                    'name' => $it['name'],
+                    'link' => $it['slug'] !== null ? McpLinks::listing($it['slug']) : null,
+                    'kind' => $it['kind'],
+                    'barangay' => $it['barangay'],
+                    'price' => $it['price'],
+                    'area_sqm' => $it['area_sqm'],
+                    'area_kind' => $it['area_kind'],
+                    'asking_per_sqm' => $it['ppsqm'],
+                    'zonal_per_sqm' => $it['zonal'],
+                    'zonal_of' => $it['basis'] === 'record' ? 'its building or street' : 'its class in the barangay (typical)',
+                    'asking_is_times_zonal' => $it['ratio'],
+                ], $b['items']),
+                'listings_checked' => $b['checked'],
+                'barangays_checked' => $b['barangays'],
+                'prices_to_check' => $b['to_check'],
+                'prices_to_check_lowest' => $b['to_check_items'],
+            ];
+            $out['notes'][] = sprintf('Condos and lots for sale only (a house\'s price includes the house). A price under %s× its zonal value is a price to check (a down payment, a monthly or a typo), not a bargain, and so is a rent-to-own or assume-balance price.', $b['floor']);
         }
 
         $market = self::market($d['market'] ?? null);
@@ -345,13 +434,13 @@ final class ZonalValue extends FhTool
         }
 
         if ($e['rental']) {
-            $out['sale_taxes'] = null;
+            $out['taxes'] = null;
             $out['tax_note'] = 'It is for rent, so no sale taxes apply.';
         } elseif ($e['assume']) {
-            $out['sale_taxes'] = null;
+            $out['taxes'] = null;
             $out['tax_note'] = 'Its price is the cash-out of an assume-balance deal, not the home\'s price, so it is not a base for the sale taxes.';
         } elseif ($low !== null || $price !== null) {
-            $out['sale_taxes'] = self::taxes($e['rates'], $price, $low, $high, $basis !== 'record' && $basis !== 'pick');
+            $out['taxes'] = self::taxes($e, $price, $low, $high, $basis !== 'record' && $basis !== 'pick');
         }
         if ($e['land_only']) {
             $out['land_only'] = 'That is the land only: the house itself is valued separately by the city assessor.';
@@ -361,32 +450,95 @@ final class ZonalValue extends FhTool
     }
 
     /**
-     * The sale taxes on the higher of the price and the zonal value: one set when that is one figure, the lowest and the
-     * highest when the rate is still to be picked, and "at least" on the price when the size is not known.
+     * The taxes for how the land passes on (the estimate's purpose: a sale, an inheritance or a donation), on the higher
+     * of the price or value given and the zonal value: one set when that is one figure, the lowest and the highest when
+     * the rate is still to be picked, and "at least" on the price when the size is not known. PropertyTaxes does the
+     * arithmetic, as for ASA and the website's panel.
      *
-     * @param  array{cgt: float, dst: float, transfer: float}  $rates  percent
+     * @param  array<string, mixed>  $e  the estimate
      * @return array<string, mixed>
      */
-    private static function taxes(array $rates, ?float $price, ?float $low, ?float $high, bool $about): array
+    private static function taxes(array $e, ?float $price, ?float $low, ?float $high, bool $about): array
     {
-        $on = fn (float $base, string $what): array => [
-            'computed_on' => $what,
-            'base' => round($base, 2),
-            'capital_gains_tax' => round($base * $rates['cgt'] / 100, 2),
-            'documentary_stamp_tax' => round($base * $rates['dst'] / 100, 2),
-            'transfer_tax_up_to' => round($base * $rates['transfer'] / 100, 2),
-        ];
-        $pick = fn (float $zonal): array => $price !== null && $price >= $zonal ? $on($price, 'price') : $on($zonal, $about ? 'zonal value (about)' : 'zonal value');
-        $out = ['rates_percent' => ['capital_gains_tax' => $rates['cgt'], 'documentary_stamp_tax' => $rates['dst'], 'transfer_tax_up_to' => $rates['transfer']]];
+        $purpose = (string) ($e['purpose'] ?? 'sale');
+        $rates = $e['rates'];
+        $transfer = (float) $rates['transfer'];
+        $one = fn (float $zonal, bool $conjugal): array => match ($purpose) {
+            'estate' => PropertyTaxes::estate(max($price ?? 0.0, $zonal), $conjugal, (bool) $e['family_home'], $transfer),
+            'donation' => PropertyTaxes::donation(max($price ?? 0.0, $zonal), $conjugal, $transfer),
+            default => (function () use ($zonal, $price, $transfer, $about): array {
+                $sale = PropertyTaxes::sale($zonal, $price, $transfer);
+                if ($about && $sale['computed_on'] === 'zonal value') {
+                    $sale['computed_on'] = 'zonal value (about)';
+                }
+
+                return $sale;
+            })(),
+        };
+        $out = ['kind' => match ($purpose) {
+            'estate' => 'inheritance (estate tax)',
+            'donation' => 'donation (donor\'s tax)',
+            default => 'sale (who pays what)',
+        }] + self::ratesFor($purpose, $rates);
 
         if ($low === null) {
-            return $out + $on((float) $price, 'price') + ['at_least' => true, 'note' => 'Without the area the zonal value of the property is not known: if it is higher than the price, the taxes are computed on it instead.'];
+            $out += $one(0.0, (bool) $e['conjugal']) + ['at_least' => true, 'note' => 'Without the area the zonal value of the property is not known: if it is higher than the price or value given, the taxes are computed on it instead.'];
+        } elseif ($low === $high || ($price !== null && $price >= $high)) {
+            $out += $one($high, (bool) $e['conjugal']);
+        } else {
+            $out += ['lowest' => $one($low, (bool) $e['conjugal']), 'highest' => $one($high, (bool) $e['conjugal']), 'note' => 'The taxes depend on which rate is the property\'s.'];
         }
-        if ($low === $high || ($price !== null && $price >= $high)) {
-            return $out + $pick($high);
+        // Land owned with a living spouse is half theirs (an inheritance), or two gifts of half (a donation).
+        if ($purpose !== 'sale' && ! $e['conjugal'] && ! isset($out['lowest'])) {
+            $alt = $one($low ?? 0.0, true);
+            if ($alt['tax'] !== ($out['tax'] ?? null)) {
+                $out['if_conjugal'] = ['tax' => $alt['tax'], 'note' => $purpose === 'estate' ? 'If the land was conjugal with a spouse who is alive, only half is in the estate.' : 'If the land is conjugal, each spouse gives half, each with the ₱250,000 exemption.'];
+            }
         }
+        $out['notes'] = match ($purpose) {
+            'estate' => ['Counts the land as the whole estate: other property is added and the ₱5M standard deduction is taken once.', 'The value is the one on the date of death (today\'s zonal value is used). A death before 2018 follows the old graduated rates.', 'The return is due within a year of the death; later, a 25% surcharge and 12% a year interest are added. With no tax due, the return is still filed for the eCAR that transfers the title.'],
+            'donation' => ['Other gifts by the same donor in the same year are added.', 'Paid by the donor within 30 days of the deed of donation. With no tax due, the return is still filed for the eCAR that transfers the title.'],
+            default => ['Who pays which is the custom; the deed of sale can say otherwise. The broker\'s commission (usually 3-5%) is the seller\'s.', 'A seller who is a developer or in the real-estate business pays VAT and withholding tax instead of capital gains tax.', 'Capital gains tax within 30 days of the notarized sale, documentary stamp tax by the 5th of the next month, transfer tax within 60 days.'],
+        };
 
-        return $out + ['lowest' => $pick($low), 'highest' => $pick($high), 'note' => 'The taxes depend on which rate is the property\'s.'];
+        return $out;
+    }
+
+    /**
+     * The rates that apply, in words.
+     *
+     * @param  array<string, float|int>  $rates  PropertyTaxes::rates()
+     * @return array<string, mixed>
+     */
+    private static function ratesFor(string $purpose, array $rates): array
+    {
+        return ['rates' => match ($purpose) {
+            'estate' => ['estate_tax_percent' => $rates['estate'], 'standard_deduction' => $rates['estate_standard'], 'family_home_deduction_up_to' => $rates['family_home_cap'], 'transfer_tax_up_to_percent' => $rates['transfer'], 'registration_about_percent' => $rates['registration']],
+            'donation' => ['donors_tax_percent' => $rates['donor'], 'exempt_per_donor_per_year' => $rates['donor_exempt'], 'transfer_tax_up_to_percent' => $rates['transfer'], 'registration_about_percent' => $rates['registration']],
+            default => ['capital_gains_tax_percent' => $rates['cgt'], 'documentary_stamp_tax_percent' => $rates['dst'], 'transfer_tax_up_to_percent' => $rates['transfer'], 'registration_about_percent' => $rates['registration'], 'notarial_about_percent' => $rates['notarial']],
+        }];
+    }
+
+    /**
+     * A price (or the value of an inheritance or a gift) with no place: the taxes on it alone, at a city's transfer tax
+     * ceiling, and a note that the zonal value counts instead when it is higher.
+     *
+     * @return array<string, mixed>
+     */
+    private function taxOnly(array $asked): array
+    {
+        $purpose = match ($asked['task']) {
+            'estate', 'donation' => $asked['task'],
+            default => 'sale',
+        };
+        $e = ['purpose' => $purpose, 'rates' => PropertyTaxes::rates(PropertyTaxes::TRANSFER_CITY), 'conjugal' => $asked['conjugal'], 'family_home' => $asked['family_home']];
+
+        return [
+            'scope' => 'taxes',
+            'price' => $asked['price'],
+            'taxes' => self::taxes($e, $asked['price'], null, null, false),
+            'notes' => ['No place was given, so this is on the price or value alone, with the transfer tax at a city\'s ceiling (0.75%; up to 0.5% in a province\'s town). Give the place and the size for its zonal value, which counts instead when it is higher.'],
+        ] + self::source(null);
     }
 
     /** @return array{min: float, median: float, max: float, records: int}|null */

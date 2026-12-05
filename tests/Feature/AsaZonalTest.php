@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Services\AI\Claude;
 use App\Services\Listing\PriceGuideService;
 use App\Services\OpenAI\ZonalCommandService;
+use App\Services\Zonal\PropertyTaxes;
 use App\Services\Zonal\ZonalValueService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request as HttpRequest;
@@ -221,7 +222,7 @@ final class AsaZonalTest extends TestCase
         $this->assertSame([['b' => 'LAHUG', 's' => 'GORORDO AVE', 'v' => 'SALINAS-PADGET CMPD', 'c' => 'RR', 'p' => 87000]], array_map(fn (array $c) => array_map(fn ($v) => is_float($v) ? (int) $v : $v, $c), $e['candidates']));
         $this->assertEquals(300, $e['area_sqm']);
         $this->assertSame('lot', $e['area_kind']);
-        $this->assertSame(['cgt' => 6, 'dst' => 1.5, 'transfer' => 0.75], array_map(fn ($v) => $v + 0, $e['rates']));
+        $this->assertSame(['cgt' => 6, 'dst' => 1.5, 'transfer' => 0.75, 'registration' => 0.25, 'notarial' => 1], array_map(fn ($v) => $v + 0, array_intersect_key($e['rates'], array_flip(['cgt', 'dst', 'transfer', 'registration', 'notarial']))), 'A city: the transfer tax up to 0.75%.');
         $this->assertStringContainsString('**300 sqm** of residential land at **Gorordo Ave, Lahug** has a BIR zonal value of **₱26,100,000** (₱87,000 per sqm).', $r['text']);
         $this->assertStringContainsString('the sale taxes are still computed on ₱26,100,000: capital gains tax **₱1,566,000**, documentary stamp tax **₱391,500**, transfer tax up to **₱195,750**', $r['text']);
         $this->assertStringContainsString('2 more records on nearby streets name it as a landmark (Salinas Drive)', $r['text']);
@@ -469,6 +470,154 @@ final class AsaZonalTest extends TestCase
         $fake->assertNothingSent();
     }
 
+    public function test_estate_tax_is_routed_without_the_word_zonal_and_worked_out_on_the_zonal_value(): void
+    {
+        $this->fakePartner(['LAHUG|' => [self::row('LAHUG', 'A', 'RR', 20000), self::row('LAHUG', 'B', 'RR', 30000), self::row('LAHUG', 'C', 'RR', 40000)]]);
+        $this->app->instance(Claude::class, $fake = self::place(['barangay' => 'Lahug', 'land_class' => 'residential', 'area_sqm' => 200, 'price' => 0, 'task' => 'estate']));
+
+        $r = $this->ask('Magkano ang estate tax ng 200 sqm lot namin sa Lahug?');
+
+        $fake->assertSent(1); // the extractor only: the tax words route here without the classifier
+        $e = $r['meta']['data']['estimate'];
+        $this->assertSame(['estate', false, false], [$e['purpose'], $e['conjugal'], $e['family_home']]);
+        // The median ₱30,000 × 200 sqm = ₱6,000,000; less ₱5,000,000; 6%.
+        $this->assertStringContainsString('**Estate tax** (6% for a death from 2018 on), with the land valued at about **₱6,000,000**:', $r['text']);
+        $this->assertStringContainsString('- Less the **₱5,000,000** standard deduction, the net estate is **₱1,000,000**.', $r['text']);
+        $this->assertStringContainsString('- Estate tax: **₱60,000**.', $r['text']);
+        $this->assertStringContainsString('If the land was conjugal with a husband or wife who is still alive, only half is in the estate: the estate tax would be **₱0**.', $r['text']);
+        $this->assertStringNotContainsString('capital gains', $r['text'], 'Not a sale.');
+        $this->assertContains('Who pays the taxes on a 200 sqm lot in Lahug, Cebu City?', array_column($r['meta']['data']['follow_ups'], 'prompt'));
+        $this->assertNotContains('Estate tax if inherited', array_column($r['meta']['data']['follow_ups'], 'label'), 'Already answered.');
+    }
+
+    public function test_a_donation_of_conjugal_land_is_two_donors_of_half(): void
+    {
+        $this->fakePartner(['|GORORDO' => [self::row('LAHUG', 'GORORDO AVE', 'RR', 40000)]]);
+        $this->app->instance(Claude::class, self::place(['street' => 'Gorordo Avenue', 'land_class' => 'residential', 'area_sqm' => 300, 'price' => 0, 'task' => 'donation', 'conjugal' => true]));
+
+        $r = $this->ask('donor\'s tax if we give our 300 sqm lot on Gorordo Avenue to our son');
+
+        // ₱12,000,000: each spouse ₱6,000,000 less ₱250,000 → ₱11,500,000 taxable, 6%.
+        $this->assertStringContainsString('- It is conjugal, so each spouse gives half, each with the ₱250,000 exemption: **₱11,500,000** is taxable.', $r['text']);
+        $this->assertStringContainsString("- Donor's tax: **₱690,000**, paid by the donor within 30 days of the deed of donation.", $r['text']);
+        $this->assertStringContainsString("- Putting the title in the new owner's name: transfer tax up to 0.75% (**₱90,000**) and registration about **₱30,000**.", $r['text']);
+    }
+
+    public function test_who_pays_splits_a_sale_and_without_a_place_works_on_the_price(): void
+    {
+        $this->fakePartner(['|GORORDO' => [self::row('LAHUG', 'GORORDO AVE', 'RR', 40000)]]);
+        $this->app->instance(Claude::class, new FakeClaude([
+            FakeClaude::answer(['province' => 'Cebu', 'city' => 'Cebu City', 'barangay' => '', 'street' => 'Gorordo Avenue', 'land_class' => 'residential', 'show_all' => false, 'area_sqm' => 300, 'price' => 15000000, 'task' => 'sale_costs']),
+            FakeClaude::answer(['province' => '', 'city' => '', 'barangay' => '', 'street' => '', 'land_class' => '', 'show_all' => false, 'area_sqm' => 0, 'price' => 3000000, 'task' => 'sale_costs']),
+        ]));
+
+        $r = $this->ask('Who pays the taxes when I sell my 300 sqm lot on Gorordo Avenue, Cebu City for 15M?');
+        $this->assertTrue($r['meta']['data']['estimate']['who_pays']);
+        $this->assertStringContainsString('**Who pays what** on a sale, computed on **₱15,000,000** (the price, since it is higher than the zonal value):', $r['text']);
+        $this->assertStringContainsString('- **The seller**: capital gains tax 6% — **₱900,000**.', $r['text']);
+        $this->assertStringContainsString('- **The buyer**: documentary stamp tax 1.5% — **₱225,000**; transfer tax up to 0.75% — **₱112,500**; registration fee about 0.25% — **₱37,500**; notarial fee about 1% — **₱150,000**. Together about **₱525,000**.', $r['text']);
+        $this->assertStringContainsString('(up to 0.75% here)', $r['text']);
+
+        $r = $this->ask('Who pays the taxes when I sell my lot for 3M?');
+        $this->assertSame('tax', $r['meta']['data']['scope']);
+        $this->assertSame(['purpose' => 'sale', 'value' => 3000000], array_map(fn ($v) => is_float($v) ? (int) $v : $v, array_intersect_key($r['meta']['data']['tax'], ['purpose' => 1, 'value' => 1])));
+        $this->assertStringContainsString('- **The seller**: capital gains tax 6% — **₱180,000**.', $r['text']);
+        $this->assertStringNotContainsString(' here)', $r['text'], 'No place, no "here".');
+        $this->assertStringContainsString('Tell me where the property is and its size', $r['text']);
+    }
+
+    public function test_a_municipality_has_the_provincial_transfer_tax_ceiling(): void
+    {
+        $this->assertSame(0.75, PropertyTaxes::transferRate('CEBU', 'CEBU CITY'));
+        $this->assertSame(0.75, PropertyTaxes::transferRate('NCR', 'PATEROS'));
+        $this->assertSame(0.5, PropertyTaxes::transferRate('BOHOL', 'PANGLAO'));
+        $this->assertSame(0.75, PropertyTaxes::transferRate('CEBU', 'CITY OF NAGA'));
+    }
+
+    public function test_the_tax_words_route_here_and_other_questions_do_not(): void
+    {
+        foreach (['Magkano ang estate tax ng lupa namin?', 'Donation tax on a lot', 'how much tax to transfer the title of my inherited land', 'Who pays the taxes when I sell my house?', 'sino ang magbabayad ng tax sa titulo?', 'I donated my lot to my daughter, how much tax?'] as $q) {
+            $this->assertSame(1, preg_match(ZonalCommandService::TAX_PATTERN, $q), $q);
+        }
+        foreach (['What are the fees when buying a 5M condo?', 'who pays the association dues?', 'I inherited a house in Lahug, what is it worth?', 'condo for sale in Lahug'] as $q) {
+            $this->assertSame(0, preg_match(ZonalCommandService::TAX_PATTERN, $q), $q);
+        }
+    }
+
+    public function test_a_budget_finds_the_barangays_where_the_zonal_value_fits(): void
+    {
+        // The city's residential records, lowest first, as the partner API sorts them.
+        $this->fakePartner(['|' => [
+            self::row('BUSAY', 'ALL OTHER LOTS', 'RR', 2500),
+            self::row('BUSAY', 'TRANSCENTRAL HWY', 'RR', 9000),
+            self::row('APAS', 'APAS ROAD', 'RR', 21000),
+            self::row('LAHUG', 'ESCARIO ST', 'RR', 24000),
+            self::row('LAHUG', 'GORORDO AVE', 'RR', 87000),
+        ]]);
+        $this->app->instance(Claude::class, self::place(['land_class' => 'residential', 'area_sqm' => 200, 'price' => 0, 'task' => 'budget', 'budget' => 5000000]));
+
+        $r = $this->ask('Where in Cebu City can I buy a 200 sqm lot for 5M at zonal value?');
+
+        $b = $r['meta']['data']['budget'];
+        $this->assertSame('budget', $r['meta']['data']['scope']);
+        $this->assertEquals(25000, $b['max_per_sqm']);
+        $this->assertSame([4, 5, true], [$b['fits'], $b['total'], $b['complete']], 'Read until a record passed ₱25,000.');
+        $this->assertSame(['BUSAY', 'LAHUG', 'APAS'], array_column($b['barangays'], 'name'), 'Most records first, then the highest.');
+        $this->assertStringContainsString('With **₱5,000,000** for **200 sqm**, the BIR zonal value can be up to **₱25,000 per sqm** of residential land.', $r['text']);
+        $this->assertStringContainsString('The highest within it: **Escario St**, Lahug at **₱24,000 per sqm** (₱4,800,000 for 200 sqm).', $r['text']);
+        Http::assertSent(fn (HttpRequest $req) => str_contains($req->url(), 'classification_code=RR') && str_contains($req->url(), 'sort=value_asc'));
+        $this->assertSame('Show me lots for sale in Busay, Cebu City under ₱5M', $r['meta']['data']['follow_ups'][0]['prompt']);
+    }
+
+    public function test_a_budget_without_a_size_asks_for_it(): void
+    {
+        $this->fakePartner();
+        $this->app->instance(Claude::class, self::place(['task' => 'budget', 'budget' => 5000000]));
+
+        $r = $this->ask('Where in Cebu City can I buy land for 5M at zonal value?');
+
+        $this->assertTrue($r['meta']['data']['empty']);
+        $this->assertStringContainsString('How big a lot? With **₱5,000,000**', $r['text']);
+    }
+
+    public function test_bargains_are_our_listings_nearest_the_zonal_value_and_junk_prices_are_left_out(): void
+    {
+        $this->listingTables();
+        $good = $this->seedListing('Condominium', '1 Bedroom', 'For Sale', 4320000, floor: 36, lot: 0, address: 'Lahug', project: 'Mivesa Garden Residences', name: 'Mivesa 1BR');
+        $dear = $this->seedListing('Condominium', 'Studio', 'For Sale', 6000000, floor: 24, lot: 0, address: 'Lahug', name: 'Studio');
+        $rto = $this->seedListing('Condominium', 'Studio', 'For Sale', 2000000, floor: 24, lot: 0, address: 'Lahug', name: 'Rent to own studio');
+        $junk = $this->seedListing('Land', 'Residential Lot', 'For Sale', 300000, floor: 0, lot: 100, address: 'Lahug', name: 'Lot');
+        $this->mock(PriceGuideService::class, function ($m) use ($good, $dear, $rto, $junk) {
+            $m->shouldReceive('places')->andReturn([
+                ['city_id' => 7, 'city' => 'Cebu City', 'province' => 'Cebu', 'barangay_id' => null, 'barangay' => null, 'listings' => 50],
+                ['city_id' => 7, 'city' => 'Cebu City', 'province' => 'Cebu', 'barangay_id' => 501, 'barangay' => 'Lahug', 'listings' => 20],
+            ]);
+            $sale = fn (int $id, string $type, string $subtype, float $price, float $sqm) => ['listing_id' => $id, 'category' => 'For Sale', 'type' => $type, 'subtype' => $subtype, 'price' => $price, 'sqm' => $sqm, 'ppsqm' => $price / $sqm, 'barangay_id' => 501, 'barangay' => 'Lahug'];
+            $m->shouldReceive('rows')->with(7)->andReturn([
+                $sale($good, 'Condominium', '1 Bedroom', 4320000, 36),
+                $sale($dear, 'Condominium', 'Studio', 6000000, 24),
+                $sale($rto, 'Condominium', 'Studio', 2000000, 24),
+                $sale($junk, 'Land', 'Residential Lot', 300000, 100),
+                ['listing_id' => 999, 'category' => 'For Sale', 'type' => 'House', 'subtype' => 'House and Lot', 'price' => 1000000, 'sqm' => 100, 'ppsqm' => 10000, 'barangay_id' => 501, 'barangay' => 'Lahug'],
+            ]);
+        });
+        $this->fakePartner(['LAHUG|' => [self::row('LAHUG', 'MIVESA GARDEN RESIDENCES', 'RC', 108000), self::row('LAHUG', 'OTHER TOWER', 'RC', 150000), self::row('LAHUG', 'SOME ST', 'RR', 30000)]]);
+        $this->app->instance(Claude::class, self::place(['task' => 'bargains']));
+
+        $r = $this->ask('Which listings in Cebu City are priced nearest the zonal value?');
+
+        $b = $r['meta']['data']['bargains'];
+        $this->assertSame('bargains', $r['meta']['data']['scope']);
+        // Mivesa: ₱120,000 per sqm against its own building's ₱108,000; the studio ₱250,000 against the condo median.
+        $this->assertSame([$good, $dear], array_column($b['items'], 'id'));
+        $this->assertSame(['record', 'typical'], array_column($b['items'], 'basis'));
+        $this->assertEquals(1.11, $b['items'][0]['ratio']);
+        $this->assertSame(2, $b['to_check'], 'The ₱3,000-a-sqm lot (0.1×) and the rent-to-own studio.');
+        $this->assertSame(4, $b['checked'], 'The house is never compared (its price includes the house).');
+        $this->assertStringContainsString('1. **Mivesa 1BR** — condo unit in Lahug, **₱120,000 per sqm** of floor area, **1.1×** the zonal value of its building or street (₱108,000).', $r['text']);
+        $this->assertStringContainsString('2 listings were left out as prices to check', $r['text']);
+    }
+
     /** The tables a listing's zonal answer reads (the full migration suite is MySQL-only). */
     private function listingTables(): void
     {
@@ -510,6 +659,7 @@ final class AsaZonalTest extends TestCase
         Schema::create('listings', function (Blueprint $t) {
             $t->id();
             $t->string('name');
+            $t->string('slug')->nullable();
             $t->decimal('price', 15, 2)->nullable();
             $t->string('visibility')->default('public');
             $t->unsignedBigInteger('property_id');

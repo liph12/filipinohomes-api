@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Services\OpenAI\PriceCommandService;
 use App\Services\OpenAI\ZonalCommandService;
+use App\Services\Zonal\PropertyTaxes;
 use App\Services\Zonal\ZonalValueService;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Carbon;
@@ -102,6 +103,11 @@ final class FhMcpZonalTest extends TestCase
             }
             if (str_contains($url, '/partner/zonal-values')) {
                 $all = $rows[($q['barangay'] ?? '').'|'.($q['q'] ?? '')] ?? [];
+                if (isset($q['classification_code'])) {
+                    // A city's records of one class, sorted as asked (what a budget reads, lowest first).
+                    $all = array_values(array_filter([self::row('LAHUG', 'ESCARIO ST', 'RR', 30000), self::row('LAHUG', 'GORORDO AVE', 'RR', 87000), self::row('APAS', 'APAS ROAD', 'RR', 28000), self::row('LAHUG', 'AVIDA TOWERS RIALA', 'RC', 115000)], fn (array $r) => $r['classification_code'] === $q['classification_code']));
+                    usort($all, fn (array $a, array $b) => ($q['sort'] ?? '') === 'value_asc' ? (float) $a['value_per_sqm'] <=> (float) $b['value_per_sqm'] : (float) $b['value_per_sqm'] <=> (float) $a['value_per_sqm']);
+                }
 
                 return Http::response(['current_page' => 1, 'data' => $all, 'last_page' => 1, 'per_page' => 100, 'total' => count($all)]);
             }
@@ -139,8 +145,9 @@ final class FhMcpZonalTest extends TestCase
         $this->assertSame(['median', 'Residential', 'lot'], [$e['basis'], $e['class'], $e['area_kind']]);
         $this->assertNull($e['rate_per_sqm']);
         $this->assertEquals(['about' => 9000000, 'min' => 7200000, 'max' => 26100000], $e['zonal_value']); // 30,000 median × 300, and the class's 24,000 to 87,000
-        $this->assertSame('zonal value (about)', $e['sale_taxes']['computed_on']);
-        $this->assertEquals([540000, 135000, 67500], [$e['sale_taxes']['capital_gains_tax'], $e['sale_taxes']['documentary_stamp_tax'], $e['sale_taxes']['transfer_tax_up_to']]);
+        $this->assertSame('zonal value (about)', $e['taxes']['computed_on']);
+        $this->assertEquals(['cgt' => 540000, 'dst' => 135000, 'transfer' => 67500, 'registration' => 22500, 'notarial' => 90000], self::amounts($e['taxes']));
+        $this->assertEquals(0.75, $e['taxes']['rates']['transfer_tax_up_to_percent'], 'Cebu City is a city.');
         $this->assertSame('https://zonalvalue.ph/zonal-value/cebu-city/lahug', $d['page']);
         $this->assertStringContainsString('may differ from market prices', $d['disclaimer']);
     }
@@ -155,19 +162,21 @@ final class FhMcpZonalTest extends TestCase
         $this->assertEquals(40000, $e['rate_per_sqm']);
         $this->assertEquals(12000000, $e['zonal_value']);
         $this->assertSame(['Lahug', 'GORORDO AVE', 'JY SQUARE'], [$e['records'][0]['barangay'], $e['records'][0]['street'], $e['records'][0]['vicinity']]);
-        $this->assertSame('zonal value', $e['sale_taxes']['computed_on']);
-        $this->assertEquals(720000, $e['sale_taxes']['capital_gains_tax']);
+        $this->assertSame('zonal value', $e['taxes']['computed_on']);
+        $this->assertEquals(720000, self::amounts($e['taxes'])['cgt']);
+        $this->assertEquals(100000, self::amounts($e['taxes'])['notarial'], 'The notary on the price, not the zonal value.');
 
         $above = $this->tool('zonal_value', ['street' => 'Gorordo Avenue', 'city' => 'Cebu City', 'area_sqm' => 300, 'price' => 15000000], $this->adminKey)['data']['estimate'];
-        $this->assertSame('price', $above['sale_taxes']['computed_on']);
-        $this->assertEquals([900000, 225000, 112500], [$above['sale_taxes']['capital_gains_tax'], $above['sale_taxes']['documentary_stamp_tax'], $above['sale_taxes']['transfer_tax_up_to']]);
+        $this->assertSame('price', $above['taxes']['computed_on']);
+        $this->assertEquals(['cgt' => 900000, 'dst' => 225000, 'transfer' => 112500, 'registration' => 37500, 'notarial' => 150000], self::amounts($above['taxes']));
+        $this->assertEquals(900000, $above['taxes']['seller_total']);
         $this->assertEquals(1.25, $above['price_vs_zonal']);
 
         // A price and no size: the taxes are at least those on the price.
         $noSize = $this->tool('zonal_value', ['street' => 'Gorordo Avenue', 'city' => 'Cebu City', 'price' => 15000000], $this->adminKey)['data']['estimate'];
         $this->assertArrayNotHasKey('zonal_value', $noSize);
-        $this->assertTrue($noSize['sale_taxes']['at_least']);
-        $this->assertEquals(900000, $noSize['sale_taxes']['capital_gains_tax']);
+        $this->assertTrue($noSize['taxes']['at_least']);
+        $this->assertEquals(900000, self::amounts($noSize['taxes'])['cgt']);
     }
 
     public function test_a_city_ranks_its_barangays_and_a_province_lists_its_cities(): void
@@ -205,7 +214,8 @@ final class FhMcpZonalTest extends TestCase
                     'class' => 'residential', 'class_label' => 'Residential', 'area_sqm' => 189.0, 'area_kind' => 'lot', 'price' => 6500000.0, 'basis' => 'median', 'candidates' => [],
                     'min' => 4000, 'max' => 9600, 'median' => 6000, 'count' => 3,
                     'listing' => ['id' => 615, 'name' => 'Japanese-inspired 2-storey home', 'asking' => 6500000.0, 'kind' => 'house and lot'],
-                    'land_only' => true, 'rental' => false, 'assume' => false, 'rates' => ['cgt' => 6.0, 'dst' => 1.5, 'transfer' => 0.75],
+                    'land_only' => true, 'rental' => false, 'assume' => false, 'rates' => PropertyTaxes::rates(PropertyTaxes::TRANSFER_CITY),
+                    'purpose' => 'sale', 'who_pays' => false, 'conjugal' => false, 'family_home' => false,
                     'streets' => [['s' => 'MAGSAYSAY AVE', 'c' => 'RR', 'p' => 9600], ['s' => 'SAN FELIPE ROAD', 'c' => 'RR', 'p' => 6000], ['s' => 'ALL OTHER LOTS', 'c' => 'RR', 'p' => 4000]],
                     'others' => ['s' => 'ALL OTHER LOTS', 'c' => 'RR', 'p' => 4000],
                 ],
@@ -218,11 +228,62 @@ final class FhMcpZonalTest extends TestCase
         $this->assertSame(['id' => 615, 'name' => 'Japanese-inspired 2-storey home', 'kind' => 'house and lot', 'asking_price' => 6500000], $d['listing']);
         $e = $d['estimate'];
         $this->assertEquals(['about' => 1134000, 'min' => 756000, 'max' => 1814400], $e['zonal_value']);
-        $this->assertSame('price', $e['sale_taxes']['computed_on']);
-        $this->assertEquals(390000, $e['sale_taxes']['capital_gains_tax']);
+        $this->assertSame('price', $e['taxes']['computed_on']);
+        $this->assertEquals(390000, self::amounts($e['taxes'])['cgt']);
         $this->assertStringContainsString('land only', $e['land_only']);
         $this->assertSame(['MAGSAYSAY AVE', 'SAN FELIPE ROAD', 'ALL OTHER LOTS'], array_column($d['records'], 'street'));
         $this->assertEquals(4000, $d['all_other_lots']['per_sqm']);
+    }
+
+    /** @return array<string, float> each tax and fee by its key, the seller's and the buyer's */
+    private static function amounts(array $taxes): array
+    {
+        return array_column([...$taxes['seller'], ...$taxes['buyer']], 'amount', 'key');
+    }
+
+    public function test_an_inheritance_and_a_donation_are_taxed_on_the_zonal_value(): void
+    {
+        // 300 sqm at Gorordo Avenue's ₱40,000 is ₱12,000,000.
+        $estate = $this->tool('zonal_value', ['street' => 'Gorordo Avenue', 'city' => 'Cebu City', 'area_sqm' => 300, 'transfer_by' => 'inheritance'], $this->agentKey)['data']['estimate']['taxes'];
+        $this->assertSame('inheritance (estate tax)', $estate['kind']);
+        $this->assertEquals([12000000, 7000000, 420000], [$estate['value'], $estate['net_estate'], $estate['tax']], 'Less the ₱5M standard deduction, 6%.');
+        $this->assertEquals(['tax' => 60000], array_intersect_key($estate['if_conjugal'], ['tax' => 1]), 'Half is the spouse\'s: ₱6M less ₱5M.');
+        $this->assertEquals(90000, $estate['transfer_tax']);
+
+        $home = $this->tool('zonal_value', ['street' => 'Gorordo Avenue', 'city' => 'Cebu City', 'area_sqm' => 300, 'transfer_by' => 'inheritance', 'family_home' => true], $this->agentKey)['data']['estimate']['taxes'];
+        $this->assertEquals([10000000, 0, 0], [$home['family_home_deduction'], $home['net_estate'], $home['tax']]);
+
+        $gift = $this->tool('zonal_value', ['street' => 'Gorordo Avenue', 'city' => 'Cebu City', 'area_sqm' => 300, 'transfer_by' => 'donation', 'conjugal' => true], $this->agentKey)['data']['estimate']['taxes'];
+        $this->assertEquals([2, 11500000, 690000], [$gift['donors'], $gift['taxable'], $gift['tax']], 'Two donors of ₱6M, each less ₱250,000.');
+    }
+
+    public function test_the_taxes_alone_on_a_price_with_no_place(): void
+    {
+        $d = $this->tool('zonal_value', ['price' => 3000000, 'transfer_by' => 'sale'], $this->agentKey)['data'];
+
+        $this->assertSame('taxes', $d['scope']);
+        $this->assertEquals(['cgt' => 180000, 'dst' => 45000, 'transfer' => 22500, 'registration' => 7500, 'notarial' => 30000], self::amounts($d['taxes']));
+        $this->assertEquals(105000, $d['taxes']['buyer_total']);
+        $this->assertStringContainsString('zonal value', $d['notes'][0]);
+
+        $estate = $this->tool('zonal_value', ['price' => 8000000, 'transfer_by' => 'inheritance'], $this->agentKey)['data']['taxes'];
+        $this->assertEquals(180000, $estate['tax']);
+    }
+
+    public function test_a_budget_finds_where_the_zonal_value_fits(): void
+    {
+        $d = $this->tool('zonal_value', ['city' => 'Cebu City', 'budget' => 6000000, 'area_sqm' => 200], $this->agentKey)['data'];
+
+        $this->assertSame('budget', $d['scope']);
+        $b = $d['budget'];
+        $this->assertEquals(30000, $b['max_per_sqm']);
+        $this->assertSame([2, 3], [$b['records_within'], $b['records_of_the_class']], 'The two at ₱30,000 or less of three residential records.');
+        $this->assertSame(['Lahug', 'Apas'], array_column($b['barangays'], 'barangay'));
+        $this->assertSame('ESCARIO ST', $b['barangays'][0]['highest_records'][0]['street']);
+
+        $needs = $this->tool('zonal_value', ['city' => 'Cebu City', 'budget' => 6000000], $this->agentKey);
+        $this->assertTrue($needs['is_error']);
+        $this->assertStringContainsString('area_sqm', $needs['text']);
     }
 
     public function test_mistakes_are_told_plainly_and_on_record(): void

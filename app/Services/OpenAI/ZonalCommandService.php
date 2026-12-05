@@ -7,6 +7,7 @@ use App\Services\AI\Claude;
 use App\Services\Listing\NearbyPlacesFinder;
 use App\Services\Listing\PriceGuideService;
 use App\Services\Office\GoogleGeocodingService;
+use App\Services\Zonal\PropertyTaxes;
 use App\Services\Zonal\ZonalValueService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -47,7 +48,42 @@ class ZonalCommandService extends CacheService
     private const ROW_CAP = 800;
 
     /** Sale taxes on the higher of the price and the zonal value, % (the listing page's and the cost answer's rates). */
-    private const TAX_RATES = ['cgt' => 6.0, 'dst' => 1.5, 'transfer' => 0.75];
+    /**
+     * What a zonal question asks for: the value (and the taxes of a sale, briefly), who pays what in a sale, the estate
+     * tax on inherited land, the donor's tax on a gift, where a budget buys at the BIR value, or our listings priced
+     * nearest the zonal value.
+     */
+    public const TASKS = ['value', 'sale_costs', 'estate', 'donation', 'budget', 'bargains'];
+
+    /**
+     * Tax questions with no "zonal" in them that are still about land passing on: estate and donor's tax, inherited
+     * land, who pays in a sale, a title transfer. Routed here before the classifier (which files them under cost).
+     */
+    public const TAX_PATTERN = '/\b(?:estate|inheritance|donor\'?s|donation)\s+tax'
+        .'|\b(?:inherit\w*|mana|minana|namana|panulondon|donat(?:e|ed|es|ing|ion))\b.{0,60}\b(?:tax(?:es)?|buwis|title|titulo|transfer)\b'
+        .'|\b(?:tax(?:es)?|buwis|title|titulo|transfer)\b.{0,60}\b(?:inherit\w*|mana|minana|namana|panulondon|donat(?:e|ed|es|ing|ion))\b'
+        .'|\bwho\s+(?:pays|will\s+pay|should\s+pay|shoulders)\b.{0,40}\b(?:tax(?:es)?|fees?|title|transfer|capital\s+gains|closing)'
+        .'|\bsino\s+(?:ang\s+)?(?:magbabayad|mobayad|mubayad)\b.{0,40}\b(?:tax|buwis|titulo|title|transfer)'
+        .'|\btransfer(?:ring)?\s+(?:of\s+)?(?:the\s+)?title\b|\btitle\s+transfer\b/iu';
+
+    /** The classes a budget can be searched in, and their BIR codes (the partner API filters on one code at a time). */
+    private const BUDGET_CODES = [
+        'residential' => ['RR'],
+        'commercial' => ['CR'],
+        'residential condominium' => ['RC'],
+        'commercial condominium' => ['CC'],
+        'condominium' => ['RC', 'CC'],
+        'industrial' => ['I'],
+    ];
+
+    /** How many of a city's barangays the bargain finder reads street by street (those with the most listings). */
+    private const BARGAIN_BARANGAYS = 12;
+
+    /** Under this share of the zonal value a price is one to check, not a bargain. */
+    private const BARGAIN_FLOOR = 0.5;
+
+    /** A listing name whose price is not the home's: rent-to-own, a cash-out, a down payment, a reservation, a monthly. */
+    private const NOT_A_PRICE = '/\brent[\s-]*to[\s-]*own\b|\bassum(?:e|ing|ption)\b|\bpasalo\b|\bdown\s*payment\b|\bdp\b|\breservation\b|\bmonthly\b|\bequity\b/i';
 
     /** More records than this that fit are a table to tap, not a pick list. */
     private const MAX_CANDIDATES = 12;
@@ -111,9 +147,17 @@ class ZonalCommandService extends CacheService
             return $this->askCity($asked['province'], $req);
         }
         if ($where === '') {
+            // "Who pays the taxes when I sell for ₱3M?" / "estate tax on a property worth ₱8M": on the value they give.
+            if (in_array($asked['task'], ['sale_costs', 'estate', 'donation'], true)) {
+                return $this->taxOnlyStream($asked, $req);
+            }
             AsaQuestionLog::outcome($req, 'no_data');
 
-            return $this->empty('Which place would you like the BIR zonal values for? Name a city, a barangay or a street — for example **"What is the zonal value in Lahug, Cebu City?"** or **"zonal value of Gorordo Avenue, Cebu City"**.', $req);
+            return $this->empty(match ($asked['task']) {
+                'budget' => 'Which city should I search? For example **"Where in Cebu City is the zonal value under ₱20,000 per sqm?"** or **"Where in Davao City can I buy a 200 sqm lot for ₱3M at zonal value?"**',
+                'bargains' => 'Which city should I look in? For example **"Which listings in Cebu City are priced nearest the zonal value?"**',
+                default => 'Which place would you like the BIR zonal values for? Name a city, a barangay or a street — for example **"What is the zonal value in Lahug, Cebu City?"** or **"zonal value of Gorordo Avenue, Cebu City"**.',
+            }, $req);
         }
 
         $found = $this->lookup($asked);
@@ -147,6 +191,15 @@ class ZonalCommandService extends CacheService
             $cityName = ZonalValueService::title($place['city']);
 
             return ['insight' => null, 'text' => sprintf("I couldn't get the BIR zonal values for **%s** just now. Try again in a minute, or see them on [zonalvalue.ph](%s).", $cityName, ZonalValueService::pageUrl($place['city'])), 'where' => $cityName, 'reason' => 'unavailable'];
+        }
+        // Where a budget buys, and our listings nearest the zonal value: the city, or the barangay named.
+        if (in_array($asked['task'] ?? 'value', ['budget', 'bargains'], true)) {
+            if ($place['barangay'] === null && $place['wanted'] !== '') {
+                $named = array_values(array_filter(array_column($city['barangays'], 'name'), fn (string $n) => str_contains(ZonalValueService::norm($n), ZonalValueService::norm($place['wanted']))));
+                $place['barangay'] = count($named) === 1 ? $named[0] : null;
+            }
+
+            return $asked['task'] === 'budget' ? $this->budgetInsight($place, $city, $asked) : $this->bargainsInsight($place, $city, $asked);
         }
 
         $note = null;
@@ -257,7 +310,7 @@ class ZonalCommandService extends CacheService
             return ['zonal' => $summary, 'estimate' => null];
         }
         $rows = $this->zonal->streets($summary['province'], $summary['city'], $summary['barangay'], null, self::ROW_CAP)['rows'] ?? [];
-        $estimate = self::estimate(self::listingMatches($rows, $listing), $rows, $listing['class'], $listing['area'], $listing['price'], $listing);
+        $estimate = self::placed(self::estimate(self::listingMatches($rows, $listing), $rows, $listing['class'], $listing['area'], $listing['price'], $listing), $summary);
         if ($estimate === null) {
             return ['zonal' => $summary, 'estimate' => null];
         }
@@ -396,7 +449,7 @@ class ZonalCommandService extends CacheService
         $total = $streets['total'] ?? count($rows);
         // A listing's own street or building, when its project or address names one the tables have.
         $matched = $listing !== null ? self::listingMatches($rows, $listing) : [];
-        $estimate = self::estimateFor($matched, $rows, $asked, $listing);
+        $estimate = self::placed(self::estimateFor($matched, $rows, $asked, $listing), $city);
 
         $lines = [];
         if ($note !== null) {
@@ -449,6 +502,10 @@ class ZonalCommandService extends CacheService
             ['label' => "What homes ask in {$brgy}", 'prompt' => "How much are houses and condos for sale in {$brgy}, {$cityName}?"],
         ];
 
+        if ($listing === null) {
+            $followUps = array_slice([...self::taxChips($estimate, $label), ...$followUps], 0, 5);
+        }
+
         return $this->panel('barangay', $city, $place['barangay'], $stats, [
             'classes' => $classes,
             'rows' => self::compact($rows, false),
@@ -491,7 +548,7 @@ class ZonalCommandService extends CacheService
         arsort($byBarangay);
         $mainBrgys = array_map(fn ($b) => ZonalValueService::title((string) $b), array_slice(array_keys($byBarangay), 0, 3));
 
-        $estimate = self::estimateFor($rows, $rows, $asked, null);
+        $estimate = self::placed(self::estimateFor($rows, $rows, $asked, null), $city);
         $lines = $estimate !== null && $estimate['class_label'] !== null
             ? [...self::estimateLines($estimate, self::recordLabel($estimate, $streetLabel)), '']
             : $this->classFocus($classes, $asked['land_class'], "{$streetLabel}, {$cityName}");
@@ -522,6 +579,7 @@ class ZonalCommandService extends CacheService
             $brgy !== null ? ['label' => "Properties in {$brgy}", 'prompt' => "Show me properties for sale in {$brgy}, {$cityName}"] : null,
         ]));
 
+        $followUps = array_slice([...self::taxChips($estimate, "{$streetLabel}, {$cityName}"), ...$followUps], 0, 5);
         $panel = $this->panel('street', $city, $place['barangay'], $stats, [
             'classes' => $classes,
             'rows' => [...self::compact($rows, true), ...self::compact($near, true, true)],
@@ -728,7 +786,7 @@ class ZonalCommandService extends CacheService
      */
     public function extract(array $thread): array
     {
-        $empty = ['province' => '', 'city' => '', 'barangay' => '', 'street' => '', 'land_class' => '', 'show_all' => false, 'area_sqm' => 0.0, 'price' => 0.0, 'places' => [], 'vs_market' => false];
+        $empty = ['province' => '', 'city' => '', 'barangay' => '', 'street' => '', 'land_class' => '', 'show_all' => false, 'area_sqm' => 0.0, 'price' => 0.0, 'places' => [], 'vs_market' => false, 'task' => 'value', 'budget' => 0.0, 'max_per_sqm' => 0.0, 'conjugal' => false, 'family_home' => false];
         try {
             $response = $this->claude->function('', array_merge([[
                 'role' => 'system',
@@ -746,6 +804,11 @@ class ZonalCommandService extends CacheService
                 price: a selling or asking price they give ("selling for ₱5M" → 5000000, "2.5 million" → 2500000), else 0.
                 places: ONLY when they compare two or more places ("Lahug vs Banilad", "compare the zonal values of Makati and BGC", "which is higher, Mandaue or Lapu-Lapu?"): every place in the order named, each with its province, city and barangay filled as above; else []. Also fill province / city / barangay with the first one.
                 vs_market: true when they ask how zonal values compare with market, asking, selling or listing prices.
+                task: what they want. "value": the zonal value itself (the default). "sale_costs": who pays what, the taxes and fees of selling or buying, the closing costs or a title transfer in a sale. "estate": estate or inheritance tax, inherited land (mana, minana), settling an estate or putting a title in the heirs' names. "donation": donor's or donation tax, giving or donating land to someone. "budget": where they can afford, which barangays or streets fit a budget or a price per sqm at BIR value. "bargains": which of our listings are priced closest to, or below, the zonal value.
+                budget: their total budget in pesos for task "budget" ("5M" → 5000000), else 0. A budget never goes in price.
+                max_per_sqm: a ceiling per sqm they give ("under ₱10,000 per sqm" → 10000), else 0.
+                For "estate" and "donation", a value they give for the property ("worth 8M") goes in price.
+                conjugal: true when the land was owned with a husband or wife who is alive (married, conjugal or community property). family_home: true when it was the family home of the person who died.
                 Leave what is not said empty. Never output zonal values.
                 SYSTEM,
             ]], $thread), [
@@ -776,8 +839,13 @@ class ZonalCommandService extends CacheService
                             ],
                         ],
                         'vs_market' => ['type' => 'boolean', 'description' => 'They compare zonal values with market / asking prices.'],
+                        'task' => ['type' => 'string', 'enum' => self::TASKS, 'description' => 'What they want; "value" when unsure.'],
+                        'budget' => ['type' => 'number', 'description' => 'Their total budget in pesos for task "budget"; 0 if none.'],
+                        'max_per_sqm' => ['type' => 'number', 'description' => 'A ceiling in pesos per sqm; 0 if none.'],
+                        'conjugal' => ['type' => 'boolean', 'description' => 'Owned with a living spouse (conjugal / community property).'],
+                        'family_home' => ['type' => 'boolean', 'description' => 'It was the family home of the person who died.'],
                     ],
-                    'required' => ['province', 'city', 'barangay', 'street', 'land_class', 'show_all', 'area_sqm', 'price', 'places', 'vs_market'],
+                    'required' => ['province', 'city', 'barangay', 'street', 'land_class', 'show_all', 'area_sqm', 'price', 'places', 'vs_market', 'task', 'budget', 'max_per_sqm', 'conjugal', 'family_home'],
                 ],
             ]);
             $args = $response->data ?? [];
@@ -797,6 +865,11 @@ class ZonalCommandService extends CacheService
                     is_array($args['places'] ?? null) ? $args['places'] : [],
                 ), fn ($p) => $p !== null && ($p['city'] !== '' || $p['barangay'] !== ''))),
                 'vs_market' => (bool) ($args['vs_market'] ?? false),
+                'task' => in_array($args['task'] ?? null, self::TASKS, true) ? (string) $args['task'] : 'value',
+                'budget' => is_numeric($args['budget'] ?? null) && $args['budget'] >= 10_000 ? (float) $args['budget'] : 0.0,
+                'max_per_sqm' => is_numeric($args['max_per_sqm'] ?? null) && $args['max_per_sqm'] > 0 ? (float) $args['max_per_sqm'] : 0.0,
+                'conjugal' => (bool) ($args['conjugal'] ?? false),
+                'family_home' => (bool) ($args['family_home'] ?? false),
             ];
         } catch (\Throwable) {
             return $empty;
@@ -847,7 +920,8 @@ class ZonalCommandService extends CacheService
     {
         $area = (float) ($asked['area_sqm'] ?? 0) > 0 ? (float) $asked['area_sqm'] : null;
         $price = (float) ($asked['price'] ?? 0) > 0 ? (float) $asked['price'] : null;
-        $wants = $area !== null || $price !== null || $listing !== null;
+        $task = (string) ($asked['task'] ?? 'value');
+        $wants = $area !== null || $price !== null || $listing !== null || in_array($task, ['sale_costs', 'estate', 'donation'], true);
         $class = $asked['land_class'] !== '' ? $asked['land_class'] : ($wants ? self::defaultClass($pool) : '');
         $estimate = self::estimate($rows, $pool, $class, $area, $price, $listing);
         if ($estimate === null || (! $wants && $estimate['basis'] === 'median')) {
@@ -857,7 +931,25 @@ class ZonalCommandService extends CacheService
             $asked['land_class'] = $class;
         }
 
-        return $estimate;
+        return [
+            'purpose' => match ($task) {
+                'estate', 'donation' => $task,
+                default => 'sale',
+            },
+            'who_pays' => $task === 'sale_costs',
+            'conjugal' => (bool) ($asked['conjugal'] ?? false),
+            'family_home' => (bool) ($asked['family_home'] ?? false),
+        ] + $estimate;
+    }
+
+    /** The estimate with the transfer tax ceiling of its place (a city or Metro Manila, or a province's town). */
+    private static function placed(?array $e, array $place): ?array
+    {
+        if ($e !== null) {
+            $e['rates'] = PropertyTaxes::rates(PropertyTaxes::transferRate((string) $place['province'], (string) $place['city']));
+        }
+
+        return $e;
     }
 
     /**
@@ -914,7 +1006,11 @@ class ZonalCommandService extends CacheService
             'land_only' => $listing !== null && $listing['type'] === 'House',
             'rental' => (bool) ($listing['rental'] ?? false),
             'assume' => (bool) ($listing['assume'] ?? false),
-            'rates' => self::TAX_RATES,
+            'rates' => PropertyTaxes::rates(),
+            'purpose' => 'sale',
+            'who_pays' => false,
+            'conjugal' => false,
+            'family_home' => false,
         ];
     }
 
@@ -1017,16 +1113,37 @@ class ZonalCommandService extends CacheService
                 ? sprintf("The listing doesn't give its %s area, so this is the rate per sqm.", $e['area_kind'])
                 : 'Tell me the size — for example "300 sqm" — or type it in the panel, and I will work out the total and the taxes.';
         }
+        $purpose = $e['purpose'] ?? 'sale';
+        $transfer = (float) $e['rates']['transfer'];
+        $price = $e['price'];
         if ($e['rental']) {
             $lines[] = "It's for rent, so no sale taxes apply.";
+        } elseif ($purpose !== 'sale') {
+            // Inherited or given: the tax is on the higher of the value they give and the zonal value.
+            $value = $total !== null ? max($price ?? 0.0, $total) : $price;
+            if ($value !== null) {
+                $approx = $total !== null && $about && $value === $total;
+                array_push($lines, '', ...($purpose === 'estate'
+                    ? self::estateLines($value, $approx, $e['conjugal'], $e['family_home'], $transfer, $total === null)
+                    : self::donationLines($value, $approx, $e['conjugal'], $transfer, $total === null)));
+            } elseif ($e['basis'] === 'pick' && $area !== null) {
+                $lines[] = sprintf('Pick the rate in the panel and the %s follows.', $purpose === 'estate' ? 'estate tax' : "donor's tax");
+            }
+        } elseif ($e['who_pays'] && ($total !== null || $price !== null)) {
+            $note = match (true) {
+                $total === null => 'the price, or the zonal value if it is higher (tell me the size for it)',
+                $price === null => ($about ? 'about ' : '').'the zonal value, or the selling price if it is higher',
+                $price >= $total => 'the price, since it is higher than the zonal value',
+                default => 'the zonal value, since it is higher than the price',
+            };
+            array_push($lines, '', ...self::saleCostLines(PropertyTaxes::sale($total ?? 0.0, $price, $transfer), $note, $transfer));
         } elseif ($total !== null) {
-            $price = $e['price'];
             $base = max($price ?? 0.0, $total);
             $taxes = sprintf(
                 'capital gains tax **%s**, documentary stamp tax **%s**, transfer tax up to **%s**',
-                self::peso($base * self::TAX_RATES['cgt'] / 100),
-                self::peso($base * self::TAX_RATES['dst'] / 100),
-                self::peso($base * self::TAX_RATES['transfer'] / 100),
+                self::peso($base * $e['rates']['cgt'] / 100),
+                self::peso($base * $e['rates']['dst'] / 100),
+                self::peso($base * $transfer / 100),
             );
             $zonal = ($about ? 'about ' : '').self::peso($total);
             $its = $e['listing'] !== null ? 'Its asking price' : 'A selling price';
@@ -1054,6 +1171,478 @@ class ZonalCommandService extends CacheService
         }
 
         return $lines;
+    }
+
+    /**
+     * Who pays what in a sale, by custom: the seller's capital gains tax, the buyer's stamp tax, transfer tax,
+     * registration and notary.
+     *
+     * @param  array<string, mixed>  $c  PropertyTaxes::sale()
+     * @return list<string>
+     */
+    private static function saleCostLines(array $c, string $on, ?float $here): array
+    {
+        $part = fn (array $l): string => sprintf('%s %s%s — **%s**', mb_strtolower($l['label']), $l['about'] ? 'about ' : ($l['up_to'] ? 'up to ' : ''), self::pct($l['pct']), self::peso($l['amount']));
+
+        return [
+            sprintf('**Who pays what** on a sale, computed on **%s** (%s):', self::peso($c['base']), $on),
+            sprintf('- **The seller**: %s.', implode('; ', array_map($part, $c['seller']))),
+            sprintf('- **The buyer**: %s. Together about **%s**.', implode('; ', array_map($part, $c['buyer'])), self::peso($c['buyer_total'])),
+            '',
+            sprintf("That is the custom; the deed of sale can say otherwise. The broker's commission (usually 3–5%%) is the seller's. A seller who is a developer or in the real-estate business pays VAT and withholding tax instead of capital gains tax. The capital gains tax is due within 30 days of the notarized sale, the stamp tax by the 5th of the next month, and the transfer tax%s within 60 days.", $here !== null ? ' (up to '.self::pct($here).' here)' : ''),
+        ];
+    }
+
+    /**
+     * Estate tax on land that is the whole estate, in words, with what it would be if the land was conjugal when
+     * that was not said.
+     *
+     * @return list<string>
+     */
+    private static function estateLines(float $value, bool $about, bool $conjugal, bool $familyHome, float $transfer, bool $statedOnly): array
+    {
+        $t = PropertyTaxes::estate($value, $conjugal, $familyHome, $transfer);
+        $less = ['the **₱5,000,000** standard deduction'];
+        if ($t['family_home_deduction'] > 0) {
+            $less[] = sprintf('**%s** for the family home', self::peso($t['family_home_deduction']));
+        }
+        if ($t['spouse_share'] > 0) {
+            $less[] = sprintf("the surviving spouse's half (**%s**)", self::peso($t['spouse_share']));
+        }
+        $lines = [
+            sprintf('**Estate tax** (6%% for a death from 2018 on), with the land valued at %s**%s**%s:', $about ? 'about ' : '', self::peso($value), $statedOnly ? ' (the value you gave; its zonal value counts instead if it is higher)' : ''),
+            sprintf('- Less %s, the net estate is **%s**.', self::listOf($less), self::peso($t['net_estate'])),
+            $t['tax'] > 0
+                ? sprintf('- Estate tax: **%s**.', self::peso($t['tax']))
+                : "- **No estate tax is due.** The estate tax return is still filed: the BIR's eCAR is needed to transfer the title.",
+            sprintf("- Putting the title in the heirs' names: transfer tax up to %s (**%s**) and registration about **%s**.", self::pct($transfer), self::peso($t['transfer_tax']), self::peso($t['registration'])),
+            '',
+        ];
+        if (! $conjugal) {
+            $half = PropertyTaxes::estate($value, true, $familyHome, $transfer);
+            if ($half['tax'] !== $t['tax']) {
+                $lines[] = sprintf('If the land was conjugal with a husband or wife who is still alive, only half is in the estate: the estate tax would be **%s**.', self::peso($half['tax']));
+            }
+        }
+        $lines[] = 'This counts the land as the whole estate: other property of the deceased is added, and the ₱5M deduction is taken once. The value is the one on the date of death (today\'s zonal value is used here). A death before 2018 follows the old graduated rates. The return is due within a year of the death; later, a 25% surcharge and 12% a year interest are added.';
+
+        return $lines;
+    }
+
+    /**
+     * Donor's tax on a gift of land, in words, with the conjugal case when that was not said.
+     *
+     * @return list<string>
+     */
+    private static function donationLines(float $value, bool $about, bool $conjugal, float $transfer, bool $statedOnly): array
+    {
+        $t = PropertyTaxes::donation($value, $conjugal, $transfer);
+        $lines = [
+            sprintf("**Donor's tax** (6%% of a year's gifts above ₱250,000), with the land valued at %s**%s**%s:", $about ? 'about ' : '', self::peso($value), $statedOnly ? ' (the value you gave; its zonal value counts instead if it is higher)' : ''),
+            $conjugal
+                ? sprintf('- It is conjugal, so each spouse gives half, each with the ₱250,000 exemption: **%s** is taxable.', self::peso($t['taxable']))
+                : sprintf('- After the ₱250,000 exemption, **%s** is taxable.', self::peso($t['taxable'])),
+            $t['tax'] > 0
+                ? sprintf("- Donor's tax: **%s**, paid by the donor within 30 days of the deed of donation.", self::peso($t['tax']))
+                : "- **No donor's tax is due.** The donor's tax return is still filed: the BIR's eCAR is needed to transfer the title.",
+            sprintf("- Putting the title in the new owner's name: transfer tax up to %s (**%s**) and registration about **%s**.", self::pct($transfer), self::peso($t['transfer_tax']), self::peso($t['registration'])),
+            '',
+        ];
+        if (! $conjugal) {
+            $both = PropertyTaxes::donation($value, true, $transfer);
+            if ($both['tax'] !== $t['tax']) {
+                $lines[] = sprintf("If the land is conjugal (owned with a husband or wife), each spouse gives half with their own exemption: the donor's tax would be **%s**.", self::peso($both['tax']));
+            }
+        }
+        $lines[] = 'Other gifts by the same donor in the same year are added. The value is the higher of the zonal value and the assessor\'s on the day of the donation.';
+
+        return $lines;
+    }
+
+    /**
+     * "Who pays the taxes when I sell for ₱3M?" / "estate tax on a property worth ₱8M" with no place: the figures on
+     * the value they give (the transfer tax at a city's ceiling), and an ask for the place for its zonal value.
+     */
+    private function taxOnlyStream(array $asked, $req): StreamedResponse
+    {
+        $task = $asked['task'];
+        $value = $asked['price'] > 0 ? (float) $asked['price'] : null;
+        if ($value === null) {
+            AsaQuestionLog::outcome($req, 'no_data');
+
+            return $this->empty(match ($task) {
+                'estate' => 'Tell me where the land is and its size — for example **"estate tax on a 200 sqm lot in Lahug, Cebu City"** — or its value, and I will work out the estate tax on its BIR zonal value.',
+                'donation' => 'Tell me where the land is and its size — for example **"donor\'s tax on a 150 sqm lot in Talamban, Cebu City"** — or its value, and I will work out the donor\'s tax on its BIR zonal value.',
+                default => 'Tell me the selling price, and where the property is and its size — for example **"who pays the taxes on a 200 sqm lot in Lahug, Cebu City sold for ₱6M"** — and I will split the taxes and fees between the seller and the buyer.',
+            }, $req);
+        }
+        $transfer = PropertyTaxes::TRANSFER_CITY;
+        $lines = match ($task) {
+            'estate' => self::estateLines($value, false, (bool) $asked['conjugal'], (bool) $asked['family_home'], $transfer, true),
+            'donation' => self::donationLines($value, false, (bool) $asked['conjugal'], $transfer, true),
+            default => self::saleCostLines(PropertyTaxes::sale(0.0, $value, $transfer), 'the price, or the zonal value if it is higher', null),
+        };
+        $lines[] = '';
+        $lines[] = 'The transfer tax is up to 0.75% in a city or Metro Manila and up to 0.5% in a province\'s town. Tell me where the property is and its size, and I will check its BIR zonal value too.';
+        AsaQuestionLog::outcome($req, 'answered');
+
+        return $this->streamInsight('zonal', 'zonal', [
+            'scope' => 'tax',
+            'label' => match ($task) {
+                'estate' => 'Estate tax',
+                'donation' => "Donor's tax",
+                default => 'Who pays what',
+            },
+            'tax' => [
+                'purpose' => match ($task) {
+                    'estate', 'donation' => $task,
+                    default => 'sale',
+                },
+                'value' => $value,
+                'conjugal' => (bool) $asked['conjugal'],
+                'family_home' => (bool) $asked['family_home'],
+                'rates' => PropertyTaxes::rates($transfer),
+            ],
+            'source' => ZonalValueService::SOURCE,
+            'source_url' => ZonalValueService::SOURCE_URL,
+            'disclaimer' => ZonalValueService::DISCLAIMER,
+        ], implode("\n", $lines), [], $req);
+    }
+
+    /**
+     * "Where in Cebu City is the zonal value under ₱20,000 per sqm?" / "…a 200 sqm lot for ₱5M?": the class's records at
+     * or below the ceiling, by barangay (most records first), from the partner API lowest first; in a barangay, its own
+     * streets. Without a size or a ceiling, what is missing.
+     *
+     * @return array{insight: ?array, text: string, where: string, reason: ?string}
+     */
+    private function budgetInsight(array $place, array $city, array $asked): array
+    {
+        $cityName = ZonalValueService::title($city['city']);
+        $where = $place['barangay'] !== null ? ZonalValueService::title($place['barangay']).", {$cityName}" : $cityName;
+        $class = $asked['land_class'] !== '' ? $asked['land_class'] : 'residential';
+        $codes = self::BUDGET_CODES[$class] ?? null;
+        if ($codes === null) {
+            return ['insight' => null, 'text' => "The budget finder works for residential, commercial, condominium and industrial land; {$class} land has too many BIR classes to search that way. Ask for the zonal value in {$where} instead.", 'where' => $where, 'reason' => 'needs'];
+        }
+        $floor = str_contains($class, 'condominium');
+        $thing = $floor ? 'unit' : 'lot';
+        $noun = $floor ? "{$class} units" : "{$class} land";
+        $area = (float) ($asked['area_sqm'] ?? 0) > 0 ? (float) $asked['area_sqm'] : null;
+        $budget = (float) ($asked['budget'] ?? 0) > 0 ? (float) $asked['budget'] : ((float) ($asked['price'] ?? 0) > 0 ? (float) $asked['price'] : null);
+        $max = (float) ($asked['max_per_sqm'] ?? 0) > 0 ? (float) $asked['max_per_sqm'] : ($budget !== null && $area !== null ? $budget / $area : null);
+        if ($max === null) {
+            return ['insight' => null, 'text' => $budget !== null
+                ? sprintf('How big a %s? With **%s** I can find where it fits at BIR value once I know the size — for example **"where in %s can I buy a 200 sqm %s for %s at zonal value?"**', $thing, self::peso($budget), $cityName, $thing, self::short($budget))
+                : sprintf('Tell me your budget and the size — for example **"where in %s can I buy a 200 sqm lot for ₱5M at zonal value?"** — or a ceiling per sqm, like **"where in %s is the zonal value under ₱20,000 per sqm?"**', $cityName, $cityName), 'where' => $where, 'reason' => 'needs'];
+        }
+
+        if ($place['barangay'] !== null) {
+            $all = $this->zonal->streets($place['province'], $place['city'], $place['barangay'], null, self::ROW_CAP);
+            if ($all === null) {
+                return ['insight' => null, 'text' => "I couldn't get the BIR zonal values for **{$where}** just now. Try again in a minute.", 'where' => $where, 'reason' => 'unavailable'];
+            }
+            $ofClass = array_values(array_filter($all['rows'], fn (array $r) => self::rowIs($r, $class)));
+            $fits = array_values(array_filter($ofClass, fn (array $r) => $r['value'] <= $max));
+            $total = count($ofClass);
+            $complete = true;
+            $lowest = $ofClass === [] ? null : array_reduce($ofClass, fn (?array $low, array $r) => $low === null || $r['value'] < $low['value'] ? $r : $low);
+        } else {
+            $fits = [];
+            $total = 0;
+            $complete = true;
+            $lowest = null;
+            foreach ($codes as $code) {
+                $got = $this->zonal->cheapest($place['province'], $place['city'], $code, $max);
+                if ($got === null) {
+                    return ['insight' => null, 'text' => "I couldn't get the BIR zonal values for **{$where}** just now. Try again in a minute.", 'where' => $where, 'reason' => 'unavailable'];
+                }
+                $fits = [...$fits, ...$got['rows']];
+                $total += $got['total'];
+                $complete = $complete && $got['complete'];
+                if ($got['rows'] === [] && $got['total'] > 0) {
+                    $first = $this->zonal->cheapest($place['province'], $place['city'], $code, PHP_FLOAT_MAX, 1)['rows'][0] ?? null;
+                    $lowest = $first !== null && ($lowest === null || $first['value'] < $lowest['value']) ? $first : $lowest;
+                }
+            }
+        }
+        usort($fits, fn (array $a, array $b) => $b['value'] <=> $a['value']);
+
+        $groups = [];
+        foreach ($fits as $r) {
+            $groups[$r['barangay']] ??= ['name' => $r['barangay'], 'count' => 0, 'min' => $r['value'], 'max' => $r['value'], 'rows' => []];
+            $g = &$groups[$r['barangay']];
+            $g['count']++;
+            $g['min'] = min($g['min'], $r['value']);
+            $g['max'] = max($g['max'], $r['value']);
+            if (count($g['rows']) < 8) {
+                $g['rows'][] = $r;
+            }
+            unset($g);
+        }
+        $groups = array_values($groups);
+        usort($groups, fn (array $a, array $b) => [$b['count'], $b['max']] <=> [$a['count'], $a['max']]);
+
+        $lines = [];
+        $lines[] = $budget !== null && $area !== null && (float) ($asked['max_per_sqm'] ?? 0) <= 0
+            ? sprintf('With **%s** for **%s sqm**, the BIR zonal value can be up to **%s per sqm** of %s.', self::peso($budget), self::sqm($area), self::peso($max), $noun)
+            : sprintf('Up to **%s per sqm** of %s:', self::peso($max), $noun);
+        if ($fits === []) {
+            $lines[] = $lowest !== null
+                ? sprintf('No %s record in **%s** is that low: the lowest is **%s per sqm** (%s, %s)%s.', $noun, $where, self::peso($lowest['value']), ZonalValueService::title($lowest['street']), ZonalValueService::title($lowest['barangay']), $budget !== null ? sprintf(', where %s is about **%s sqm** at BIR value', self::short($budget), self::sqm(floor($budget / $lowest['value']))) : '')
+                : sprintf('The BIR tables list no %s in **%s**.', $noun, $where);
+        } else {
+            $best = $fits[0];
+            $lines[] = $place['barangay'] !== null
+                ? sprintf('In **%s**, **%s** of its %s %s records are at or below that.', $where, number_format(count($fits)), number_format($total), $noun)
+                : sprintf('In **%s**, %s**%s** of its %s %s records are at or below that, in **%d barangays**. The most are in %s.', $where, $complete ? '' : 'at least ', number_format(count($fits)), number_format($total), $noun, count($groups), self::listOf(array_map(fn (array $g) => sprintf('**%s** (%d)', ZonalValueService::title($g['name']), $g['count']), array_slice($groups, 0, 3))));
+            $lines[] = sprintf('The highest within it: **%s**, %s at **%s per sqm**%s.', ZonalValueService::title($best['street']), ZonalValueService::title($best['barangay']), self::peso($best['value']), $area !== null ? sprintf(' (%s for %s sqm)', self::peso($best['value'] * $area), self::sqm($area)) : '');
+            $lines[] = 'The zonal value is the BIR\'s value for taxes, not the market price: listings usually ask more. Every barangay that fits is in the table below — tap one for its streets.';
+        }
+
+        $kind = $floor ? 'condos' : ($class === 'commercial' ? 'commercial lots' : 'lots');
+        $followUps = array_map(fn (array $g) => [
+            'label' => ucfirst($kind).' for sale in '.ZonalValueService::title($g['name']),
+            'prompt' => sprintf('Show me %s for sale in %s, %s%s', $kind, ZonalValueService::title($g['name']), $cityName, $budget !== null ? ' under '.self::short($budget) : ''),
+        ], array_slice($groups, 0, 3));
+        $insight = $this->panel('budget', $city, $place['barangay'], null, [
+            'budget' => [
+                'amount' => $budget,
+                'area_sqm' => $area,
+                'max_per_sqm' => round($max, 2),
+                'class' => $class,
+                'class_label' => ucfirst($class),
+                'fits' => count($fits),
+                'total' => $total,
+                'complete' => $complete,
+                'lowest' => $lowest !== null ? self::compact([$lowest], true)[0] : null,
+                'barangay_count' => count($groups),
+                'barangays' => array_map(fn (array $g) => ['name' => $g['name'], 'count' => $g['count'], 'min' => $g['min'], 'max' => $g['max'], 'rows' => self::compact($g['rows'], false)], array_slice($groups, 0, 100)),
+            ],
+        ], implode("\n", $lines), $followUps, $asked, null);
+
+        return self::found($insight);
+    }
+
+    /**
+     * "Which listings in Cebu City are priced nearest the zonal value?": our condos and lots for sale (houses are left
+     * out, their price includes the house), each asking price per sqm against the zonal rate of its class in its
+     * barangay, and for the closest thirty against the record its building or street matches. The ten lowest.
+     *
+     * @return array{insight: ?array, text: string, where: string, reason: ?string}
+     */
+    private function bargainsInsight(array $place, array $city, array $asked): array
+    {
+        $cityName = ZonalValueService::title($city['city']);
+        $where = $place['barangay'] !== null ? ZonalValueService::title($place['barangay']).", {$cityName}" : $cityName;
+        $ours = $this->guidePlace(['province' => $city['province'], 'city' => $city['city'], 'barangay' => $place['barangay']]);
+        if ($ours === null) {
+            return ['insight' => null, 'text' => "We don't have listings for sale in **{$where}** to set against the zonal values yet.", 'where' => $where, 'reason' => 'needs'];
+        }
+        $class = $asked['land_class'];
+        $kinds = array_values(array_filter(self::MARKET_KINDS, fn (array $k) => match ($class) {
+            '' => true,
+            'condominium', 'residential condominium' => $k['key'] === 'condo',
+            'residential' => $k['key'] === 'residential_lot',
+            'commercial' => $k['key'] === 'commercial_lot',
+            default => false,
+        }));
+        try {
+            $rows = $this->guide->rows((int) $ours['city_id']);
+        } catch (\Throwable) {
+            $rows = [];
+        }
+        $listings = [];
+        foreach ($rows as $r) {
+            if ($r['category'] !== 'For Sale' || $r['ppsqm'] === null || $r['barangay'] === null || ($place['barangay'] !== null && $r['barangay_id'] !== ($ours['barangay_id'] ?? null))) {
+                continue;
+            }
+            foreach ($kinds as $k) {
+                if ($r['type'] === $k['type'] && ($k['subtypes'] === null || in_array($r['subtype'], $k['subtypes'], true))) {
+                    $listings[] = $r + ['kind' => $k];
+                    break;
+                }
+            }
+        }
+        if ($listings === []) {
+            return ['insight' => null, 'text' => sprintf("We don't have condos or lots for sale in **%s** with a size to set against the zonal values yet.", $where), 'where' => $where, 'reason' => 'needs'];
+        }
+
+        // Our barangays as the BIR spells them, the ones with the most listings first.
+        $bir = array_column($city['barangays'], 'name');
+        $counts = array_count_values(array_map(fn (array $l) => (string) $l['barangay'], $listings));
+        arsort($counts);
+        $birOf = [];
+        foreach (array_keys($counts) as $ourName) {
+            if (count($birOf) >= self::BARGAIN_BARANGAYS) {
+                break;
+            }
+            $want = ZonalValueService::norm((string) $ourName);
+            foreach ($bir as $name) {
+                if (ZonalValueService::norm($name) === $want || trim(ZonalValueService::norm((string) preg_replace('/\(.*?\)/', '', $name))) === $want) {
+                    $birOf[(string) $ourName] = $name;
+                    break;
+                }
+            }
+        }
+        // All at once, then each from memory (a city's barangays one after another took twenty seconds).
+        $this->zonal->warmStreets($city['province'], $city['city'], array_values($birOf), self::ROW_CAP);
+        $zonalOf = [];
+        foreach ($birOf as $ourName => $name) {
+            $got = $this->zonal->streets($city['province'], $city['city'], $name, null, self::ROW_CAP);
+            if ($got !== null && $got['rows'] !== []) {
+                $zonalOf[(string) $ourName] = ['name' => $name, 'rows' => $got['rows']];
+            }
+        }
+
+        $scored = [];
+        foreach ($listings as $l) {
+            $z = $zonalOf[(string) $l['barangay']] ?? null;
+            $stats = $z === null ? null : ZonalValueService::statsOf(array_column(array_filter($z['rows'], fn (array $r) => self::rowIs($r, $l['kind']['class'])), 'value'));
+            if ($stats === null || $stats['median'] <= 0) {
+                continue;
+            }
+            $scored[] = $l + ['zonal' => $stats['median'], 'basis' => 'typical', 'ratio' => $l['ppsqm'] / $stats['median'], 'bir_barangay' => $z['name']];
+        }
+        if ($scored === []) {
+            return ['insight' => null, 'text' => sprintf("The BIR tables don't have rates for the barangays of our listings in **%s**, so I can't set them against the zonal values.", $where), 'where' => $where, 'reason' => 'needs'];
+        }
+        usort($scored, fn (array $a, array $b) => $a['ratio'] <=> $b['ratio']);
+
+        // Under half the zonal value is not a bargain but a price to check: a down payment, a monthly, a typo.
+        $toCheck = array_values(array_filter($scored, fn (array $l) => $l['ratio'] < self::BARGAIN_FLOOR));
+        $believable = array_values(array_filter($scored, fn (array $l) => $l['ratio'] >= self::BARGAIN_FLOOR));
+
+        // The closest thirty, against their own building's or street's record when one matches.
+        $items = [];
+        foreach (array_slice($believable, 0, 30) as $l) {
+            $facts = $this->listingFacts((int) $l['listing_id']);
+            if ($facts === null) {
+                continue;
+            }
+            $rows = $zonalOf[(string) $l['barangay']]['rows'];
+            $own = array_values(array_unique(array_map(fn (array $r) => (float) $r['value'], array_filter(self::listingMatches($rows, $facts), fn (array $r) => self::rowIs($r, $l['kind']['class'])))));
+            if (count($own) === 1 && $own[0] > 0) {
+                $l = ['zonal' => $own[0], 'basis' => 'record', 'ratio' => $l['ppsqm'] / $own[0]] + $l;
+            }
+            // A cash-out, a rent-to-own or a price under half its own record's value is not what it asks for the home.
+            if ($facts['assume'] || preg_match(self::NOT_A_PRICE, $facts['name']) || $l['ratio'] < self::BARGAIN_FLOOR) {
+                $toCheck[] = $l;
+
+                continue;
+            }
+            $items[] = [
+                'id' => (int) $l['listing_id'],
+                'name' => $facts['name'],
+                'slug' => $facts['slug'] ?? null,
+                'kind' => $facts['kind'],
+                'barangay' => (string) $l['barangay'],
+                'price' => round((float) $l['price']),
+                'area_sqm' => $l['sqm'],
+                'area_kind' => $l['kind']['area'],
+                'ppsqm' => round((float) $l['ppsqm']),
+                'zonal' => $l['zonal'],
+                'zonal_class' => ucfirst($l['kind']['class']),
+                'basis' => $l['basis'],
+                'ratio' => round($l['ratio'], 2),
+            ];
+        }
+        usort($items, fn (array $a, array $b) => $a['ratio'] <=> $b['ratio']);
+        $items = array_slice($items, 0, 10);
+        usort($toCheck, fn (array $a, array $b) => $a['ratio'] <=> $b['ratio']);
+
+        $what = match (count($kinds)) {
+            1 => mb_strtolower($kinds[0]['label']),
+            default => 'condos and lots',
+        };
+        $lines = [sprintf('Our %s for sale in **%s** priced closest to the BIR zonal value, per sqm (houses are left out: their price includes the house):', $what, $where)];
+        foreach (array_slice($items, 0, 5) as $i => $it) {
+            $lines[] = sprintf(
+                '%d. **%s** — %s in %s, **%s per sqm** of %s area, **%s×** the zonal value of %s (%s).',
+                $i + 1,
+                $it['name'],
+                $it['kind'],
+                $it['barangay'],
+                self::peso($it['ppsqm']),
+                $it['area_kind'],
+                self::ratioText($it['ratio']),
+                $it['basis'] === 'record' ? 'its building or street' : 'its class in the barangay',
+                self::peso($it['zonal']),
+            );
+        }
+        $lines[] = '';
+        if ($items === []) {
+            $lines[] = 'None is priced at least half its zonal value, so none is listed.';
+        } elseif ($items[0]['ratio'] < 1) {
+            $lines[] = 'A price below the zonal value is either a real bargain or a price to check — the BIR taxes a sale on the higher of the two.';
+        }
+        if ($toCheck !== []) {
+            $lines[] = sprintf('%s left out as %s to check (under half the zonal value, or a rent-to-own or assume-balance price): likely a down payment, a monthly or a typo, not the price of the home.', count($toCheck) === 1 ? '1 listing was' : number_format(count($toCheck)).' listings were', count($toCheck) === 1 ? 'a price' : 'prices');
+        }
+        $lines[] = sprintf('Checked %s listings in %d barangays.%s', number_format(count($scored)), count(array_unique(array_column($scored, 'bir_barangay'))), $items !== [] ? ' The full list is below.' : '');
+        $followUps = array_values(array_filter([
+            $items !== [] ? ['label' => 'Is the first a good deal?', 'prompt' => "Is this a good deal? listing #{$items[0]['id']}"] : null,
+            ['label' => "Zonal vs asking prices in {$cityName}", 'prompt' => "How do zonal values compare with asking prices in {$cityName}?"],
+            ['label' => "Zonal values across {$cityName}", 'prompt' => "What is the zonal value in {$cityName}?"],
+        ]));
+        $insight = $this->panel('bargains', $city, $place['barangay'], null, [
+            'bargains' => [
+                'items' => $items,
+                'checked' => count($scored),
+                'barangays' => count(array_unique(array_column($scored, 'bir_barangay'))),
+                'floor' => self::BARGAIN_FLOOR,
+                'to_check' => count($toCheck),
+                'to_check_items' => array_map(fn (array $l) => ['id' => (int) $l['listing_id'], 'barangay' => (string) $l['barangay'], 'price' => round((float) $l['price']), 'ppsqm' => round((float) $l['ppsqm']), 'zonal' => $l['zonal'], 'ratio' => round($l['ratio'], 3)], array_slice($toCheck, 0, 10)),
+            ],
+        ], implode("\n", $lines), $followUps, $asked, null);
+
+        return self::found($insight);
+    }
+
+    /**
+     * The other taxes on the same land, as questions to tap: who pays in a sale, the estate tax if it is inherited, the
+     * donor's tax if it is given. Only with a size, and never for a rental.
+     *
+     * @return list<array{label: string, prompt: string}>
+     */
+    private static function taxChips(?array $e, string $where): array
+    {
+        if ($e === null || $e['area_sqm'] === null || $e['rental'] || $e['class_label'] === null) {
+            return [];
+        }
+        $thing = sprintf('%s sqm %s', self::sqm((float) $e['area_sqm']), $e['area_kind'] === 'floor' ? 'unit' : 'lot');
+        $sold = $e['price'] !== null ? ' sold for '.self::short((float) $e['price']) : '';
+        $chips = [
+            'who' => ['label' => 'Who pays what in a sale', 'prompt' => "Who pays the taxes on a {$thing} in {$where}{$sold}?"],
+            'estate' => ['label' => 'Estate tax if inherited', 'prompt' => "Estate tax on a {$thing} in {$where}"],
+            'donation' => ['label' => "Donor's tax if given", 'prompt' => "Donor's tax on a {$thing} in {$where}"],
+        ];
+        $skip = match ($e['purpose']) {
+            'estate' => 'estate',
+            'donation' => 'donation',
+            default => $e['who_pays'] ? 'who' : 'donation',
+        };
+        unset($chips[$skip]);
+
+        return array_values($chips);
+    }
+
+    /** "6%", "0.75%". */
+    private static function pct(float $v): string
+    {
+        return rtrim(rtrim(number_format($v, 2), '0'), '.').'%';
+    }
+
+    /** "₱5M", "₱750K". */
+    private static function short(float $v): string
+    {
+        return $v >= 1_000_000 ? '₱'.rtrim(rtrim(number_format($v / 1_000_000, 2), '0'), '.').'M' : '₱'.number_format(round($v / 1000)).'K';
+    }
+
+    /** "a, b and c". */
+    private static function listOf(array $parts): string
+    {
+        return count($parts) <= 1 ? (string) ($parts[0] ?? '') : implode(', ', array_slice($parts, 0, -1)).' and '.end($parts);
     }
 
     /** "**Casa Mira** (listing #123) is a townhouse for sale in **Lahug, Cebu City**, at Avida Towers." */
@@ -1104,6 +1693,7 @@ class ZonalCommandService extends CacheService
             ->select(
                 'listings.id',
                 'listings.name',
+                'listings.slug',
                 'listings.price',
                 'properties.name as property_name',
                 'properties.address',
@@ -1135,7 +1725,9 @@ class ZonalCommandService extends CacheService
 
         return [
             'id' => (int) $r->id,
-            'name' => trim((string) ($r->property_name ?: $r->name)) ?: 'This listing',
+            'slug' => $r->slug !== null ? (string) $r->slug : null,
+            // A form's placeholder saved as the property's name ("Nothing Selected") is no name.
+            'name' => trim((string) (preg_match('/^\s*(?:nothing selected|select(?: one)?|n\/?a|none|null|-+)?\s*$/i', (string) $r->property_name) ? $r->name : $r->property_name)) ?: 'This listing',
             'city' => (string) ($r->city ?? ''),
             'province' => (string) ($r->province ?? ''),
             'barangay' => (string) ($r->barangay ?? ''),

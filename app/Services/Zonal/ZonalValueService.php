@@ -3,6 +3,8 @@
 namespace App\Services\Zonal;
 
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -279,17 +281,9 @@ final class ZonalValueService
                 }
                 $total = (int) ($data['total'] ?? 0);
                 foreach ((array) ($data['data'] ?? []) as $r) {
-                    if (! is_array($r) || ! is_numeric($r['value_per_sqm'] ?? null)) {
-                        continue;
+                    if (($row = self::rowOf($r)) !== null) {
+                        $rows[] = $row;
                     }
-                    $vicinity = trim(preg_replace('/\s+/', ' ', (string) ($r['vicinity'] ?? '')) ?? '');
-                    $rows[] = [
-                        'barangay' => trim((string) ($r['barangay'] ?? '')),
-                        'street' => trim(preg_replace('/\s+/', ' ', (string) ($r['street_location'] ?? '')) ?? ''),
-                        'vicinity' => $vicinity !== '' ? $vicinity : null,
-                        'code' => trim((string) ($r['classification_code'] ?? '')),
-                        'value' => (float) $r['value_per_sqm'],
-                    ];
                 }
                 if ($page >= (int) ($data['last_page'] ?? 1) || count($rows) >= $cap) {
                     break;
@@ -301,6 +295,133 @@ final class ZonalValueService
             return $out;
         } catch (\Throwable $e) {
             Log::warning('zonal.streets.failed', ['query' => $query, 'error' => $e->getMessage()]);
+
+            return null;
+        }
+    }
+
+    /**
+     * Several barangays' streets read at once (streets() reads one barangay at a time, a page at a time): each one not
+     * remembered yet is asked for in parallel, and one that fits on its first page is remembered just as streets()
+     * would remember it, so the streets() call after it is instant. The rest are left to streets(). Never throws.
+     *
+     * @param  list<string>  $barangays  BIR spellings
+     */
+    public function warmStreets(string $province, string $city, array $barangays, int $cap = 800): void
+    {
+        if (! $this->configured() || trim($province) === '' || $barangays === []) {
+            return;
+        }
+        $cap = max(1, min(2000, $cap));
+        $todo = [];
+        foreach (array_unique($barangays) as $barangay) {
+            $query = array_filter(['province' => $province, 'city' => $city, 'barangay' => $barangay], fn ($v) => $v !== null && $v !== '');
+            $key = 'zonal:streets:v1:'.md5(json_encode($query).'|'.$cap);
+            if (! Cache::has($key)) {
+                $todo[$key] = $query;
+            }
+        }
+        if ($todo === []) {
+            return;
+        }
+        try {
+            $responses = Http::pool(fn (Pool $pool) => array_map(
+                fn (string $key) => $pool->as($key)->withHeaders(['X-API-Key' => $this->key])->acceptJson()->connectTimeout(5)->timeout($this->timeout)
+                    ->get($this->base.'/partner/zonal-values', $todo[$key] + ['sort' => 'value_desc', 'per_page' => 100, 'page' => 1]),
+                array_keys($todo),
+            ));
+            foreach ($responses as $key => $response) {
+                $data = $response instanceof Response && $response->ok() ? $response->json() : null;
+                if (! is_array($data) || (int) ($data['last_page'] ?? 1) > 1) {
+                    continue;
+                }
+                $rows = array_values(array_filter(array_map(fn (mixed $r) => self::rowOf($r), (array) ($data['data'] ?? []))));
+                Cache::put((string) $key, ['rows' => array_slice($rows, 0, $cap), 'total' => max((int) ($data['total'] ?? 0), count($rows))], now()->addHours($rows === [] ? 6 : $this->cacheHours));
+            }
+        } catch (\Throwable $e) {
+            Log::warning('zonal.warm.failed', ['province' => $province, 'city' => $city, 'error' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * One partner record as the service keeps it, or null when it has no value.
+     *
+     * @return array{barangay: string, street: string, vicinity: ?string, code: string, value: float}|null
+     */
+    private static function rowOf(mixed $r): ?array
+    {
+        if (! is_array($r) || ! is_numeric($r['value_per_sqm'] ?? null)) {
+            return null;
+        }
+        $vicinity = trim(preg_replace('/\s+/', ' ', (string) ($r['vicinity'] ?? '')) ?? '');
+
+        return [
+            'barangay' => trim((string) ($r['barangay'] ?? '')),
+            'street' => trim(preg_replace('/\s+/', ' ', (string) ($r['street_location'] ?? '')) ?? ''),
+            'vicinity' => $vicinity !== '' ? $vicinity : null,
+            'code' => trim((string) ($r['classification_code'] ?? '')),
+            'value' => (float) $r['value_per_sqm'],
+        ];
+    }
+
+    /**
+     * A city's records of one class code at or below a value per sqm, lowest first: what a budget buys.
+     * Read page by page (the partner API sorts and filters by class, not by value) until a record is
+     * dearer than $max or $cap rows are read; `complete` says every record at or below $max is in.
+     * `total` is how many records of the class the city has. Null without a key or when the partner
+     * API didn't answer.
+     *
+     * @return array{rows: list<array{barangay: string, street: string, vicinity: ?string, code: string, value: float}>, total: int, complete: bool}|null
+     */
+    public function cheapest(string $province, string $city, string $code, float $max, int $cap = 1000): ?array
+    {
+        if (! $this->configured() || trim($province) === '' || trim($city) === '' || $max <= 0) {
+            return null;
+        }
+        $query = ['province' => $province, 'city' => $city, 'classification_code' => $code];
+        $cap = max(1, min(2000, $cap));
+        $cacheKey = 'zonal:cheapest:v1:'.md5(json_encode($query).'|'.round($max, 2).'|'.$cap);
+        try {
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached)) {
+                return $cached;
+            }
+
+            $rows = [];
+            $total = 0;
+            $complete = false;
+            $perPage = 100;
+            for ($page = 1; $page <= (int) ceil($cap / $perPage); $page++) {
+                $data = $this->partner('/partner/zonal-values', $query + ['sort' => 'value_asc', 'per_page' => $perPage, 'page' => $page]);
+                if ($data === null) {
+                    return null;
+                }
+                $total = (int) ($data['total'] ?? 0);
+                foreach ((array) ($data['data'] ?? []) as $r) {
+                    $row = self::rowOf($r);
+                    if ($row === null) {
+                        continue;
+                    }
+                    if ($row['value'] > $max) {
+                        $complete = true;
+                        break 2;
+                    }
+                    $rows[] = $row;
+                }
+                if ($page >= (int) ($data['last_page'] ?? 1)) {
+                    $complete = true;
+                    break;
+                }
+                if (count($rows) >= $cap) {
+                    break;
+                }
+            }
+            $out = ['rows' => array_slice($rows, 0, $cap), 'total' => max($total, count($rows)), 'complete' => $complete && count($rows) <= $cap];
+            Cache::put($cacheKey, $out, now()->addHours($this->cacheHours));
+
+            return $out;
+        } catch (\Throwable $e) {
+            Log::warning('zonal.cheapest.failed', ['query' => $query, 'error' => $e->getMessage()]);
 
             return null;
         }
