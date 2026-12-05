@@ -104,6 +104,9 @@ class McpInstructionsChangesTest extends TestCase
                 'its name, its kind', 'whether it is required', 'a dropdown\'s choices',
                 'Never make up a date, a number of seats or a question.',
                 'repeat the whole event back, wait for the person\'s OK, then save it with one call',
+                // Both links after the save: where to finish it, and the public address that is "not found" until it is published.
+                'give the person both links from the answer',
+                'the public page\'s address, which says "not found" until the event is published',
                 'This is for a new event only, which is saved at once: a change to an event that exists waits for the button on the website instead.',
             ] as $said) {
                 $this->assertStringContainsString($said, $text);
@@ -146,6 +149,7 @@ class McpInstructionsChangesTest extends TestCase
                 'To create a new event, first ask the person, in one or two short messages, for whatever is missing of',
                 'Never make up a date, a seat count or a question.',
                 'Then repeat the event back, wait for their OK, and save it with ONE call.',
+                'Then give the person both links from the answer: where to finish the event, and the public page\'s address (it says not found until the event is published).',
                 'hidden from the public site and closed to registrations',
                 'so do not ask for a confirmation in the chat',
                 'pin the venue on the map',

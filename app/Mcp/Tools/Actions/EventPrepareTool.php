@@ -116,6 +116,8 @@ abstract class EventPrepareTool extends ActionTool
                 'what_happened' => 'The event is saved. It is hidden from the public site and closed to registrations, and only its owner can see it.',
                 'still_to_do_on_the_website' => ['Add its photo (an event has one: its cover).', 'Show it on the public site and open registration, when it is ready.'],
                 'open_this_link_to_finish' => $saved['open_to_finish'],
+                'public_page_once_published' => $saved['public_link'],
+                'about_the_public_page' => 'Give the person this address too. The page says "not found" until the event is published on the website.',
                 'not_set_yet' => $saved['not_set_yet'],
                 'ignored' => $saved['notes'],
             ], fn (mixed $value): bool => $value !== null && $value !== []);

@@ -70,7 +70,7 @@ final class EventPreparer
      * Saves a new event hidden, with registration closed.
      *
      * @param  array<string, mixed>  $fields  the form's fields (is_public and registration_open are not taken)
-     * @return array{event: array<string, mixed>, action: McpPendingAction, open_to_finish: string, notes: list<string>, not_set_yet: list<string>}
+     * @return array{event: array<string, mixed>, action: McpPendingAction, open_to_finish: string, public_link: ?string, notes: list<string>, not_set_yet: list<string>}
      *
      * @throws ValidationException when the form's rules say no (nothing is saved)
      * @throws Refusal when the person has saved as many as are allowed in a day
@@ -127,6 +127,8 @@ final class EventPreparer
             'event' => $this->describe($event),
             'action' => $action,
             'open_to_finish' => McpLinks::eventPhotos($role, (int) $event->id),
+            // Its address is known from the moment it is saved (the slug is made on creation), but the page answers "not found" until it is published.
+            'public_link' => $event->slug ? McpLinks::companyEvent((string) $event->slug) : null,
             'notes' => $notes,
             'not_set_yet' => $this->notSetYet($event),
         ];

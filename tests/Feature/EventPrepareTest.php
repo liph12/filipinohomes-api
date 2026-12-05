@@ -312,7 +312,10 @@ class EventPrepareTest extends TestCase
         $this->assertSame('2026-12-19 18:00', $data['event']['starts']);
         $this->assertSame(150, $data['event']['seats']);
         $this->assertStringContainsString('is_public and registration_open were not used', $data['ignored'][0], 'the caller is told what was left out');
-        $this->assertArrayNotHasKey('public_page', $data['event'], 'a hidden event has no public page to give');
+        $this->assertArrayNotHasKey('public_page', $data['event'], 'a hidden event is not listed as having a public page');
+        // Its address is known from the start, so it is handed over with a plain note that the page is not there until it is published.
+        $this->assertStringEndsWith('/events/year-end-party', $data['public_page_once_published']);
+        $this->assertStringContainsString('not found', $data['about_the_public_page']);
         $this->assertStringEndsWith('/admin/events?edit='.$data['event']['id'].'&photos=1', $data['open_this_link_to_finish']);
         $this->assertStringContainsString('photo', implode(' ', $data['still_to_do_on_the_website']));
         $this->assertStringNotContainsString('connect/action', $answer['text'], 'nothing waits for a confirm');
