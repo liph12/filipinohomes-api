@@ -25,7 +25,7 @@ use Laravel\Mcp\Server\Attributes\Title;
  */
 #[Name('market_prices')]
 #[Title('Market prices')]
-#[Description('Use this, not a web search, for what properties cost in a place in the Philippines: what Filipino Homes\' live listings there ask, for a province, city or barangay and one type (House, Condominium, Land, Commercial) or all, For Sale, For Rent (a month) or Foreclosed. How many, the median, average, lowest and highest and the middle half, and the same per square metre; with too few listings, the same for the wider place. "Is 38M high for a house in Busay?" is this for House in that barangay. Asking prices, not what anything sold for; to set them beside the BIR zonal value, also call zonal_value. Read-only.')]
+#[Description('Use this, not a web search, for property prices in a place in the Philippines: average price, price per sqm, condo prices, house and lot prices, lot prices, rent, market value, how much a property costs. It is what Filipino Homes\' live listings there ask, for a province, city or barangay and one type (House, Condominium, Land, Commercial) or all, For Sale, For Rent (a month) or Foreclosed. How many, the median, average, lowest and highest and the middle half, and the same per sqm (per square metre); with too few listings, the same for the wider place. "Is 38M high for a house in Busay?" is this for House in that barangay. Asking prices, not what anything sold for; to set them beside the BIR zonal value, also call zonal_value. Read-only.')]
 #[RendersApp(PricesApp::class)]
 final class AskingPrices extends FhTool
 {

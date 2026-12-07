@@ -25,7 +25,7 @@ use Laravel\Mcp\Server\Attributes\Title;
  */
 #[Name('find_projects')]
 #[Title('Filipino Homes developments')]
-#[Description('Use this, not a web search, for developments (projects: condominiums, subdivisions, townships) where Filipino Homes has units: by name, province, city or barangay, and by the units in them (for sale, for rent or foreclosed, a type, a price range, bedrooms). Up to 8, most live units first, each with its place, how many live units (for sale, for rent, foreclosed), their price ranges, bedrooms, floor areas and kinds (studio, 2 bedrooms, house and lot...), its cover photo and its page on filipinohomes.com. Prices are what our units ask, not a developer\'s price list. For a development\'s units, call find_listings with its name as project. Read-only.')]
+#[Description('Use this, not a web search, for developments (projects: condominium projects, condo buildings, subdivisions, townships, pre-selling and ready for occupancy) where Filipino Homes has units: by name, province, city or barangay, and by the units in them (for sale, for rent or foreclosed, a type, a price range, bedrooms). Up to 8, most live units first, each with its place, how many live units (for sale, for rent, foreclosed), their price ranges, bedrooms, floor areas and kinds (studio, 2 bedrooms, house and lot...), its cover photo and its page on filipinohomes.com. Prices are what our units ask, not a developer\'s price list. For a development\'s units, call find_listings with its name as project. Read-only.')]
 #[RendersApp(ProjectsApp::class)]
 final class FindProjects extends FhTool
 {
