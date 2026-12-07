@@ -31,7 +31,9 @@ use Illuminate\Validation\ValidationException;
  * when the venue came from a place search, place_id: the coordinates with the place id when there is one, and any of the
  * three sent as null removes the whole pin, see pin())
  * and the sign-up form's own questions (registration_fields: the whole list the form should have afterwards, see
- * RegistrationFields, which also decides what is retired). prepare() reads every cross-field rule against the event as
+ * RegistrationFields, which also decides what is retired). An agent's event also takes where it appears (`placement`, see
+ * placementFor() and AgentEventPlacement): only an agent's, and only changeable while the site-wide setting lets agents choose;
+ * the agent it belongs to is never from the input. prepare() reads every cross-field rule against the event as
  * it would be and throws once with every problem, so a person or Claude fixes them in one go.
  */
 class CompanyEventWriter
@@ -40,6 +42,7 @@ class CompanyEventWriter
         private LandingCachePurger $purger,
         private CompanyEventPhotoService $photos,
         private RemoteImage $remote,
+        private AgentEventPlacement $placement,
     ) {}
 
     /** The most seats an event, or one day of it, may have. */
@@ -79,6 +82,8 @@ class CompanyEventWriter
             'place_lng' => 'sometimes|nullable|numeric|between:-180,180',
             'place_id' => 'sometimes|nullable|string|max:255',
             'registration_fields' => 'sometimes|nullable|array|max:'.RegistrationFields::MAX_FIELDS,
+            // Where an agent's event appears. Whether it counts (the setting, the kind of event) is the writer's own rule, see placementFor().
+            'placement' => 'sometimes|nullable|string|in:'.implode(',', CompanyEvent::PLACEMENTS),
         ];
     }
 
@@ -105,19 +110,22 @@ class CompanyEventWriter
             'place_lng.between' => 'The longitude of the map pin must be between -180 and 180.',
             'registration_fields.array' => 'Send the sign-up questions as a list.',
             'registration_fields.max' => 'An event can have at most '.RegistrationFields::MAX_FIELDS.' extra sign-up questions.',
+            'placement.in' => 'Where an event appears must be the agent\'s own page, the Filipino Homes events page, or both.',
         ];
     }
 
     /**
      * @param  array<string, mixed>  $input  the form's fields (anything else is ignored)
+     * @param  int|null  $forAgent  the agent the event belongs to when an agent makes it (never from the input); null is a company event, which has no placement
      *
      * @throws ValidationException
      */
-    public function create(array $input, ?int $userId, string $source): CompanyEvent
+    public function create(array $input, ?int $userId, string $source, ?int $forAgent = null): CompanyEvent
     {
-        $event = new CompanyEvent(array_merge($this->prepare($input, creating: true), [
+        $event = new CompanyEvent(array_merge($this->prepare($input, creating: true, forAgent: $forAgent), [
             'status' => CompanyEvent::STATUS_ACTIVE,
             'created_by' => $userId,
+            'agent_id' => $forAgent,
         ]));
         $event->auditSource = $source;
         $event->save();
@@ -253,12 +261,14 @@ class CompanyEventWriter
     /**
      * Refreshes the public events pages. Inside a transaction (a prepared change that the person confirmed is made in one) it
      * waits for the commit, so the site never reads the row as it was; outside one, as on the dashboard, it is at once.
+     * One POST whatever the event: an agent's also names its agent's page, whose list is tagged on its own.
      */
     private function refreshPublicPages(CompanyEvent $event): void
     {
         $slug = $event->slug;
+        $pageSlug = $this->placement->pageSlugOf($event);
 
-        DB::afterCommit(fn () => $this->purger->purgeCompanyEvents($slug));
+        DB::afterCommit(fn () => $this->purger->purgeCompanyEvents($slug, $pageSlug));
     }
 
     /**
@@ -269,11 +279,12 @@ class CompanyEventWriter
      * fields together, the pin's three, the questions with the retired ones). A field that was not sent is not in it.
      *
      * @param  array<string, mixed>  $input
+     * @param  int|null  $forAgent  on create, the agent the event is for (null: a company event, whose `placement` is dropped)
      * @return array<string, mixed>
      *
      * @throws ValidationException
      */
-    public function prepare(array $input, bool $creating, ?CompanyEvent $event = null): array
+    public function prepare(array $input, bool $creating, ?CompanyEvent $event = null, ?int $forAgent = null): array
     {
         // The rules of each field first; then the rules that read fields against each other, on the fields that passed, so that
         // every problem of a save is found in one go (a field that failed is left out of the rules that would read it).
@@ -338,11 +349,61 @@ class CompanyEventWriter
             }
         }
 
+        // Where an agent's event appears: what is stored depends on the kind of event and on the site-wide setting, never on the input alone.
+        unset($data['placement']);
+
+        if (! $broken('placement')) {
+            [$placement, $placementProblems] = $this->placementFor($input['placement'] ?? null, $creating, $event, $forAgent);
+            $problems = array_merge_recursive($problems, $placementProblems);
+            $data = array_merge($data, $placement);
+        }
+
         if ($problems !== []) {
             throw ValidationException::withMessages($problems);
         }
 
         return $data;
+    }
+
+    /**
+     * What to store for `placement` once this save is made, and what is wrong with it.
+     *
+     * - A new company event has none: whatever was sent is dropped.
+     * - A new agent event is on `own_page` unless agents may choose and the form said otherwise.
+     * - A change names a placement only for an agent's event, and only while agents may choose; one equal to what is stored is
+     *   no change at all (the editor sends its current choice back with every save).
+     *
+     * @return array{0: array<string, mixed>, 1: array<string, list<string>>}
+     */
+    private function placementFor(mixed $sent, bool $creating, ?CompanyEvent $event, ?int $forAgent): array
+    {
+        $sent = is_string($sent) && in_array($sent, CompanyEvent::PLACEMENTS, true) ? $sent : null;
+
+        if ($creating) {
+            if ($forAgent === null) {
+                return [[], []];
+            }
+
+            return [['placement' => $this->placement->mayChoose() ? ($sent ?? CompanyEvent::PLACEMENT_OWN_PAGE) : CompanyEvent::PLACEMENT_OWN_PAGE], []];
+        }
+
+        if ($sent === null || $event === null) {
+            return [[], []];
+        }
+
+        if (! $event->isAgentEvent()) {
+            return [[], ['placement' => ['Company events always appear on the Filipino Homes events page, so there is no choice to make.']]];
+        }
+
+        if ($sent === $event->placement) {
+            return [[], []];
+        }
+
+        if (! $this->placement->mayChoose()) {
+            return [[], ['placement' => [AgentEventPlacement::LOCKED_MESSAGE]]];
+        }
+
+        return [['placement' => $sent], []];
     }
 
     /**

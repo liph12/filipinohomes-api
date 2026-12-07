@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
 use InvalidArgumentException;
 use Symfony\Component\Finder\Finder;
+use Tests\Concerns\AssertsRecordLinks;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
 
@@ -45,6 +46,7 @@ use Tests\TestCase;
  */
 class MyListingsTest extends TestCase
 {
+    use AssertsRecordLinks;
     use CreatesExecutiveReportTables;
 
     private const ENDPOINT = '/mcp/filipinohomes';
@@ -451,9 +453,9 @@ class MyListingsTest extends TestCase
         $this->assertEqualsCanonicalizing($this->idsOf('L1', 'L2', 'L9', 'L3', 'L8', 'L10'), $this->ids($team), 'Alpha is a1 and a2: not a3, not a4, not the staff row');
         $this->assertSame(['of' => 'your team', 'team' => ['id' => $this->id['alpha'], 'name' => 'Alpha'], 'agents' => 2], $team['scope']);
 
-        // Each row names its agent: an id and a name, nothing else.
-        $this->assertSame(['id' => $this->id['a2'], 'name' => 'Agent '.$this->id['u2']], $this->row($team, 'L3')['agent']);
-        $this->assertSame(['id' => $this->id['a1'], 'name' => 'Agent '.$this->id['u1']], $this->row($team, 'L1')['agent']);
+        // Each row names its agent: an id, a name and the leader's page for that member, nothing else.
+        $this->assertSame(['id' => $this->id['a2'], 'name' => 'Agent '.$this->id['u2'], 'link' => self::SITE.'/agent/agents/'.$this->id['a2']], $this->row($team, 'L3')['agent']);
+        $this->assertSame(['id' => $this->id['a1'], 'name' => 'Agent '.$this->id['u1'], 'link' => self::SITE.'/agent/agents/'.$this->id['a1']], $this->row($team, 'L1')['agent']);
     }
 
     public function test_a_team_that_is_not_theirs_and_a_member_who_is_not_in_it_are_refused_as_a_rule_and_not_as_a_mistake(): void
@@ -694,6 +696,8 @@ class MyListingsTest extends TestCase
             'ats' => ['status' => 'approved', 'expires_on' => '2026-11-20', 'days_left' => 10],
             'inquiries' => ['last_30_days' => 1, 'waiting_for_reply' => 0],
             'attention' => [['reason' => 'ats_ending', 'detail' => 'Authority to Sell ends in 10 days (2026-11-20).']],
+            // The one link to show for the row: its public page, because the website lists it.
+            'link' => self::SITE.'/lahug-condo-cebu-city',
             'links' => [
                 'public' => self::SITE.'/lahug-condo-cebu-city',
                 'edit' => self::SITE.'/agent/create-listing?edit='.$this->id['L1'],
@@ -773,6 +777,16 @@ class MyListingsTest extends TestCase
         $this->assertFalse($private['on_the_website']);
         $this->assertStringContainsString('Private', $private['on_the_website_note']);
         $this->assertNull($private['links']['public']);
+        // It still has one link: a member's listing opens in the team's audit view for the leader.
+        $this->assertSame(self::SITE.'/agent/listing-audit-queue?listing='.$this->id['L10'], $private['link']);
+        $this->assertSame($this->row($all, 'L1')['links']['public'], $this->row($all, 'L1')['link']);
+
+        // The leader's own, made private, opens in their edit form: in the team's list and in their own.
+        DB::table('listings')->where('id', $this->id['L9'])->update(['visibility' => 'private']);
+        $form = self::SITE.'/agent/create-listing?edit='.$this->id['L9'];
+        $this->assertSame($form, $this->row($this->team(['needs' => 'all', 'per_page' => 25]), 'L9')['link']);
+        $this->assertSame($form, $this->row($this->mine(['needs' => 'all', 'per_page' => 25]), 'L9')['link']);
+        $this->assertSame($form, $this->mine(['listing_id' => $this->id['L9']])['link']);
 
         // Public, but its agent is not active any more: the website keeps it off its searches and lists.
         DB::table('agents')->where('id', $this->id['a2'])->update(['status' => 'inactive']);
@@ -782,6 +796,7 @@ class MyListingsTest extends TestCase
         $this->assertFalse($gone['on_the_website']);
         $this->assertStringContainsString('agent is not active', $gone['on_the_website_note']);
         $this->assertNull($gone['links']['public']);
+        $this->assertSame(self::SITE.'/agent/listing-audit-queue?listing='.$this->id['L3'], $gone['link']);
     }
 
     // ── One listing in full ─────────────────────────────────────────────────
@@ -917,8 +932,9 @@ class MyListingsTest extends TestCase
     {
         $answer = $this->team(['listing_id' => $this->id['L8']]);
 
-        $this->assertSame(['id' => $this->id['a2'], 'name' => 'Agent '.$this->id['u2']], $answer['agent']);
+        $this->assertSame(['id' => $this->id['a2'], 'name' => 'Agent '.$this->id['u2'], 'link' => self::SITE.'/agent/agents/'.$this->id['a2']], $answer['agent']);
         $this->assertNull($answer['links']['edit'], 'only a listing\'s own agent (or an admin) has the edit form');
+        $this->assertSame($answer['links']['public'], $answer['link'], 'a member\'s public listing opens on its public page');
         $this->assertSame(self::SITE.'/agent/team-listings?search=FH-'.$this->listingNumber('L8'), $answer['links']['page']);
 
         // The leader's own listing, in the team's list, has the form.
@@ -950,8 +966,8 @@ class MyListingsTest extends TestCase
         $this->assertSame($team['summary']['needs_attention'], $team['paging']['total'], 'with no filter, the count is the list');
 
         $this->assertSame([
-            ['id' => $this->id['a1'], 'name' => 'Agent '.$this->id['u1'], 'listings' => 3, 'needs_attention' => 2, 'flagged' => 0, 'sent_back' => 1, 'ats_expired' => 0, 'ats_ending' => 1, 'waiting_for_reply' => 1],
-            ['id' => $this->id['a2'], 'name' => 'Agent '.$this->id['u2'], 'listings' => 3, 'needs_attention' => 2, 'flagged' => 1, 'sent_back' => 0, 'ats_expired' => 2, 'ats_ending' => 0, 'waiting_for_reply' => 0],
+            ['id' => $this->id['a1'], 'name' => 'Agent '.$this->id['u1'], 'link' => self::SITE.'/agent/agents/'.$this->id['a1'], 'listings' => 3, 'needs_attention' => 2, 'flagged' => 0, 'sent_back' => 1, 'ats_expired' => 0, 'ats_ending' => 1, 'waiting_for_reply' => 1],
+            ['id' => $this->id['a2'], 'name' => 'Agent '.$this->id['u2'], 'link' => self::SITE.'/agent/agents/'.$this->id['a2'], 'listings' => 3, 'needs_attention' => 2, 'flagged' => 1, 'sent_back' => 0, 'ats_expired' => 2, 'ats_ending' => 0, 'waiting_for_reply' => 0],
         ], $team['by_agent']['members']);
         $this->assertArrayNotHasKey('not_shown', $team['by_agent']);
 
@@ -1168,14 +1184,16 @@ class MyListingsTest extends TestCase
         }
     }
 
-    public function test_the_agents_in_a_team_answer_are_only_an_id_and_a_name(): void
+    public function test_the_agents_in_a_team_answer_are_only_an_id_a_name_and_the_leaders_page_for_them(): void
     {
         foreach ($this->team(['needs' => 'all', 'per_page' => 25])['rows'] as $row) {
-            $this->assertSame(['id', 'name'], array_keys($row['agent']));
+            $this->assertSame(['id', 'name', 'link'], array_keys($row['agent']));
+            $this->assertSame(self::SITE.'/agent/agents/'.$row['agent']['id'], $row['agent']['link']);
         }
 
         foreach ($this->team()['by_agent']['members'] as $member) {
-            $this->assertSame(['id', 'name', 'listings', 'needs_attention', 'flagged', 'sent_back', 'ats_expired', 'ats_ending', 'waiting_for_reply'], array_keys($member));
+            $this->assertSame(['id', 'name', 'link', 'listings', 'needs_attention', 'flagged', 'sent_back', 'ats_expired', 'ats_ending', 'waiting_for_reply'], array_keys($member));
+            $this->assertSame(self::SITE.'/agent/agents/'.$member['id'], $member['link']);
         }
     }
 
@@ -1297,5 +1315,28 @@ class MyListingsTest extends TestCase
         }
 
         return $keys;
+    }
+
+    // ── Every row says where it opens ───────────────────────────────────────
+
+    public function test_every_listing_in_a_list_says_where_it_opens_for_an_agent_and_a_team_leader_however_the_page_address_reads(): void
+    {
+        foreach (['as it stands', 'with page addresses the output lock would break'] as $pass => $state) {
+            if ($pass === 1) {
+                $this->breakEveryListingAddress();
+            }
+
+            foreach ([['my_listings', $this->agentKey, 'an agent'], ['my_listings', $this->leaderKey, 'a team leader, their own'], ['team_listings', $this->leaderKey, 'a team leader, the team']] as [$tool, $key, $who]) {
+                $rows = $this->ask($tool, $key, ['needs' => 'all', 'per_page' => 25])['rows'];
+
+                $this->assertEveryRowIsLinked($rows, "{$tool} for {$who}, {$state}");
+                // Their own listing, or a member's: there is always a page for it (the public one, the edit form or the team's audit view).
+                $this->assertNotContains(null, array_column($rows, 'link'), "{$tool} for {$who}, {$state}");
+            }
+
+            $team = $this->team(['needs' => 'all', 'per_page' => 25]);
+            $this->assertEveryRowIsLinked(array_column($team['rows'], 'agent'), "team_listings: the agents, {$state}");
+            $this->assertEveryRowIsLinked($team['by_agent']['members'], "team_listings: by member, {$state}");
+        }
     }
 }

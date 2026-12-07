@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Mcp\Support\Capability;
 use App\Mcp\Support\McpKeys;
+use App\Mcp\Support\McpLinks;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\Reports\Digest\InquirySummarySettings;
@@ -12,6 +13,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\AssertsRecordLinks;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
 
@@ -22,6 +24,7 @@ use Tests\TestCase;
  */
 class FhInquirySummaryTest extends TestCase
 {
+    use AssertsRecordLinks;
     use CreatesExecutiveReportTables;
 
     private const ENDPOINT = '/mcp/filipinohomes';
@@ -267,5 +270,49 @@ class FhInquirySummaryTest extends TestCase
         $this->answer(['region' => 'cebu']);
 
         $this->assertSame('ok', DB::table('mcp_calls')->where('tool', 'fh_inquiry_summary')->value('outcome'));
+    }
+
+    // ── Every row says where it opens ───────────────────────────────────────
+
+    public function test_every_agent_listing_and_inquiry_of_a_region_says_where_it_opens_however_the_page_address_reads(): void
+    {
+        foreach (['as it stands', 'with page addresses the output lock would break'] as $pass => $state) {
+            if ($pass === 1) {
+                $this->breakEveryListingAddress();
+            }
+
+            $cebu = $this->answer(['region' => 'cebu'])['regions'][0];
+
+            $this->assertEveryRowIsLinked($cebu['agents'], "fh_inquiry_summary: the agents, {$state}");
+            $this->assertEveryRowIsLinked($cebu['top_listings'], "fh_inquiry_summary: the listings, {$state}");
+            $this->assertEveryRowIsLinked($cebu['inquiries'], "fh_inquiry_summary: the inquiries, {$state}");
+            $this->assertNotContains(null, array_column($cebu['top_listings'], 'link'), 'an admin has a page for every listing');
+
+            foreach ($cebu['top_listings'] as $listing) {
+                // One link, chosen for the admin, in place of the address the email carries.
+                $this->assertArrayNotHasKey('url', $listing);
+                $this->assertArrayNotHasKey('slug', $listing);
+                $this->assertSame(
+                    $pass === 0 && $listing['on_the_website']
+                        ? McpLinks::site().'/'.DB::table('listings')->where('id', $listing['listing_id'])->value('slug')
+                        : McpLinks::site().'/admin/listing-audit-queue?listing='.$listing['listing_id'],
+                    $listing['link'],
+                );
+            }
+
+            foreach ($cebu['inquiries'] as $inquiry) {
+                $this->assertSame(McpLinks::site().'/inbox/chat-'.$inquiry['chat_id'], $inquiry['link']);
+            }
+
+            foreach ($cebu['agents'] as $agent) {
+                $this->assertSame(McpLinks::site().'/admin/agents/'.$agent['agent_id'], $agent['link']);
+            }
+        }
+
+        // The glance (no region) links its agents and listings too.
+        foreach ($this->answer()['regions'] as $region) {
+            $this->assertEveryRowIsLinked($region['agents'], 'fh_inquiry_summary at a glance: the agents', false);
+            $this->assertEveryRowIsLinked($region['top_listings'], 'fh_inquiry_summary at a glance: the listings');
+        }
     }
 }

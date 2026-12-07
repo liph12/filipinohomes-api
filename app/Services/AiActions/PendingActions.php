@@ -136,7 +136,7 @@ final class PendingActions
     }
 
     /**
-     * Makes a change at once, because nobody but the person can see it (an event saved hidden), and keeps a row of it as
+     * Makes a change at once, because the public cannot see it yet (a new event), and keeps a row of it as
      * done, so it is on the list of what Claude did and its audit rows say so. `$do` runs as the person, inside the same
      * transaction as the row, and gives back what was made: `message`, `link`, and `record_id` when it has one. If it throws,
      * nothing is kept.

@@ -59,6 +59,7 @@ final class AgentKnowledge
         'numbers' => ['How your numbers are counted', 'Days, "as of now" numbers, where data starts and how a number is split.'],
         'ai' => ['Claude and your account', 'Connecting Claude, and what it can do for you.'],
         'tools' => ['The tools of this connection', 'Each tool that is yours, and which are open to you right now.'],
+        'open' => ['Opening a record', 'Which page opens a listing, an agent, an inquiry, a lead, an event or a team.'],
     ];
 
     /** A team leader's one more topic, shown after the others. */
@@ -88,7 +89,7 @@ final class AgentKnowledge
         'my_metric_records' => ['agent', 'the records behind a number, a page at a time'],
         'my_lookup' => ['agent', 'the id of a place, project or property type from part of its name'],
         'my_events' => ['agent', 'the events you created'],
-        'my_event_prepare' => ['agent', 'save a new event hidden, or prepare a change to one of yours that you confirm on the website'],
+        'my_event_prepare' => ['agent', 'save a new event (not public yet), or prepare a change to one of yours that you confirm on the website'],
         'my_save_reply_draft' => ['agent', 'a reply to one of your inquiries, saved as a draft you read, edit and send on the website'],
         'my_listing_change_prepare' => ['agent', 'prepare marking one of your listings sold, rented or leased, making it public or private, or changing its price, which you confirm on the website'],
         'my_actions' => ['agent', 'what became of the changes and reply drafts prepared for you: waiting, made, cancelled or run out'],
@@ -261,6 +262,7 @@ final class AgentKnowledge
             'numbers' => self::numbersTopic($leader),
             'ai' => self::aiTopic($leader),
             'tools' => self::toolsTopic($role),
+            'open' => self::openTopic($leader),
             'team' => self::teamTopic(),
         };
     }
@@ -497,15 +499,17 @@ final class AgentKnowledge
         return [
             'how' => [
                 'Events (in the menu) is the manager for the company events you created: title, description, start and end time, place, a video link and a cover photo. An event can run up to 7 consecutive days, each with its own time and seats. Times are in the event\'s own time zone, Asia/Manila unless changed.',
-                'Each event has a public page at /events/{slug} with a registration form. The address is made once from the title and never changes, so shared links keep working.',
+                'An event you make belongs to you and is added to your own page (My Page), so you need to have made it first, in the Website Builder. An admin sets where agents\' events appear: on your own page only, or wherever each agent chooses: your own page, the Filipino Homes events page, or both. You can still change the events you already made when you have no page.',
+                'Each event has a public page with a registration form, on the Filipino Homes events page, on your own page, or on both, depending on where it appears. Its address is made once from the title and never changes, so shared links keep working, and either address opens the event while it is shown somewhere.',
                 'An event can be taken off the public site without deleting it (not public), and registration can be closed. An optional capacity limits sign-ups; registration also closes by itself a day after the last day of the event starts (or when it ends, if that is later), and a person can register once per mobile number. The sign-up form asks name, email and mobile number, then the event\'s own questions (up to 20) and who invited the person.',
                 'An event card has: who signed up (a list, a CSV and a printable attendance sheet), a QR code for the public page, a raffle drawn from the people who signed up, and edit. An admin deletes an event; you do not.',
                 'The raffle is not saved: its winners are gone when the window closes. A cover photo can be a JPEG, PNG or WebP of up to 15 MB.',
-                self::line('my_events', 'my_events lists your events with when and where, how many days, whether they are public, seats and how many signed up (not who); with an event_id it opens one in full.'),
-                self::line('my_event_prepare', 'my_event_prepare saves a new event hidden, with registration closed, and prepares a change to one of your events: a new event is saved at once, but you add its photo and publish it on the Events page, and a change waits for you to open the link and press the button on the website, where you see each field before and after. For a new event Claude first asks for what is missing (the date, the venue, the days, the seats, a video link, extra sign-up questions) and repeats it back; a change to an event changes nothing until you confirm it on the website.'),
+                self::line('my_events', 'my_events lists your events with when and where, where each appears, how many days, whether they are public, seats and how many signed up (not who), and says whether you can add an event yet and whether you choose where events appear; with an event_id it opens one in full.'),
+                self::line('my_event_prepare', 'my_event_prepare saves a new event to your own page and prepares a change to one of your events: a new event is saved at once, but it is not visible to the public yet and not taking sign-ups yet, so you add its photo and make it public on the Events page, and a change waits for you to open the link and press the button on the website, where you see each field before and after. For a new event Claude first asks for what is missing (the date, the venue, the days, the seats, a video link, extra sign-up questions) and repeats it back; a change to an event changes nothing until you confirm it on the website.'),
             ],
             'pages' => [
                 ['Events', '/agent/events', 'create and edit your events; sign-ups, QR code, raffle'],
+                ['Website Builder', '/agent/page-builder', 'make your own page, which your events are added to'],
                 ['Public events', '/events', 'what visitors see'],
             ],
             'ask' => [
@@ -595,7 +599,7 @@ final class AgentKnowledge
                 'What Claude can do for you is in your tools (see tools): '.($leader ? 'the my_ ones are your own work, the team_ ones your team\'s' : 'the my_ ones are your own work').'. It can read your numbers, and your records: your inbox, your leads and your listings.',
                 'The records open with the "'.$records->title().'" switch, which an admin sets in System Settings > AI access; for an agent or a team leader it has to be set to '.self::EVERYONE.'. They are Claude\'s alone: another AI is not offered them. A record comes with a link to its page on the website, and never with a phone number or an email address.',
                 'Claude can prepare a listing from a flyer or a description. It is not a listing: only you see it, and you finish it on the website (photos, ATS file, map pin) and press Create. That is the "'.self::PREPARES.'" switch.',
-                'With the "'.Capability::Actions->title().'" switch on (an admin sets it, and for an agent or a team leader it has to be set to '.self::EVERYONE.'), Claude can save a new event for you hidden, with registration closed (you add the photo and publish it on the website), and prepare a change to one of your events, which waits for you to open the link and press the button on the website. It can also write a reply to one of your inquiries as a draft: you open the link, read it in the inquiry\'s message box, edit it and press Send yourself. my_actions tells Claude what became of them.',
+                'With the "'.Capability::Actions->title().'" switch on (an admin sets it, and for an agent or a team leader it has to be set to '.self::EVERYONE.'), Claude can save a new event for you that is not visible to the public yet and not taking sign-ups yet (you add the photo and make it public on the website; it is added to your own page, which you need to have), and prepare a change to one of your events, which waits for you to open the link and press the button on the website. It can also write a reply to one of your inquiries as a draft: you open the link, read it in the inquiry\'s message box, edit it and press Send yourself. my_actions tells Claude what became of them.',
                 'Everything else Claude only reads. It cannot publish a listing, change or delete one, send a reply to a client by itself, or show anyone\'s phone number or email address.',
             ],
             'pages' => [
@@ -634,7 +638,7 @@ final class AgentKnowledge
             'how' => [
                 $open === [] ? 'No tool is open to you right now.' : 'Open to you right now: '.implode('; ', $open).'.',
                 $not === [] ? null : 'Not open to you right now: '.implode('; ', $not).'.',
-                'They only read, except the prepared listing (it saves a listing only you can see), my_event_prepare, which saves a new event hidden and prepares a change to one of your events for you to confirm on the website, and my_save_reply_draft, which keeps a reply for you to read, edit and send yourself. my_actions reads what became of them. None shows a phone number or an email address: a record has a link to its page on the website.',
+                'They only read, except the prepared listing (it saves a listing only you can see), my_event_prepare, which saves a new event (not public yet) and prepares a change to one of your events for you to confirm on the website, and my_save_reply_draft, which keeps a reply for you to read, edit and send yourself. my_actions reads what became of them. None shows a phone number or an email address: a record has a link to its page on the website.',
             ],
             'pages' => [
                 ['AI page', '/agent/ai-connections', 'connect Claude, and your prepared listings'],
@@ -644,6 +648,51 @@ final class AgentKnowledge
                 ['Which numbers exist about my inquiries?', 'my_metrics_catalog'],
             ],
             'see_also' => ['ai', 'numbers'],
+        ];
+    }
+
+    /**
+     * Which page opens which kind of record for an agent, and for a team leader: what RecordLinks chooses, in words. It is
+     * a reference for explaining a link, never a recipe for making one (an address template would invite exactly that), so
+     * the pages are named and the addresses are not spelled out. A test holds this topic and RecordLinks together: a page
+     * the code starts linking to has to be named here, and a page named here has to be one the code links to.
+     *
+     * @return array<string, mixed>
+     */
+    private static function openTopic(bool $leader): array
+    {
+        return [
+            'how' => [
+                'Every record in an answer comes with a link: the page that opens that record for you. The lines below say which page that is, so a link can be explained. An address is not put together from them.',
+                'A listing opens on its public page while it is on the website: public, and its agent active. Your own listing that is not on the website (a private one) opens in its edit form: the Create Listing form with the listing in it.',
+                $leader ? 'A member\'s listing that is not on the website opens in Audit Team Listings, which shows any listing of your team.' : null,
+                'Another agent\'s listing that is not on the website has no page for you: its link is empty.',
+                $leader
+                    ? 'An agent of your team opens on your page for that member. Any other agent opens on their public profile, which is only there while they are active.'
+                    : 'An agent opens on their public profile, which is only there while they are active.',
+                $leader
+                    ? 'An inquiry opens on its thread in your inbox: your own on the Mine scope, a member\'s on the Moderating scope.'
+                    : 'An inquiry opens on its thread in your inbox.',
+                'A lead (a buyer\'s or a seller\'s brief) opens on your Buyers & Sellers Link page, on its own view, with that lead open.',
+                'An event you made opens in its editor on your Events page. Someone else\'s event opens on its public page, once it is public, at the address where it appears.',
+                $leader ? 'A team has no page of its own: a team you lead opens Team Members.' : 'A team has no page of its own.',
+                'A record with no page says so: its link is empty.',
+            ],
+            'pages' => array_merge([
+                ['Create Listing', '/agent/create-listing', 'your own listing, open in its edit form'],
+                ['My Inquiries', '/agent/listing-inquiries', 'an inquiry\'s thread', ['tab' => 'inquiries', 'scope' => 'mine']],
+                ['Buyers & Sellers Link', '/agent/buyers-link', 'a lead, open on its view'],
+                ['Events', '/agent/events', 'an event you made, open in its editor'],
+            ], $leader ? [
+                ['Audit Team Listings', '/agent/listing-audit-queue', 'a member\'s listing, open to read'],
+                ['Team Members', '/agent/team-activity/team-members', 'the people of the team you lead'],
+            ] : []),
+            'ask' => [
+                ['List my listings in one town, each with its link.', 'my_metric_records', 'listings.total'],
+                ['What needs a reply right now?', 'my_inbox'],
+                ['Which of my listings need attention?', 'my_listings'],
+            ],
+            'see_also' => ['listings', 'inquiries'],
         ];
     }
 

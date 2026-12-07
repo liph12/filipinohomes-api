@@ -16,7 +16,7 @@ use Laravel\Mcp\Server\Attributes\RendersApp;
 use Laravel\Mcp\Server\Attributes\Title;
 
 /**
- * Shows the "Add cover photo" box in the chat (EventCoverApp) for an event that is still hidden: the person chooses,
+ * Shows the "Add cover photo" box in the chat (EventCoverApp) for an event that is not public yet: the person chooses,
  * drops or pastes the photo there and presses "Save as cover" (event_cover_from_app, the box's own call). It is how a
  * photo reaches FH from inside the Claude app: a photo pasted into a chat message never reaches a connector, and
  * Claude's sandbox may not reach FH, but the box runs in the person's own browser and talks through the connector.
@@ -24,8 +24,8 @@ use Laravel\Mcp\Server\Attributes\Title;
  * changed in its editor.
  */
 #[Name('event_cover_photo')]
-#[Title('Filipino Homes: add the cover photo of a hidden event (a box in the chat)')]
-#[Description('The FIRST thing to use when a person wants to add or change the cover photo of an event that is still hidden (one you just saved), including when they attached the photo to their message: it shows a box in the chat where they choose, drop or paste the photo and press "Save as cover"; an event has one photo. A photo attached to a chat message cannot reach Filipino Homes by itself, so ask them to put it in the box. Do not try an upload from your code sandbox first: it is usually blocked and only makes the person wait. The photo of an event that is already public is changed in its editor. If the box does not appear for them, give them the editor_link from the answer instead.')]
+#[Title('Filipino Homes: add the cover photo of an event that is not public yet (a box in the chat)')]
+#[Description('The FIRST thing to use when a person wants to add or change the cover photo of an event that is not public yet (one you just saved), including when they attached the photo to their message: it shows a box in the chat where they choose, drop or paste the photo and press "Save as cover"; an event has one photo. A photo attached to a chat message cannot reach Filipino Homes by itself, so ask them to put it in the box. Do not try an upload from your code sandbox first: it is usually blocked and only makes the person wait. The photo of an event that is already public is changed in its editor. If the box does not appear for them, give them the editor_link from the answer instead.')]
 #[RendersApp(EventCoverApp::class)]
 final class EventCoverPhoto extends ActionTool
 {
@@ -44,7 +44,7 @@ final class EventCoverPhoto extends ActionTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'event_id' => $schema->integer()->min(1)->required()->description('The event\'s id (from the events tool, or the answer that saved it). It has to be one that is still hidden.'),
+            'event_id' => $schema->integer()->min(1)->required()->description('The event\'s id (from the events tool, or the answer that saved it). It has to be one that is not public yet.'),
         ];
     }
 

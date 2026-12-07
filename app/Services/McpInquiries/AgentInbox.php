@@ -6,6 +6,7 @@ use App\Mcp\Support\ClientText;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpPage;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use App\Services\Inquiry\UnansweredInquiryService;
 use App\Services\Reports\Executive\ReportRange;
 use Illuminate\Database\Query\Builder;
@@ -267,6 +268,9 @@ final class AgentInbox
             ->leftJoin('agents as ca', fn ($join) => $join->on('ca.user_id', '=', 'ch.user_id')->whereNull('ca.deleted_at'))
             ->leftJoin('roles as cr', 'cr.id', '=', 'cu.role_id')
             ->leftJoin('properties as lp', 'lp.id', '=', 'l.property_id')
+            // The listing's own agent: their state decides with its visibility whether the website lists it, and their
+            // account says whether the listing is the reader's own or a member's.
+            ->leftJoin('agents as lo', 'lo.id', '=', 'l.agent_id')
             ->select([
                 'ch.id as chat_id', 'c.id as conversation_id', 'c.status as status',
                 'c.created_at as sent_at', 'c.reviewed_at as approved_at',
@@ -274,6 +278,7 @@ final class AgentInbox
                 'l.id as listing_id', 'l.name as listing_name', 'l.slug as listing_slug', 'l.code as listing_code',
                 DB::raw('CASE WHEN l.deleted_at IS NULL THEN 0 ELSE 1 END as listing_removed'),
                 'lp.status as listing_status',
+                'l.visibility as listing_visibility', 'lo.status as listing_agent_status', 'lo.deleted_at as listing_agent_deleted_at', 'lo.user_id as listing_owner_user_id',
                 'cu.name as client_name', 'ca.first_name as client_first', 'ca.last_name as client_last', 'cr.name as client_role',
                 ...InquiryFacts::onFileColumns('cu', 'ca', 'client'),
             ]);
@@ -313,6 +318,8 @@ final class AgentInbox
             $minutes = InquiryFacts::minutesSince($since);
             $said = $heard[$id] ?? null;
             $slug = (string) ($row->listing_slug ?? '');
+            // The row's own link: the inquiry's thread, which the website opens in the person's own inbox.
+            $thread = RecordLinks::thread($slug === '' ? null : $slug, (int) $row->chat_id);
 
             return [
                 'chat_id' => (int) $row->chat_id,
@@ -323,7 +330,13 @@ final class AgentInbox
                     'name' => $row->listing_name === null ? null : mb_substr((string) $row->listing_name, 0, 160),
                     'code' => $row->listing_code,
                     'status' => $row->listing_status,
-                    'link' => (bool) $row->listing_removed || $slug === '' ? null : McpLinks::listing($slug),
+                    'link' => (bool) $row->listing_removed ? null : $this->listingLink(
+                        $scope,
+                        (int) $row->listing_id,
+                        $slug,
+                        RecordLinks::onWebsite($row->listing_visibility, $row->listing_agent_status, $row->listing_agent_deleted_at),
+                        $row->listing_owner_user_id === null ? null : (int) $row->listing_owner_user_id,
+                    ),
                     'removed' => (bool) $row->listing_removed,
                 ],
                 'client' => [
@@ -350,8 +363,9 @@ final class AgentInbox
                     'last_at' => InquiryFacts::manila($said['client_last'] ?? null),
                 ],
                 'last_reply_at' => InquiryFacts::manila($said['reply_last'] ?? null),
+                'link' => $thread,
                 'links' => [
-                    'thread' => McpLinks::thread($slug === '' ? null : $slug, (int) $row->chat_id),
+                    'thread' => $thread,
                     'inbox_page' => $pageLink,
                 ],
             ];
@@ -373,8 +387,21 @@ final class AgentInbox
             'name' => $member['name'] ?? null,
             'status' => $member['status'] ?? null,
             'is_you' => $you,
-            'link' => $member === null || $you ? null : McpLinks::agentPage(McpRole::TeamLeader, $member['agent_id']),
+            // A leader's page for the member; the leader's own row has none.
+            'link' => $member === null ? null : RecordLinks::agent(McpRole::TeamLeader, (int) $member['agent_id'], null, false, led: ! $you),
         ];
+    }
+
+    /**
+     * A listing's page for whoever reads this inbox (RecordLinks): its public page while the website lists it; otherwise
+     * the reader's own edit form when the listing is theirs, or the team's audit view for a leader reading a member's.
+     */
+    private function listingLink(InboxScope $scope, int $listingId, string $slug, bool $onWebsite, ?int $ownerUserId): ?string
+    {
+        $own = $ownerUserId !== null && $ownerUserId === $scope->viewer;
+        $led = $scope->team && ! $own && $ownerUserId !== null && isset($scope->members[$ownerUserId]);
+
+        return RecordLinks::listing($scope->team ? McpRole::TeamLeader : McpRole::Agent, $listingId, $slug, $onWebsite, $own, $led);
     }
 
     /**
@@ -488,7 +515,8 @@ final class AgentInbox
         $thread = $this->reader->thread($chatId);
         $unread = $this->unread($scope->viewer, [(int) $conversation->id]);
 
-        $listing = $thread['listing'] === null ? null : $thread['listing'] + $this->listingState((int) $conversation->listing_id);
+        // The reader's facts and link take the place of the admin's: the same keys, said for this person.
+        $listing = $thread['listing'] === null ? null : array_merge($thread['listing'], $this->listingState($scope, (int) $conversation->listing_id, (bool) $thread['listing']['removed']));
         $flags = $thread['flags'];
 
         // Whether the agent is away from FH is a fact about a member, not about yourself.
@@ -511,6 +539,7 @@ final class AgentInbox
             'messages_shown' => $thread['messages_shown'],
             'earlier_messages_not_shown' => $thread['earlier_messages_not_shown'],
             'messages' => $thread['messages'],
+            'link' => $thread['link'],
             'links' => [
                 'thread' => $thread['links']['thread'],
                 'inbox_page' => $scope->team ? McpLinks::teamInquiries() : McpLinks::agentInquiries(),
@@ -520,17 +549,29 @@ final class AgentInbox
     }
 
     /**
-     * The listing's status and visibility, which the thread header of the admin's reader does not carry.
+     * The listing's status and visibility, which the thread header of the admin's reader does not carry, and its link as
+     * this person opens it (the admin's reader gave the admin's).
      *
-     * @return array{status: string|null, visibility: string|null}
+     * @return array{link: string|null, status: string|null, visibility: string|null}
      */
-    private function listingState(int $listingId): array
+    private function listingState(InboxScope $scope, int $listingId, bool $removed): array
     {
         $row = DB::table('listings as l')
             ->leftJoin('properties as p', 'p.id', '=', 'l.property_id')
+            ->leftJoin('agents as lo', 'lo.id', '=', 'l.agent_id')
             ->where('l.id', $listingId)
-            ->first(['l.visibility', 'p.status']);
+            ->first(['l.slug', 'l.visibility', 'p.status', 'lo.status as agent_status', 'lo.deleted_at as agent_deleted_at', 'lo.user_id as owner_user_id']);
 
-        return ['status' => $row === null ? null : $row->status, 'visibility' => $row === null ? null : $row->visibility];
+        return [
+            'link' => $row === null || $removed ? null : $this->listingLink(
+                $scope,
+                $listingId,
+                (string) $row->slug,
+                RecordLinks::onWebsite($row->visibility, $row->agent_status, $row->agent_deleted_at),
+                $row->owner_user_id === null ? null : (int) $row->owner_user_id,
+            ),
+            'status' => $row === null ? null : $row->status,
+            'visibility' => $row === null ? null : $row->visibility,
+        ];
     }
 }

@@ -7,6 +7,7 @@ use App\Mcp\Support\ClientText;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpPage;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -271,20 +272,30 @@ final class AuditLogReader
             ], fn (mixed $value): bool => $value !== null && $value !== ''),
             'changed_fields' => $named === [] ? null : array_slice($named, 0, 20),
             'changes' => $changes === [] ? null : $changes,
-            'open' => $this->open($row, $type),
-        ], fn (mixed $value): bool => $value !== null && $value !== '');
+        ], fn (mixed $value): bool => $value !== null && $value !== '')
+            // A row always says where what it is about opens, or that nothing does (null): unlike the facts above, it is never left out.
+            + ['link' => $this->link($row, $type)];
     }
 
-    /** A page for what the row is about, where the admin side has one that opens on an id. */
-    private function open(object $row, ?string $type): ?string
+    /**
+     * The page of what the row is about, where the admin has one that opens on an id (RecordLinks): a listing's read
+     * view, an agent's page, an inquiry's thread, an event's editor, a team's agents. Only an id is known here, so a
+     * listing opens on the admin's side whatever its visibility. A record that was deleted has no page.
+     */
+    private function link(object $row, ?string $type): ?string
     {
         if ($row->auditable_id === null || $row->event === 'deleted') {
             return null;
         }
 
+        $id = (int) $row->auditable_id;
+
         return match ($type) {
-            'Listing' => McpLinks::listingEdit(McpRole::Admin, (int) $row->auditable_id),
-            'Agent' => McpLinks::agentPage(McpRole::Admin, (int) $row->auditable_id),
+            'Listing' => RecordLinks::listing(McpRole::Admin, $id, null, false),
+            'Agent' => RecordLinks::agent(McpRole::Admin, $id, null, false),
+            'Chat' => RecordLinks::thread(null, $id),
+            'CompanyEvent' => RecordLinks::companyEvent(McpRole::Admin, $id, null, false),
+            'Team' => RecordLinks::team(McpRole::Admin, $id),
             default => null,
         };
     }

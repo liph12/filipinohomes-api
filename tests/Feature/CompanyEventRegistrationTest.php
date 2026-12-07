@@ -221,6 +221,49 @@ class CompanyEventRegistrationTest extends TestCase
         $this->assertLessThan(min($writes), min($counts), 'the seats are counted before the sign-up is written');
     }
 
+    /**
+     * The same for an event an agent made: where it appears is checked from the first read, before the transaction (it reads the
+     * setting, the agent and their page), so inside it the locking read of the event is still the first statement and nothing else is read before it.
+     */
+    public function test_the_first_statement_inside_the_sign_up_transaction_is_the_locking_read_for_an_agents_event_too(): void
+    {
+        [$agentId, $agentUser] = $this->makeAgent();
+        $this->givePage($agentId, 'juan-agent');
+        $slug = $this->makeEvent(['slug' => 'agent-fair', 'agent_id' => $agentId, 'placement' => 'own_page', 'created_by' => $agentUser]);
+        $log = [];
+        $this->app['events']->listen(\Illuminate\Database\Events\TransactionBeginning::class, function () use (&$log): void {
+            $log[] = 'BEGIN';
+        });
+        $this->app['events']->listen(\Illuminate\Database\Events\TransactionCommitted::class, function () use (&$log): void {
+            $log[] = 'COMMIT';
+        });
+        DB::listen(function (\Illuminate\Database\Events\QueryExecuted $query) use (&$log): void {
+            $log[] = $query->sql;
+        });
+
+        $this->register($slug, $this->person())->assertCreated();
+
+        $begin = array_search('BEGIN', $log, true);
+        $commit = array_search('COMMIT', $log, true);
+        $this->assertNotFalse($begin);
+        $this->assertGreaterThan($begin, $commit);
+
+        // Where the event appears was read before the transaction began (the agent and their page are in the part before it).
+        $before = implode("\n", array_slice($log, 0, $begin));
+        $this->assertStringContainsString('from "agents"', $before);
+        $this->assertStringContainsString('from "page_builder"', $before);
+
+        $inside = array_slice($log, $begin + 1, $commit - $begin - 1);
+        $this->assertMatchesRegularExpression('/^select .* from "company_events" where .*"slug" = \?/i', $inside[0], 'the event is read first');
+        $this->assertStringContainsString('"is_public"', $inside[0]);
+        $this->assertSame([], array_filter(array_slice($inside, 0, 1), fn (string $sql): bool => str_contains($sql, 'company_event_registrations') || str_contains($sql, '"agents"') || str_contains($sql, '"settings"') || str_contains($sql, 'page_builder')));
+
+        $writes = array_keys(array_filter($inside, fn (string $sql): bool => str_starts_with(strtolower($sql), 'insert')));
+        $counts = array_keys(array_filter($inside, fn (string $sql): bool => str_contains($sql, 'company_event_registrations') && str_starts_with(strtolower($sql), 'select')));
+        $this->assertNotSame([], $writes);
+        $this->assertLessThan(min($writes), min($counts), 'the seats are counted before the sign-up is written');
+    }
+
     // ── When it closes ──────────────────────────────────────────────────────
 
     public function test_the_form_closes_a_day_after_the_last_day_starts_not_when_the_event_ends(): void

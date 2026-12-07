@@ -61,6 +61,7 @@ final class SiteKnowledge
         'system' => ['System pages', 'System Users and roles, System Logs and System Settings.'],
         'ai' => ['The AI Report and AI access', 'The AI Report, AI Connections and the switches for what an AI may do.'],
         'tools' => ['The tools of this connection', 'Each tool of this connection and what it answers.'],
+        'open' => ['Opening a record', 'Which page opens a listing, an agent, an inquiry, a lead, an event or a team.'],
     ];
 
     /** The words the website uses for the three positions of an AI switch (System Settings > AI access), by the mode that holds them. */
@@ -177,6 +178,7 @@ final class SiteKnowledge
             'system' => self::systemTopic(),
             'ai' => self::aiTopic(),
             'tools' => self::toolsTopic(),
+            'open' => self::openTopic(),
         };
     }
 
@@ -545,7 +547,8 @@ final class SiteKnowledge
         return [
             'how' => [
                 'Events (in the menu\'s Agents group) is the company events manager: title, description, start and end time, place, a video link and pictures. An event can run up to 7 consecutive days, each with its own time and seats. Times are shown in the event\'s own time zone, Asia/Manila unless changed.',
-                'Each event has a public page at /events/{slug} with a registration form. The address is made once from the title and never changes, so shared links keep working.',
+                'Each event has a public page with a registration form, on the Filipino Homes events page. Its address is made once from the title and never changes, so shared links keep working. An event you make is a company event and is always on that page.',
+                'Agents make events too, on their own Events page, once they have a page of their own: the event appears on it. The setting "Agents\' events" in System Settings decides where: on the agent\'s page only (the default), or wherever each agent chooses (their page, the events page, or both). Changing it moves every agent\'s events at once and keeps each choice. An agent who is not active has their events not shown until they are back.',
                 'An event can be taken off the public site without deleting it (not public), and registration can be closed. An optional capacity limits sign-ups (each day of a longer event can have its own). Registration also closes by itself a day after the last day of the event starts, or when it ends if that is later, and a person can register once per mobile number.',
                 'The sign-up form asks name, email and mobile number, which days (for an event of several days), the event\'s own questions (up to 20: short or long text, number, date, email, phone, dropdown or yes/no) and who invited the person.',
                 'An event card has: who signed up (a list, a CSV and a printable attendance sheet as a PDF), a QR code for the public page, a raffle drawn from the people who signed up, edit and delete.',
@@ -714,7 +717,7 @@ final class SiteKnowledge
                 'System Settings has an "AI access (MCP)" card. Its switches are each '.$modes.': who may connect their own AI, ChatGPT\'s own switch, and Claude preparing listings. Admins also make keys for people there (a key is shown once, when it is made) and see every connection and every call an AI made.',
                 implode(' ', $switches),
                 'An admin\'s AI sees the whole company. An agent\'s sees only that agent\'s own numbers, and a team leader\'s also their team\'s. ChatGPT cannot use a key: people connect it from AI Connections.',
-                'An AI cannot delete anything, and cannot change anything by itself. Claude can save a prepared listing, which the agent finishes on the website, and, with the "Changes" switch on, an event saved hidden or a change that a person confirms on the website.',
+                'An AI cannot delete anything, and cannot change anything by itself. Claude can save a prepared listing, which the agent finishes on the website, and, with the "Changes" switch on, a new event saved (not public yet) or a change that a person confirms on the website.',
             ],
             'pages' => [
                 ['AI Report', '/admin/insights-analytics/ai-report', 'the hub: the summary and the five topics'],
@@ -753,7 +756,7 @@ final class SiteKnowledge
                 'fh_traffic: website visitors and where they came from (the Audience Insights numbers).',
                 'fh_ai_visibility: how AI assistants see and send people to the website (the AI Visibility numbers).',
                 'fh_clients: the client journey, repeat inquiries and what a missed reply costs (the Client Insights numbers).',
-                'fh_events: the company events, with how many signed up and each one\'s public page (with an event_id, one in full). With the "Changes" switch on, fh_event_prepare asks for what is missing and saves a new event hidden, with registration closed (the person adds its photo and publishes it on the Events page), or prepares a change to an event, which the person confirms on the website after seeing each field before and after. It cannot delete an event, pin its venue or show who signed up.',
+                'fh_events: the company events, with how many signed up, where each appears and its public page (with an event_id, one in full). With the "Changes" switch on, fh_event_prepare asks for what is missing and saves a new event, not public yet and not taking sign-ups (the person adds its photo and makes it public on the Events page), or prepares a change to an event, which the person confirms on the website. It cannot delete an event, pin its venue or show who signed up.',
                 'fh_site_guide: how the website works (this guide). fh_guide says what can be asked of the numbers.',
                 'fh_find: finds an agent, listing, team or event by name and gives the link to its page. fh_today: a one-call morning check. fh_system_status: how the website is doing (maintenance, outgoing messages, the approver and the assistant, the queue, the AI switches).',
                 implode(', ', $more->tools()).' open with the "'.$more->title().'" switch (System Settings > AI access: Off, Admins only or Everyone). They are not listed while it is Off. Their answers link to the page on the website.',
@@ -772,6 +775,42 @@ final class SiteKnowledge
                 ['What needs my attention today?', 'fh_today'],
             ],
             'see_also' => ['numbers', 'ai'],
+        ];
+    }
+
+    /**
+     * Which page opens which kind of record for an admin: what RecordLinks chooses, in words. It is a reference for
+     * explaining a link, never a recipe for making one (an address template would invite exactly that), so the pages are
+     * named and the addresses are not spelled out. A test holds this topic and RecordLinks together: a page the code starts
+     * linking to has to be named here, and a page named here has to be one the code links to.
+     *
+     * @return array<string, mixed>
+     */
+    private static function openTopic(): array
+    {
+        return [
+            'how' => [
+                'Every record in an answer comes with a link: the page that opens that record for the person asking. The lines below say which page that is, so a link can be explained. An address is not put together from them.',
+                'A listing opens on its public page while it is on the website: public, and its agent active. A private listing, or one whose agent is not active, has no public page, so its link opens it in the audit view of the admin side, which shows any listing. The Create Listing form with the listing in it is where it is changed.',
+                'An agent opens on their page in the admin, whatever their status. Their public profile is only there while they are active.',
+                'An inquiry opens on its thread in Listing Inquiries. The same link opens it in the agent\'s own inbox for the agent, and for the team leader of that agent.',
+                'A lead (a buyer\'s or a seller\'s brief) opens on Buyer & Seller Leads, on its own view, with that lead open.',
+                'An event opens in its editor on the Events page. Its public page is only there once the event is public, at the address where it appears.',
+                'A team has no page of its own: it opens the Agents page narrowed to that team. Teams are made and changed on the Teams page.',
+                'A record with no page says so: its link is empty. A client has none, and neither has a registration on a Buyer Form.',
+            ],
+            'pages' => [
+                ['Audit view', '/admin/listing-audit-queue', 'one listing open to read, whatever its visibility'],
+                ['Agents', '/admin/agents-teams/agents', 'the agents, narrowed to a team when a team is opened'],
+                ['Listing Inquiries', '/admin/listing-inquiries', 'an inquiry\'s thread', ['tab' => 'inquiries']],
+                ['Buyer & Seller Leads', '/admin/buyers-link', 'a lead, open on its view'],
+                ['Events', '/admin/events', 'an event, open in its editor'],
+            ],
+            'ask' => [
+                ['Find a listing by its code and give me its link.', 'fh_find'],
+                ['List the listings of one agent in one town, each with its link.', 'fh_metric_records', 'listings.total'],
+            ],
+            'see_also' => ['where', 'listings'],
         ];
     }
 

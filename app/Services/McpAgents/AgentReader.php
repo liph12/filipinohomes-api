@@ -6,6 +6,7 @@ use App\Mcp\Support\ClientText;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpPage;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use App\Models\Agent;
 use App\Models\ReactivationRequest;
 use App\Models\User;
@@ -530,10 +531,12 @@ final class AgentReader
             'message' => ClientText::fence($request->reason, $one ? self::MESSAGE_CHARS_ONE : self::MESSAGE_CHARS, 'an agent'),
         ];
 
+        // The one link to show for the agent: their page in the admin, whatever their status.
+        $row['link'] = RecordLinks::agent(McpRole::Admin, (int) $d->id, $cell['slug'], RecordLinks::agentIsPublic($status));
         $row['links'] = [
             'admin' => McpLinks::agentPage(McpRole::Admin, (int) $d->id),
             // The public profile is only there for an active agent (the website hides everyone else's).
-            'public' => $status === 'active' && ($d->role ?? 'agent') === 'agent' ? McpLinks::agent($cell['slug']) : null,
+            'public' => RecordLinks::agentProfile((int) $d->id, $cell['slug'], RecordLinks::agentIsPublic($status) && ($d->role ?? 'agent') === 'agent'),
             'reactivation_requests' => $request === null ? null : McpLinks::adminReactivationRequests(),
         ];
 

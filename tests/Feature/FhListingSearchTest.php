@@ -25,6 +25,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Symfony\Component\Finder\Finder;
+use Tests\Concerns\AssertsRecordLinks;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
 
@@ -52,6 +53,7 @@ use Tests\TestCase;
  */
 class FhListingSearchTest extends TestCase
 {
+    use AssertsRecordLinks;
     use CreatesExecutiveReportTables;
 
     private const ENDPOINT = '/mcp/filipinohomes';
@@ -1051,6 +1053,38 @@ class FhListingSearchTest extends TestCase
         $lot = $this->find(['type' => 'Land'])['rows'][0];
         $this->assertNull($lot['bedrooms']);
         $this->assertSame(200, $lot['lot_area_sqm']);
+    }
+
+    public function test_every_listing_found_says_where_it_opens_and_an_address_the_lock_would_break_is_never_given(): void
+    {
+        $args = ['category' => 'For Sale', 'city' => 'Cebu City', 'limit' => 8];
+
+        foreach (['an agent' => $this->agentKey, 'a team leader' => $this->leaderKey] as $who => $key) {
+            $rows = $this->find($args, $key)['rows'];
+
+            $this->assertEveryRowIsLinked($rows, "my_find_listings for {$who}");
+
+            // Every listing found is on the website, so each opens on its public page.
+            foreach ($rows as $row) {
+                $this->assertSame(self::SITE.'/'.DB::table('listings')->where('id', $row['id'])->value('slug'), $row['link']);
+            }
+        }
+
+        // A title with a mobile number in it makes a page address the output lock would blank a number in: the caller's
+        // own listing then opens in their edit form, and another agent's has no link at all, rather than a broken one.
+        $this->breakEveryListingAddress();
+        $answer = $this->tool('my_find_listings', $args, $this->agentKey);
+        $rows = $answer['data']['rows'];
+
+        $this->assertStringNotContainsString('[number removed]', $answer['text']);
+        $this->assertEveryRowIsLinked($rows, 'my_find_listings with broken page addresses');
+
+        foreach ($rows as $row) {
+            $this->assertSame($row['yours'] ? self::SITE.'/agent/create-listing?edit='.$row['id'] : null, $row['link']);
+        }
+
+        $this->assertContains(true, array_column($rows, 'yours'));
+        $this->assertContains(false, array_column($rows, 'yours'));
     }
 
     public function test_it_is_yours_for_whoever_asks_and_only_for_their_own_agent_row(): void

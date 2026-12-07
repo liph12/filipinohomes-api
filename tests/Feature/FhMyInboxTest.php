@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
 use InvalidArgumentException;
+use Tests\Concerns\AssertsRecordLinks;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
 
@@ -42,6 +43,7 @@ use Tests\TestCase;
  */
 class FhMyInboxTest extends TestCase
 {
+    use AssertsRecordLinks;
     use CreatesExecutiveReportTables;
 
     private const ENDPOINT = '/mcp/filipinohomes';
@@ -515,11 +517,49 @@ class FhMyInboxTest extends TestCase
             'unread_messages' => 1,
             'client_messages' => ['count' => 1, 'last_at' => '2026-11-08T09:00:00+08:00'],
             'last_reply_at' => null,
+            // The one link to show for the row: the inquiry's thread.
+            'link' => self::SITE.'/inbox/'.$slug.'-'.$this->id['e1'],
             'links' => [
                 'thread' => self::SITE.'/inbox/'.$slug.'-'.$this->id['e1'],
                 'inbox_page' => self::SITE.'/agent/listing-inquiries?tab=inquiries',
             ],
         ], $row);
+    }
+
+    public function test_a_listing_that_is_not_on_the_website_opens_its_owners_edit_form_and_a_leaders_audit_view_of_a_members(): void
+    {
+        // The agent's own listing, made private: no public page, so the form that is theirs, in the list and in the thread.
+        DB::table('listings')->where('id', $this->id['L4'])->update(['visibility' => 'private']);
+        $form = self::SITE.'/agent/create-listing?edit='.$this->id['L4'];
+
+        $this->assertSame($form, $this->row($this->ask('my_inbox', $this->agentKey), $this->id['e1'])['listing']['link']);
+        $this->assertSame($form, $this->ask('my_inbox', $this->agentKey, ['chat_id' => $this->id['e1']])['listing']['link']);
+
+        // A member's listing, for the leader: the team's audit view of it. The leader's own: their edit form.
+        $team = $this->ask('team_inbox', $this->leaderKey, ['view' => 'all', 'per_page' => 25])['rows'];
+        $this->assertNotEmpty($team);
+
+        DB::table('listings')->update(['visibility' => 'private']);
+        $rows = $this->ask('team_inbox', $this->leaderKey, ['view' => 'all', 'per_page' => 25])['rows'];
+        $owners = DB::table('listings')->pluck('agent_id', 'id');
+        $seen = [];
+
+        foreach ($rows as $row) {
+            $own = (int) $owners[$row['listing']['id']] === $this->id['a1'];
+            $seen[$own ? 'own' : 'member'] = true;
+
+            $this->assertSame(
+                $own
+                    ? self::SITE.'/agent/create-listing?edit='.$row['listing']['id']
+                    : self::SITE.'/agent/listing-audit-queue?listing='.$row['listing']['id'],
+                $row['listing']['link'],
+            );
+            // The inquiry itself still opens on its thread.
+            $this->assertStringStartsWith(self::SITE.'/inbox/', $row['link']);
+        }
+
+        $this->assertTrue($seen['own'] ?? false, 'the leader\'s own listing was among them');
+        $this->assertTrue($seen['member'] ?? false, 'a member\'s listing was among them');
     }
 
     public function test_needs_reply_is_the_unanswered_pages_rule_and_the_assistants_own_message_is_not_an_answer(): void
@@ -841,6 +881,7 @@ class FhMyInboxTest extends TestCase
         $this->assertArrayNotHasKey('agent_not_on_fh', $thread['flags']);
         $this->assertSame(['thread', 'inbox_page'], array_keys($thread['links']));
         $this->assertSame(self::SITE.'/inbox/'.$slug.'-'.$this->id['cw'], $thread['links']['thread']);
+        $this->assertSame(self::SITE.'/inbox/'.$slug.'-'.$this->id['cw'], $thread['link'], 'the one link to show for the inquiry');
         $this->assertSame(self::SITE.'/agent/listing-inquiries?tab=inquiries', $thread['links']['inbox_page']);
 
         // Oldest first; who wrote each is said in the box around the text.
@@ -1173,10 +1214,12 @@ class FhMyInboxTest extends TestCase
 
         $this->assertNull($row['listing']);
         $this->assertSame(self::SITE.'/inbox/chat-'.$this->id['e1'], $row['links']['thread']);
+        $this->assertSame(self::SITE.'/inbox/chat-'.$this->id['e1'], $row['link']);
 
         $thread = $this->ask('my_inbox', $this->agentKey, ['chat_id' => $this->id['e1']]);
         $this->assertNull($thread['listing']);
         $this->assertSame(self::SITE.'/inbox/chat-'.$this->id['e1'], $thread['links']['thread']);
+        $this->assertSame(self::SITE.'/inbox/chat-'.$this->id['e1'], $thread['link']);
 
         // A deleted listing is flagged and has no public page.
         DB::table('listings')->insert(['id' => $this->id['L4'], 'name' => 'Gone', 'slug' => 'gone', 'code' => 'FH-GONE', 'price' => 1, 'category_id' => 1, 'property_id' => 1, 'agent_id' => $this->id['a3'], 'created_at' => $this->utc('2026-11-01 09:00'), 'updated_at' => $this->utc('2026-11-01 09:00'), 'deleted_at' => $this->utc('2026-11-06 09:00')]);
@@ -1207,9 +1250,34 @@ class FhMyInboxTest extends TestCase
         // The new reader is a sibling: it adds to the admin reader's and does not change it. The reader of one thread, and the
         // queue the page uses, answer the admin as before.
         $this->assertSame(
-            ['chat_id', 'status', 'status_means', 'sent_at', 'approved_at', 'listing', 'agent', 'client', 'contact', 'flags', 'messages_in_thread', 'messages_shown', 'earlier_messages_not_shown', 'messages', 'links', 'note'],
+            // As they were, with the thread's own `link` beside its `links`.
+            ['chat_id', 'status', 'status_means', 'sent_at', 'approved_at', 'listing', 'agent', 'client', 'contact', 'flags', 'messages_in_thread', 'messages_shown', 'earlier_messages_not_shown', 'messages', 'link', 'links', 'note'],
             array_keys(app(InboxReader::class)->thread($this->id['e1'])),
         );
         $this->assertSame(['queue', 'meaning', 'order', 'filters', 'count', 'paging', 'of_which', 'rows', 'links', 'note'], array_keys(app(InquiriesService::class)->answer([])));
+    }
+
+    // ── Every row says where it opens ───────────────────────────────────────
+
+    public function test_every_row_of_an_inbox_says_where_it_opens_for_an_agent_and_a_team_leader_however_the_page_address_reads(): void
+    {
+        foreach (['as it stands', 'with page addresses the output lock would break'] as $pass => $state) {
+            if ($pass === 1) {
+                $this->breakEveryListingAddress();
+            }
+
+            foreach ([['my_inbox', $this->agentKey, 'an agent'], ['my_inbox', $this->leaderKey, 'a team leader, their own'], ['team_inbox', $this->leaderKey, 'a team leader, the team']] as [$tool, $key, $who]) {
+                $rows = $this->ask($tool, $key, ['view' => 'all', 'per_page' => 25])['rows'];
+
+                $this->assertEveryRowIsLinked($rows, "{$tool} for {$who}, {$state}");
+                $this->assertNotContains(null, array_column($rows, 'link'), 'every inquiry has its thread');
+                $this->assertEveryRowIsLinked(array_values(array_filter(array_column($rows, 'listing'))), "{$tool} for {$who}: the listings, {$state}");
+
+                if ($tool === 'team_inbox') {
+                    // The member an inquiry was sent to: the leader's page for them, and none for the leader's own.
+                    $this->assertEveryRowIsLinked(array_column($rows, 'member'), "{$tool}: the members, {$state}");
+                }
+            }
+        }
     }
 }

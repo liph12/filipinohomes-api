@@ -8,10 +8,12 @@ namespace App\Mcp\Support;
  * from the report's own code, shared with the website's AI Report, so this is the one place that turns them into
  * what the AI reads.
  *
- * The link is the row's own page: a listing's public page, an inquiry's thread, an agent's page (the admin's, or a
- * team leader's for the members of their team; an agent has the public profile). A row that has no page of its own
- * (a client, a lead) has no link, and the people in it are never linked to a place that would show their contact
- * details.
+ * Which page a row opens is RecordLinks' to say, for the person asking: a listing or a deal its public page while it
+ * is on the website and a page of their own dashboard otherwise, an inquiry its thread, a lead its thread or its
+ * brief, an agent their page, a team where its people are. Every row has a `link`, and it is null when the row has
+ * no page for this person (a client, a registration on a form, somebody else's private listing): the people in a
+ * row are never linked to a place that would show their contact details. The listing and the agent inside a row
+ * keep a `link` of their own.
  */
 final class McpRowLinks
 {
@@ -20,14 +22,16 @@ final class McpRowLinks
 
     /**
      * @param  array<string, mixed>  $result  a records answer: its `entity` and its `rows`
+     * @param  McpRole  $role  whose answer it is: the admin's, a team leader's about their team, or a person's own (an agent's, and a team leader's about their own work)
+     * @param  int|null  $viewerAgentId  the asker's own agent id, which tells their own rows from a member's
      * @return array<string, mixed> the same, with links and without pictures
      */
-    public static function decorate(array $result, McpRole $role): array
+    public static function decorate(array $result, McpRole $role, ?int $viewerAgentId = null): array
     {
         $entity = (string) ($result['entity'] ?? '');
 
         if (isset($result['rows']) && is_array($result['rows'])) {
-            $result['rows'] = array_map(fn (mixed $row): mixed => is_array($row) ? self::row($row, $entity, $role) : $row, $result['rows']);
+            $result['rows'] = array_map(fn (mixed $row): mixed => is_array($row) ? self::row($row, $entity, $role, $viewerAgentId) : $row, $result['rows']);
         }
 
         return $result;
@@ -37,29 +41,80 @@ final class McpRowLinks
      * @param  array<string, mixed>  $row
      * @return array<string, mixed>
      */
-    private static function row(array $row, string $entity, McpRole $role): array
+    private static function row(array $row, string $entity, McpRole $role, ?int $viewer): array
     {
         $row = self::without($row);
 
-        if (isset($row['listing']) && is_array($row['listing']) && ($row['listing']['slug'] ?? '') !== '') {
-            $row['listing']['link'] = McpLinks::listing((string) $row['listing']['slug']);
+        $agentId = isset($row['agent']) && is_array($row['agent']) && isset($row['agent']['id']) ? (int) $row['agent']['id'] : null;
+        // A team's answer holds the leader's own rows and the members'; a person's own answer holds only theirs.
+        $own = $viewer !== null && $agentId === $viewer;
+        $led = $role === McpRole::TeamLeader && ! $own;
+
+        if (isset($row['listing']) && is_array($row['listing']) && isset($row['listing']['id'])) {
+            $row['listing']['link'] = RecordLinks::listing(
+                $role,
+                (int) $row['listing']['id'],
+                isset($row['listing']['slug']) ? (string) $row['listing']['slug'] : null,
+                (bool) ($row['listing']['on_the_website'] ?? false),
+                $own,
+                $led,
+            );
         }
 
-        if (isset($row['agent']) && is_array($row['agent']) && isset($row['agent']['id'])) {
-            $row['agent']['link'] = $role === McpRole::Agent && ($row['agent']['slug'] ?? '') !== ''
-                ? McpLinks::agent((string) $row['agent']['slug'])
-                : McpLinks::agentPage($role, (int) $row['agent']['id']);
+        if ($agentId !== null) {
+            // The asker is active, or they could not ask; anyone else's profile is only known to be there on a row that says so.
+            $public = $own || ($entity === 'agent' && ($row['status'] ?? null) === 'active');
+
+            $row['agent']['link'] = RecordLinks::agent(
+                $role,
+                $agentId,
+                isset($row['agent']['slug']) ? (string) $row['agent']['slug'] : null,
+                $public,
+                // In a team's answer every row is a member's, the leader's own among them.
+                $role === McpRole::TeamLeader,
+            );
         }
 
         // The row's own link: what it is about.
         $link = match ($entity) {
             'listing', 'deal' => $row['listing']['link'] ?? null,
-            'inquiry' => isset($row['chat']['chat_id']) ? McpLinks::thread($row['listing']['slug'] ?? null, (int) $row['chat']['chat_id']) : null,
+            'inquiry' => self::thread($row),
+            'lead' => self::thread($row) ?? self::brief($row, $role, $own),
             'agent' => $row['agent']['link'] ?? null,
+            'team' => isset($row['team']['id']) ? RecordLinks::team($role, (int) $row['team']['id'], isset($row['team']['name']) ? (string) $row['team']['name'] : null, $role === McpRole::TeamLeader) : null,
             default => null,
         };
 
-        return $link === null ? $row : ['link' => $link] + $row;
+        return ['link' => $link] + $row;
+    }
+
+    /**
+     * The thread of the row's conversation, when it has one.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private static function thread(array $row): ?string
+    {
+        if (! isset($row['chat']) || ! is_array($row['chat']) || ! isset($row['chat']['chat_id'])) {
+            return null;
+        }
+
+        return RecordLinks::thread(isset($row['listing']['slug']) ? (string) $row['listing']['slug'] : null, (int) $row['chat']['chat_id']);
+    }
+
+    /**
+     * The page of the brief a lead came as. An admin has it for every brief; anyone else only for their own (the page
+     * opens nothing for a number that is not one of the person's leads).
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private static function brief(array $row, McpRole $role, bool $own): ?string
+    {
+        if (! isset($row['brief']) || ! is_array($row['brief']) || ! isset($row['brief']['id']) || ($role !== McpRole::Admin && ! $own)) {
+            return null;
+        }
+
+        return RecordLinks::lead($role, (int) $row['brief']['id'], (string) ($row['brief']['kind'] ?? 'buyer'));
     }
 
     /**

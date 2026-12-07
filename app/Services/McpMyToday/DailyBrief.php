@@ -5,8 +5,10 @@ namespace App\Services\McpMyToday;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
 use App\Mcp\Support\McpTeams;
+use App\Mcp\Support\RecordLinks;
 use App\Models\ClientBrief;
 use App\Models\CompanyEvent;
+use App\Services\Events\AgentEventPlacement;
 use App\Services\FhOne\MetricService;
 use App\Services\Inquiry\UnansweredInquiryService;
 use App\Services\McpFind\EventClock;
@@ -374,7 +376,12 @@ final class DailyBrief
 
         foreach ($perMember as $agentId => $numbers) {
             if (($numbers['count'] ?? 0) > 0 && isset($members[$agentId])) {
-                $rows[] = ['agent_id' => $agentId, 'name' => $members[$agentId]['name']] + $numbers;
+                $rows[] = [
+                    'agent_id' => $agentId,
+                    'name' => $members[$agentId]['name'],
+                    // The member's page, which a leader has for the people of their team.
+                    'link' => RecordLinks::agent(McpRole::TeamLeader, (int) $agentId, null, false, led: true),
+                ] + $numbers;
             }
         }
 
@@ -508,14 +515,17 @@ final class DailyBrief
     private function comingEvents(array $userIds, bool $own): array
     {
         $from = Carbon::now(ReportRange::TZ)->startOfDay();
-        $events = CompanyEvent::query()->live()
+        $placement = app(AgentEventPlacement::class);
+        $events = CompanyEvent::query()->live()->withHost()
             ->whereIn('created_by', $userIds)
-            // A leader sees the events of their members that the website shows, as anyone does; one that is hidden is its creator's.
+            // A leader sees the events of their members that the website shows, as anyone does; one that is not public yet is its creator's.
             ->when(! $own, fn ($query) => $query->where('is_public', true))
             ->where('starts_at', '>=', $from->copy()->utc())
             ->where('starts_at', '<', $from->copy()->addDays(self::EVENT_DAYS)->utc())
             ->orderBy('starts_at')->orderBy('id')
-            ->get();
+            ->get()
+            // A member's event that no page shows (its agent is not active, or it is only on a page that is not there) is not one the public can see.
+            ->when(! $own, fn ($found) => $found->filter(fn (CompanyEvent $event): bool => $placement->reachable($placement->effective($event)))->values());
 
         return [
             'count' => $events->count(),
@@ -523,9 +533,11 @@ final class DailyBrief
                 'id' => (int) $event->id,
                 'name' => $event->title,
                 'starts_at' => EventClock::iso($event, $event->starts_at),
-                'shown_on_website' => (bool) $event->is_public,
+                'shown_on_website' => (bool) $event->is_public && $placement->reachable($placement->effective($event)),
                 'registration_open' => (bool) $event->registration_open,
-            ] + ($own ? ['link' => McpLinks::eventEditor(McpRole::Agent, (int) $event->id)] : []))->values()->all(),
+                // The person's own event opens in its editor; a member's, which is listed only once it is public, on its public page, at the address where it is shown.
+                'link' => RecordLinks::companyEvent($own ? McpRole::Agent : McpRole::TeamLeader, (int) $event->id, $event->slug === null ? null : (string) $event->slug, (bool) $event->is_public, $own, $placement->effective($event)),
+            ])->values()->all(),
         ];
     }
 

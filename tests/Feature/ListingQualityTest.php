@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
 use Laravel\Mcp\Request as McpRequest;
+use Tests\Concerns\AssertsRecordLinks;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
 
@@ -49,6 +50,7 @@ use Tests\TestCase;
  */
 class ListingQualityTest extends TestCase
 {
+    use AssertsRecordLinks;
     use CreatesExecutiveReportTables;
 
     private const ENDPOINT = '/mcp/filipinohomes';
@@ -863,6 +865,7 @@ class ListingQualityTest extends TestCase
         $this->assertSame(mb_strlen((string) DB::table('properties')->where('id', DB::table('listings')->where('id', $listing)->value('property_id'))->value('description')), $answer['measured']['description_characters']);
         $this->assertSame(self::SITE.'/admin/create-listing?edit='.$listing, $answer['links']['edit']);
         $this->assertSame(self::SITE.'/'.$this->slugOf($listing), $answer['links']['public']);
+        $this->assertSame(self::SITE.'/'.$this->slugOf($listing), $answer['link'], 'the one link to show for the listing');
     }
 
     public function test_a_price_out_of_the_band_says_the_band_of_its_category_and_that_an_assume_price_is_the_cash_out(): void
@@ -1064,10 +1067,21 @@ class ListingQualityTest extends TestCase
         $this->assertStringContainsString('agent\'s account is not active', $because[$inactive]['not_indexable_because']);
         $this->assertStringContainsString('agent\'s account is not active', $because[$deletedAgent]['not_indexable_because']);
 
-        // None of them is on the website, so none has a public page to link to.
+        // None of them is live, so the checks leave them out. A public page is another matter: the one rule every tool shares
+        // (public, and its agent active and not deleted) says the sold one is still on the website, and its page opens.
         foreach ($list['rows'] as $row) {
             $this->assertFalse($row['on_the_website']);
+
+            if ($row['id'] === $sold) {
+                $this->assertSame(self::SITE.'/'.$this->slugOf($sold), $row['links']['public']);
+                $this->assertSame(self::SITE.'/'.$this->slugOf($sold), $row['link']);
+
+                continue;
+            }
+
+            // Private, an inactive agent's, a deleted agent's: no page to share, so the admin's read view of it, by its id.
             $this->assertNull($row['links']['public']);
+            $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$row['id'], $row['link']);
         }
 
         // One of them asked about in full is shown as it stands, and said not to be in the totals.
@@ -1089,9 +1103,10 @@ class ListingQualityTest extends TestCase
         $summary = $this->company();
 
         $this->assertSame([
-            ['id' => $this->id['a1'], 'name' => 'Alice Leader', 'live_listings' => 3, 'failed_checks' => 5, 'listings_with_a_problem' => 3],
-            ['id' => $this->id['a3'], 'name' => 'Carla Solo', 'live_listings' => 1, 'failed_checks' => 1, 'listings_with_a_problem' => 1],
-            ['id' => $this->id['a4'], 'name' => 'Dan Region', 'live_listings' => 1, 'failed_checks' => 0, 'listings_with_a_problem' => 0],
+            // Each with the one link to show for them: their page in the admin.
+            ['id' => $this->id['a1'], 'name' => 'Alice Leader', 'link' => self::SITE.'/admin/agents/'.$this->id['a1'], 'live_listings' => 3, 'failed_checks' => 5, 'listings_with_a_problem' => 3],
+            ['id' => $this->id['a3'], 'name' => 'Carla Solo', 'link' => self::SITE.'/admin/agents/'.$this->id['a3'], 'live_listings' => 1, 'failed_checks' => 1, 'listings_with_a_problem' => 1],
+            ['id' => $this->id['a4'], 'name' => 'Dan Region', 'link' => self::SITE.'/admin/agents/'.$this->id['a4'], 'live_listings' => 1, 'failed_checks' => 0, 'listings_with_a_problem' => 0],
         ], $summary['worst_agents']);
 
         // Ten at most.
@@ -1199,7 +1214,8 @@ class ListingQualityTest extends TestCase
         $this->assertSame('Condominium', $row['type']);
         $this->assertSame(5000000, $row['price']);
         $this->assertTrue($row['on_the_website']);
-        $this->assertSame(['id' => $this->id['a1'], 'name' => 'Alice Leader'], $row['agent']);
+        $this->assertSame(['id' => $this->id['a1'], 'name' => 'Alice Leader', 'link' => self::SITE.'/admin/agents/'.$this->id['a1']], $row['agent']);
+        $this->assertSame(self::SITE.'/'.$this->slugOf($most), $row['link'], 'the one link to show for the row: its public page, because the website lists it');
         $this->assertSame(['public' => self::SITE.'/'.$this->slugOf($most), 'edit' => self::SITE.'/admin/create-listing?edit='.$most], $row['links']);
 
         // A check nobody fails.
@@ -1313,17 +1329,28 @@ class ListingQualityTest extends TestCase
         $this->assertSame([$member, $own], $this->ids($team), 'Alpha is a1 and a2: not a3, not a4');
         $this->assertSame(['of' => 'your team', 'team' => ['id' => $this->id['alpha'], 'name' => 'Alpha'], 'agents' => 2], $team['scope']);
 
-        // Each row names its agent: an id and a name, nothing else.
+        // Each row names its agent: an id, a name and the leader's page for that member, nothing else.
         foreach ($team['rows'] as $row) {
-            $this->assertSame(['id', 'name'], array_keys($row['agent']));
+            $this->assertSame(['id', 'name', 'link'], array_keys($row['agent']));
         }
 
-        $this->assertSame(['id' => $this->id['a2'], 'name' => 'Ben Member'], $team['rows'][0]['agent']);
+        $this->assertSame(['id' => $this->id['a2'], 'name' => 'Ben Member', 'link' => self::SITE.'/agent/agents/'.$this->id['a2']], $team['rows'][0]['agent']);
 
         // The edit form is the agent's own: a leader has none for a member's listing.
         $this->assertNull($team['rows'][0]['links']['edit']);
         $this->assertSame(self::SITE.'/agent/create-listing?edit='.$own, $team['rows'][1]['links']['edit']);
         $this->assertSame(self::SITE.'/'.$this->slugOf($member), $team['rows'][0]['links']['public']);
+        $this->assertSame(self::SITE.'/'.$this->slugOf($member), $team['rows'][0]['link']);
+        $this->assertSame(self::SITE.'/'.$this->slugOf($own), $team['rows'][1]['link']);
+
+        // Not on the website, a listing opens on the reader's own dashboard: the team's audit view of a member's listing for
+        // the leader, and its own agent's edit form.
+        DB::table('listings')->whereIn('id', [$own, $member])->update(['visibility' => 'private']);
+
+        $this->assertSame(self::SITE.'/agent/listing-audit-queue?listing='.$member, $this->ask('team_listing_quality', $this->leaderKey, ['listing_id' => $member])['link']);
+        $this->assertSame(self::SITE.'/agent/create-listing?edit='.$own, $this->ask('team_listing_quality', $this->leaderKey, ['listing_id' => $own])['link']);
+        $this->assertSame(self::SITE.'/agent/create-listing?edit='.$own, $this->ask('my_listing_quality', $this->leaderKey, ['listing_id' => $own])['link']);
+        $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$member, $this->one($member)['link']);
     }
 
     public function test_a_team_is_told_the_failed_checks_of_each_member_the_worst_first(): void
@@ -1337,8 +1364,8 @@ class ListingQualityTest extends TestCase
 
         $this->assertSame(3, $summary['listings']['live']);
         $this->assertSame([
-            ['id' => $this->id['a2'], 'name' => 'Ben Member', 'live_listings' => 2, 'failed_checks' => 4, 'listings_with_a_problem' => 2],
-            ['id' => $this->id['a1'], 'name' => 'Alice Leader', 'live_listings' => 1, 'failed_checks' => 1, 'listings_with_a_problem' => 1],
+            ['id' => $this->id['a2'], 'name' => 'Ben Member', 'link' => self::SITE.'/agent/agents/'.$this->id['a2'], 'live_listings' => 2, 'failed_checks' => 4, 'listings_with_a_problem' => 2],
+            ['id' => $this->id['a1'], 'name' => 'Alice Leader', 'link' => self::SITE.'/agent/agents/'.$this->id['a1'], 'live_listings' => 1, 'failed_checks' => 1, 'listings_with_a_problem' => 1],
         ], $summary['by_member']);
         $this->assertArrayNotHasKey('worst_agents', $summary);
 
@@ -1716,5 +1743,39 @@ class ListingQualityTest extends TestCase
         }
 
         return $keys;
+    }
+
+    // ── Every row says where it opens ───────────────────────────────────────
+
+    public function test_every_listing_and_every_agent_in_a_list_says_where_it_opens_for_each_role_however_the_page_address_reads(): void
+    {
+        // Listings that fail a check, of the leader, of a member and of an agent outside the team; one of each is not on the website.
+        foreach ([$this->id['a1'], $this->id['a2'], $this->id['a3']] as $agent) {
+            $this->make(property: ['photos' => '[]'], agent: $agent);
+            $this->make(listing: ['visibility' => 'private'], property: ['photos' => '[]'], agent: $agent);
+        }
+
+        foreach (['as it stands', 'with page addresses the output lock would break'] as $pass => $state) {
+            if ($pass === 1) {
+                $this->breakEveryListingAddress();
+            }
+
+            foreach (['photos_few', 'not_indexable'] as $check) {
+                foreach ([['fh_listing_quality', $this->adminKey, 'an admin'], ['my_listing_quality', $this->agentKey, 'an agent'], ['my_listing_quality', $this->leaderKey, 'a team leader, their own'], ['team_listing_quality', $this->leaderKey, 'a team leader, the team']] as [$tool, $key, $who]) {
+                    $rows = $this->ask($tool, $key, ['check' => $check, 'per_page' => 25])['rows'];
+
+                    $this->assertEveryRowIsLinked($rows, "{$tool} {$check} for {$who}, {$state}");
+                    // The company's, their own or a member's: there is always a page for it.
+                    $this->assertNotContains(null, array_column($rows, 'link'), "{$tool} {$check} for {$who}, {$state}");
+
+                    if ($tool !== 'my_listing_quality') {
+                        $this->assertEveryRowIsLinked(array_column($rows, 'agent'), "{$tool} {$check}: the agents, {$state}");
+                    }
+                }
+            }
+
+            $this->assertEveryRowIsLinked($this->company()['worst_agents'], "fh_listing_quality: the worst agents, {$state}");
+            $this->assertEveryRowIsLinked($this->ask('team_listing_quality', $this->leaderKey)['by_member'], "team_listing_quality: by member, {$state}");
+        }
     }
 }

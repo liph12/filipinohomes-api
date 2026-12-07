@@ -5,6 +5,7 @@ namespace App\Services\Reports\Digest;
 use App\Mcp\Support\ClientText;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpOutput;
+use App\Mcp\Support\RecordLinks;
 use App\Services\McpInquiries\InquiryFacts;
 use App\Services\Reports\Executive\ReportContext;
 use App\Services\Reports\Executive\ReportRange;
@@ -236,6 +237,9 @@ final class InquiryDaySummary
                 'name' => $listing->name ?? 'A listing',
                 'code' => $listing->code ?? null,
                 'url' => $listing !== null && $listing->slug !== null ? McpLinks::listing((string) $listing->slug) : null,
+                // For whoever links the row for a person (the admin tool): its page address, and whether the website lists it.
+                'slug' => $listing->slug ?? null,
+                'on_the_website' => $listing !== null && RecordLinks::onWebsite($listing->visibility, $listing->agent_status, $listing->agent_deleted_at),
                 'inquiries' => $count,
             ];
         }
@@ -340,7 +344,13 @@ final class InquiryDaySummary
 
         $listingRows = [];
         foreach (array_chunk($listings, 500) as $chunk) {
-            foreach (DB::table('listings')->whereIn('id', $chunk)->get(['id', 'name', 'slug', 'code']) as $listing) {
+            // With the listing's own agent's state, which decides with its visibility whether the website lists it.
+            $found = DB::table('listings as l')
+                ->leftJoin('agents as lo', 'lo.id', '=', 'l.agent_id')
+                ->whereIn('l.id', $chunk)
+                ->get(['l.id', 'l.name', 'l.slug', 'l.code', 'l.visibility', 'lo.status as agent_status', 'lo.deleted_at as agent_deleted_at']);
+
+            foreach ($found as $listing) {
                 $listing->name = self::plain((string) $listing->name, 120) ?: 'A listing';
                 $listingRows[(int) $listing->id] = $listing;
             }

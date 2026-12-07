@@ -2,6 +2,7 @@
 
 namespace App\Services\Reports\Executive;
 
+use App\Mcp\Support\RecordLinks;
 use App\Models\Property;
 use App\Support\AvatarUrl;
 use App\Support\OfficeRegionMap;
@@ -17,6 +18,9 @@ use Illuminate\Support\Str;
  * Cell types: listing, agent, person, team, place, text, number, money,
  * ppsqm, sqm, minutes, duration_hours, date, datetime, status, chat_link.
  * Entity cells carry what the UI links with (ids, slugs, names, photos).
+ * A listing cell also says whether the website lists it (`on_the_website`,
+ * one rule: RecordLinks::onWebsite), and a brief's lead row names the brief,
+ * so whoever links a row knows which page opens it.
  * Lookups are by primary key, for the page's ids only.
  */
 final class RowHydrator
@@ -115,7 +119,8 @@ final class RowHydrator
 
             $area = PricePerSqm::area($d->type, $d->floor_area, $d->lot_area);
             $row = [
-                'listing' => $this->listingCell($d->id, $d->name, $d->slug, $d->code, $d->featured_photo),
+                'listing' => $this->listingCell($d->id, $d->name, $d->slug, $d->code, $d->featured_photo)
+                    + ['on_the_website' => RecordLinks::onWebsite($d->visibility, $d->agent_status, $d->agent_deleted_at)],
                 'place' => $this->place($d->city, $d->province),
                 'type' => $d->type ?? 'Unspecified',
                 'status' => $d->status,
@@ -158,7 +163,8 @@ final class RowHydrator
             $row = [
                 'received' => $this->iso($d->received_at),
                 'client' => ['id' => (int) $d->client_id, 'name' => $d->client_name, 'avatar' => $this->avatar($d->client_avatar)],
-                'listing' => $this->listingCell($d->listing_id, $d->listing_name, $d->listing_slug, $d->listing_code, $d->featured_photo),
+                'listing' => $this->listingCell($d->listing_id, $d->listing_name, $d->listing_slug, $d->listing_code, $d->featured_photo)
+                    + ['on_the_website' => RecordLinks::onWebsite($d->listing_visibility, $d->agent_status, $d->agent_deleted_at)],
                 'agent' => $this->agentCell($d->agent_id, $d->agent_first_name, $d->agent_last_name, $d->agent_user_name, $d->agent_avatar, $d->agent_user_avatar),
                 'status' => $d->conversation_status,
                 'chat' => [
@@ -231,6 +237,8 @@ final class RowHydrator
                     'about' => $d->kind === 'seller' ? 'Wants to sell' : 'Wants to buy',
                     'agent' => $this->agentCell($d->agent_id, $d->first_name, $d->last_name, $d->user_name, $d->avatar, $d->user_avatar),
                     'chat' => null,
+                    // A brief has a page of its own (the Buyers & Sellers leads, opened on it), which its number and kind name.
+                    'brief' => ['id' => (int) $d->id, 'kind' => $d->kind === 'seller' ? 'seller' : 'buyer'],
                 ],
                 $s['open_house'] => ($d = $openHouse->get($id)) === null ? null : [
                     'received' => $this->iso($d->created_at),

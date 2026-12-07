@@ -55,7 +55,9 @@ abstract class MetricRecordsTool extends MetricTool
             isset($input['dir']) ? (string) $input['dir'] : null,
         );
 
-        // Each row says where to open it, and carries no picture addresses.
-        return McpRowLinks::decorate($records, $actor->role);
+        // Each row says where to open it, and carries no picture addresses. The side the answer is for is the tool's own
+        // (a team leader asking about their own work is answered as an agent), and the person's agent id tells their own
+        // rows from a member's.
+        return McpRowLinks::decorate($records, $this->policy()->role(), $actor->agentId);
     }
 }

@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Agent;
 use App\Models\Audit;
 use App\Models\User;
+use App\Natcon\Services\LandingCachePurger;
 use App\Services\Agent\AgentCachePurger;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -113,6 +114,11 @@ class RepairDormantAgentLockout extends Command
 
             $purger->purgeAgent((int) $agent->id, true);
             $restored++;
+        }
+
+        if ($restored > 0) {
+            // Their events are back (AgentEventPlacement): one POST for the lists of agents' events, however many.
+            app(LandingCachePurger::class)->purgeAgentEvents();
         }
 
         $this->newLine();

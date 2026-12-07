@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Agent;
 use App\Models\User;
+use App\Natcon\Services\LandingCachePurger;
 use App\Services\Agent\AgentCachePurger;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -125,6 +126,11 @@ class DeactivateDormantAgents extends Command
             // One POST per 50 tags makes a per-agent purge of a few thousand
             // agents hundreds of sequential HTTP calls, which is not worth it.
             $purger->purgeDirectory();
+        }
+
+        if ($deactivated > 0) {
+            // Their events are shown nowhere from now on (AgentEventPlacement): one POST for the lists of agents' events, however many.
+            app(LandingCachePurger::class)->purgeAgentEvents();
         }
 
         $this->newLine();

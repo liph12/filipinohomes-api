@@ -13,8 +13,8 @@ use App\Services\AiActions\Preview;
 use LogicException;
 
 /**
- * The cover photo the person chose in the "Add cover photo" box in the chat, saved at once for an event that is still hidden
- * (EventPreparer::coverFromBox): not confirmed, because nobody but the person can see a hidden event, and the person chose
+ * The cover photo the person chose in the "Add cover photo" box in the chat, saved at once for an event that is not public yet
+ * (EventPreparer::coverFromBox): not confirmed, because the public cannot see such an event, and the person chose
  * the photo and pressed "Save as cover" themselves. The row is kept as done, so it shows on the list of what Claude did, the
  * photo's audit rows say it was done through an AI, and the limit on how many a person may add in a day is counted from rows.
  * The photo itself is never kept in the row.
@@ -58,7 +58,7 @@ final class EventCoverAction implements ActionKind
             $this->title($action),
             ['type' => 'event', 'label' => $this->title($action), 'link' => null],
             [],
-            ['The event is still hidden. Publish it on the Events page when it is ready.'],
+            ['The event is not visible to the public yet. Make it public on the Events page when it is ready.'],
             'Open the event',
             'It is saved already: there is nothing to confirm.',
         );

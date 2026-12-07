@@ -12,6 +12,7 @@ use App\Models\McpPendingAction;
 use App\Models\User;
 use App\Services\AiActions\ActionPresenter;
 use App\Services\AiActions\PendingActions;
+use App\Services\Events\AgentEventPlacement;
 use App\Services\Events\CompanyEventWriter;
 use App\Services\McpCapabilities\CapabilitySwitch;
 use Illuminate\Database\Schema\Blueprint;
@@ -101,6 +102,11 @@ class EventPrepareTest extends TestCase
         $this->leaderKey = $this->keyFor($this->id['u1']);
         $this->agentKey = $this->keyFor($this->id['u3']);
         $this->otherAgentKey = $this->keyFor($this->id['u6']);
+
+        // An agent or a team leader saves an event to a page of their own, so each of them has one (the gate is tested below).
+        foreach (['a1' => 'leader-page', 'a3' => 'agent-page', 'a6' => 'other-agent-page'] as $agent => $slug) {
+            $this->givePage($this->id[$agent], $slug);
+        }
 
         CapabilitySwitch::set(Capability::Actions, CapabilitySwitch::ON);
         Storage::fake('s3');
@@ -245,7 +251,7 @@ class EventPrepareTest extends TestCase
                 }
 
                 // The days, the video and the sign-up questions are the form's too; the map pin and the time zone are not offered.
-                $this->assertSame(['event_id', 'title', 'place', 'starts_at', 'ends_at', 'description', 'event_days', 'day_times', 'capacity', 'day_seats', 'video_url', 'registration_fields', 'is_public', 'registration_open'], array_keys($tool['inputSchema']['properties']));
+                $this->assertSame(['event_id', 'title', 'place', 'starts_at', 'ends_at', 'description', 'event_days', 'day_times', 'capacity', 'day_seats', 'video_url', 'registration_fields', 'is_public', 'registration_open', 'placement'], array_keys($tool['inputSchema']['properties']));
             }
         }
     }
@@ -271,8 +277,10 @@ class EventPrepareTest extends TestCase
 
         $admin = $instructions($this->adminKey);
         $this->assertStringContainsString('fh_event_prepare', $admin);
-        $this->assertStringContainsString('hidden from the public site and closed to registrations', $admin);
+        // The wording was changed deliberately (it said "hidden from the public site and closed to registrations"): plain business language.
+        $this->assertStringContainsString('not visible to the public yet and is not taking sign-ups yet', $admin);
         $this->assertStringContainsString('never say an event was changed until they have confirmed it', $admin);
+        $this->assertStringContainsString('An event an admin makes is a company event: it appears on the Filipino Homes events page.', $admin);
         $this->assertStringNotContainsString('my_event_prepare', $admin);
 
         $agent = $instructions($this->agentKey);
@@ -281,6 +289,18 @@ class EventPrepareTest extends TestCase
         $this->assertStringContainsString('You cannot change anyone else\'s event', $agent);
         $this->assertStringNotContainsString('fh_event_prepare', $agent);
         $this->assertStringNotContainsString('cover_photo_url', $agent.$admin);
+
+        // An agent is told to make their own page first, and to ask where an event should appear only when they choose; an admin is not told it.
+        $this->assertStringContainsString('call my_events once and read your_events_setup', $agent);
+        $this->assertStringContainsString('Ask where the event should appear only when your_events_setup says they choose', $agent);
+        $this->assertStringNotContainsString('your_events_setup', $admin);
+
+        // Nothing about an event is worded in the system's terms (the base paragraph names "hidden" only as a word never to say).
+        foreach ([$admin, $agent] as $text) {
+            foreach (['is hidden', 'saved hidden', 'still hidden', 'closed to registrations', 'is_public and'] as $system) {
+                $this->assertStringNotContainsString($system, $text);
+            }
+        }
 
         $adminGuide = collect($this->tool('fh_guide', [], $this->adminKey)['data']['sections'])->firstWhere('title', 'Company events');
         $this->assertSame(['fh_events', 'fh_event_prepare'], $adminGuide['tools']);
@@ -306,16 +326,20 @@ class EventPrepareTest extends TestCase
 
         $this->assertFalse($answer['is_error'], $answer['text']);
         $data = $answer['data'];
-        $this->assertSame('saved_hidden', $data['status']);
+        $this->assertSame('saved', $data['status']);
+        $this->assertSame('The event is saved. It is not visible to the public yet and is not taking sign-ups yet.', $data['what_happened']);
         $this->assertFalse($data['event']['shown_on_public_site']);
         $this->assertFalse($data['event']['accepting_registrations']);
         $this->assertSame('2026-12-19 18:00', $data['event']['starts']);
         $this->assertSame(150, $data['event']['seats']);
-        $this->assertStringContainsString('is_public and registration_open were not used', $data['ignored'][0], 'the caller is told what was left out');
+        $this->assertStringContainsString('those two choices were not used', $data['ignored'][0], 'the caller is told what was left out');
+        $this->assertStringNotContainsString('is_public', $data['ignored'][0], 'in words, not field names');
         $this->assertArrayNotHasKey('public_page', $data['event'], 'a hidden event is not listed as having a public page');
         // Its address is known from the start, so it is handed over with a plain note that the page is not there until it is published.
         $this->assertStringEndsWith('/events/year-end-party', $data['public_page_once_published']);
-        $this->assertStringContainsString('not found', $data['about_the_public_page']);
+        $this->assertStringContainsString('Nobody can open it until the event is made public', $data['about_the_public_page']);
+        $this->assertSame('The Filipino Homes events page', $data['event']['appears_on'], 'a company event is on the events page');
+        $this->assertArrayNotHasKey('also_at', $data);
         $this->assertStringEndsWith('/admin/events?edit='.$data['event']['id'].'&photos=1', $data['open_this_link_to_finish']);
         $this->assertStringContainsString('photo', implode(' ', $data['still_to_do_on_the_website']));
         $this->assertStringNotContainsString('connect/action', $answer['text'], 'nothing waits for a confirm');
@@ -343,7 +367,7 @@ class EventPrepareTest extends TestCase
         $this->assertSame(0, app(PendingActions::class)->waiting($this->person('admin'))->count());
 
         $listed = ActionPresenter::row($action);
-        $this->assertSame('Event saved hidden: Year-end Party', $listed['title']);
+        $this->assertSame('Event saved: Year-end Party', $listed['title']);
         $this->assertFalse($listed['confirmable']);
         $this->assertSame('/admin/events?edit='.$data['event']['id'].'&photos=1', $listed['open_path']);
 
@@ -735,7 +759,7 @@ class EventPrepareTest extends TestCase
             [['event_id' => $id, 'starts_at' => 'soon'], 'start time must be written like'],
             [['event_id' => $id, 'title' => ''], 'title cannot be empty'],
             [['event_id' => $id, 'capacity' => 0], 'capacity'],
-            [['event_id' => 999, 'title' => 'X'], 'no event with id 999'],
+            [['event_id' => 999, 'title' => 'X'], 'no event like that'],
         ] as [$arguments, $says]) {
             $refused = $this->tool('fh_event_prepare', $arguments, $this->adminKey);
             $this->assertTrue($refused['is_error'], json_encode($arguments));
@@ -746,7 +770,7 @@ class EventPrepareTest extends TestCase
 
         // A deleted event is out of reach, and no tool deletes one.
         DB::table('company_events')->where('id', $id)->update(['status' => 'deleted']);
-        $this->assertStringContainsString('no event with id', $this->tool('fh_event_prepare', ['event_id' => $id, 'title' => 'Back'], $this->adminKey)['text']);
+        $this->assertStringContainsString('no event like that', $this->tool('fh_event_prepare', ['event_id' => $id, 'title' => 'Back'], $this->adminKey)['text']);
     }
 
     public function test_confirming_applies_exactly_the_fields_keeps_the_link_does_it_once_and_tags_the_activity_log(): void
@@ -921,7 +945,7 @@ class EventPrepareTest extends TestCase
         ], $event['sign_up_questions']['questions']);
 
         // What the form still lacks is told so that it can be offered: here only the venue pin, which is the person's.
-        $this->assertSame(['the venue pinned on the map (the person does that in the event\'s editor)'], $answer['data']['not_set_yet']);
+        $this->assertSame(['the venue\'s pin on the map (added on the website when the event is finished)'], $answer['data']['not_set_yet']);
 
         $row = $this->row($event['id']);
         $this->assertSame(3, (int) $row->event_days);
@@ -947,7 +971,7 @@ class EventPrepareTest extends TestCase
         $answer = $this->tool('my_event_prepare', ['title' => 'Open House', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00'], $this->agentKey);
 
         $this->assertFalse($answer['is_error'], $answer['text']);
-        $this->assertSame(['a video link', 'extra sign-up questions (the form asks name, email and mobile number)', 'a seat limit', 'the venue pinned on the map (the person does that in the event\'s editor)'], $answer['data']['not_set_yet']);
+        $this->assertSame(['a video link', 'extra sign-up questions (the form asks name, email and mobile number)', 'a seat limit', 'the venue\'s pin on the map (added on the website when the event is finished)'], $answer['data']['not_set_yet']);
         $this->assertSame(1, $answer['data']['event']['days']);
         $this->assertSame([], $answer['data']['event']['schedule']);
         $this->assertNull($answer['data']['event']['video']);
@@ -1202,7 +1226,8 @@ class EventPrepareTest extends TestCase
             $messages[] = str_replace((string) $eventId, 'N', $refused['text']);
         }
         $this->assertCount(1, array_unique($messages), implode(' | ', $messages));
-        $this->assertStringContainsString('no event with id', $messages[0]);
+        $this->assertStringContainsString('no event like that', $messages[0]);
+        $this->assertStringNotContainsString((string) $company, $messages[0], 'an id is not in a sentence meant for the person');
         $this->assertSame(0, McpPendingAction::query()->count());
         $this->assertSame('Company Summit', $this->row($company)->title);
 
@@ -1213,7 +1238,7 @@ class EventPrepareTest extends TestCase
         $this->prepared(['event_id' => $leaderOwn, 'capacity' => 20], $this->leaderKey);
         $teamEvent = $this->tool('my_event_prepare', ['event_id' => $mine, 'capacity' => 5], $this->leaderKey);
         $this->assertTrue($teamEvent['is_error']);
-        $this->assertStringContainsString('no event with id', $teamEvent['text'], 'a team leader\'s events are their own, not their team\'s');
+        $this->assertStringContainsString('no event like that', $teamEvent['text'], 'a team leader\'s events are their own, not their team\'s');
 
         // An admin prepares for any.
         foreach ([$company, $theirs, $mine] as $eventId) {
@@ -1270,6 +1295,279 @@ class EventPrepareTest extends TestCase
         // A new event, saved at once: told once too.
         $this->tool('fh_event_prepare', ['title' => 'Second', 'place' => 'Cebu', 'starts_at' => '2026-12-12T09:00'], $this->adminKey);
         Http::assertSentCount(2);
+    }
+
+    // ── Agents' events: their own page first, and where an event appears ────
+
+    /** An event of an agent, as the dashboard leaves it: theirs (`agent_id`) and placed. */
+    private function agentEvent(string $title, string $who = 'u3', string $placement = 'own_page', array $more = []): int
+    {
+        $agent = ['u1' => 'a1', 'u3' => 'a3', 'u6' => 'a6'][$who];
+
+        return $this->makeEvent($title, $this->id[$who], $more + ['agent_id' => $this->id[$agent], 'placement' => $placement]);
+    }
+
+    private function takePageAway(string $agent = 'a3'): void
+    {
+        DB::table('page_builder')->where('agent_id', $this->id[$agent])->update(['deleted_at' => now()]);
+    }
+
+    public function test_an_agent_or_team_leader_without_a_page_is_told_to_make_one_before_anything_is_asked_or_counted(): void
+    {
+        $this->takePageAway('a3');
+        $this->takePageAway('a1');
+
+        foreach ([$this->agentKey, $this->leaderKey] as $key) {
+            // Even a call that would also fail the form's rules gets the same answer first: the interview is not worth having yet.
+            foreach ([['title' => 'Open House', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00'], ['place' => 'Mandaue']] as $arguments) {
+                $refused = $this->tool('my_event_prepare', $arguments, $key);
+
+                $this->assertTrue($refused['is_error']);
+                $this->assertStringContainsString('you do not have one yet', $refused['text']);
+                $this->assertStringContainsString('Create your page first', $refused['text']);
+                $this->assertStringContainsString('/agent/page-builder', $refused['text'], 'with the way to make it');
+                $this->assertDoesNotMatchRegularExpression('/\bslug\b|page_builder|Website Builder page/i', $refused['text']);
+            }
+        }
+
+        $this->assertSame(0, DB::table('company_events')->count());
+        $this->assertSame(0, McpPendingAction::query()->count(), 'nothing was saved or counted');
+        $this->assertSame('refused', DB::table('mcp_calls')->orderByDesc('id')->value('outcome'));
+
+        // An event they already have can still be changed, and an admin needs no page.
+        $mine = $this->agentEvent('Open House');
+        $this->assertFalse($this->tool('my_event_prepare', ['event_id' => $mine, 'capacity' => 99], $this->agentKey)['is_error']);
+        $this->assertFalse($this->tool('fh_event_prepare', ['title' => 'Summit', 'place' => 'Manila', 'starts_at' => '2026-12-10T09:00'], $this->adminKey)['is_error']);
+    }
+
+    public function test_the_events_list_opens_with_what_an_agent_needs_to_know_before_adding_an_event_and_an_admin_has_none_of_it(): void
+    {
+        $with = $this->tool('my_events', [], $this->agentKey)['data']['your_events_setup'];
+        $this->assertTrue($with['can_add_events']);
+        $this->assertSame('Your events appear on your own page.', $with['where_events_appear']);
+        $this->assertFalse($with['can_choose_where_events_appear']);
+        $this->assertStringEndsWith('/website/agent-page', $with['your_page']);
+        $this->assertArrayNotHasKey('create_your_page_here', $with);
+
+        app(AgentEventPlacement::class)->set('choose');
+        $choose = $this->tool('my_events', [], $this->agentKey)['data']['your_events_setup'];
+        $this->assertTrue($choose['can_choose_where_events_appear']);
+        $this->assertStringContainsString('you choose', $choose['where_events_appear']);
+
+        $this->takePageAway('a3');
+        $without = $this->tool('my_events', [], $this->agentKey)['data']['your_events_setup'];
+        $this->assertFalse($without['can_add_events']);
+        $this->assertArrayNotHasKey('your_page', $without);
+        $this->assertStringEndsWith('/agent/page-builder', $without['create_your_page_here']);
+        $this->assertStringContainsString('Create your page first', $without['note']);
+
+        $this->assertArrayNotHasKey('your_events_setup', $this->tool('fh_events', [], $this->adminKey)['data']);
+    }
+
+    public function test_a_new_agent_event_is_saved_to_their_page_says_where_it_appears_and_gives_that_address(): void
+    {
+        $answer = $this->tool('my_event_prepare', ['title' => 'Open House', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00', 'placement' => 'both'], $this->agentKey);
+
+        $this->assertFalse($answer['is_error'], $answer['text']);
+        $data = $answer['data'];
+        $row = $this->row($data['event']['id']);
+        $this->assertSame([$this->id['a3'], 'own_page'], [(int) $row->agent_id, $row->placement], 'the agent is the person\'s, and while agents do not choose it is their page');
+        $this->assertSame('Your page only', $data['event']['appears_on']);
+        $this->assertStringEndsWith('/website/agent-page/events/open-house', $data['public_page_once_published']);
+        $this->assertArrayNotHasKey('also_at', $data);
+        $this->assertStringContainsString('Where the event appears was not used', implode(' ', $data['ignored']), 'a choice sent while there is none is said to be left out, in words');
+        $this->assertStringNotContainsString('placement', implode(' ', $data['ignored']));
+        $this->assertSame(['own_page'], [McpPendingAction::query()->where('kind', 'event_create')->sole()->payload['placement']], 'what is kept is what was saved');
+    }
+
+    public function test_when_agents_choose_a_new_event_goes_where_they_say_and_both_addresses_are_given(): void
+    {
+        app(AgentEventPlacement::class)->set('choose');
+
+        $both = $this->tool('my_event_prepare', ['title' => 'Open House', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00', 'placement' => 'both'], $this->agentKey)['data'];
+        $this->assertSame('both', $this->row($both['event']['id'])->placement);
+        $this->assertSame('The Filipino Homes events page and your page', $both['event']['appears_on']);
+        $this->assertStringEndsWith('/events/open-house', $both['public_page_once_published']);
+        $this->assertStringEndsWith('/website/agent-page/events/open-house', $both['also_at']);
+        $this->assertStringContainsString('give the person both addresses', $both['about_the_public_page']);
+        $this->assertArrayNotHasKey('ignored', $both);
+
+        $main = $this->tool('my_event_prepare', ['title' => 'Summit Talk', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00', 'placement' => 'events_page'], $this->agentKey)['data'];
+        $this->assertSame('The Filipino Homes events page', $main['event']['appears_on']);
+        $this->assertStringEndsWith('/events/summit-talk', $main['public_page_once_published']);
+        $this->assertArrayNotHasKey('also_at', $main);
+
+        // Nothing said is their own page; a value that is not one is refused in words.
+        $this->assertSame('own_page', $this->row($this->tool('my_event_prepare', ['title' => 'Plain', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00'], $this->agentKey)['data']['event']['id'])->placement);
+        $bad = $this->tool('my_event_prepare', ['title' => 'Bad', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00', 'placement' => 'nowhere'], $this->agentKey);
+        $this->assertTrue($bad['is_error']);
+        $this->assertSame('Where an event appears must be the agent\'s own page, the Filipino Homes events page, or both.', $bad['text']);
+
+        // An admin's event is a company event: the choice is left out, and said to be.
+        $company = $this->tool('fh_event_prepare', ['title' => 'Summit', 'place' => 'Manila', 'starts_at' => '2026-12-10T09:00', 'placement' => 'own_page'], $this->adminKey)['data'];
+        $this->assertNull($this->row($company['event']['id'])->placement);
+        $this->assertNull($this->row($company['event']['id'])->agent_id);
+        $this->assertStringContainsString('a company event always appears on the Filipino Homes events page', implode(' ', $company['ignored']));
+    }
+
+    public function test_a_change_of_where_an_event_appears_follows_the_setting_says_what_it_does_and_is_blocked_when_the_setting_moves(): void
+    {
+        $id = $this->agentEvent('Open House');
+
+        // While agents do not choose: refused, in words, and nothing is waiting.
+        $refused = $this->tool('my_event_prepare', ['event_id' => $id, 'placement' => 'both'], $this->agentKey);
+        $this->assertTrue($refused['is_error']);
+        $this->assertStringContainsString('appear on the agent\'s own page only', $refused['text']);
+        $this->assertSame(0, McpPendingAction::query()->count());
+        // Even the value it already has is the same refusal while it is locked: an event stored as "both" (an old one, backfilled) is
+        // shown on the agent's page only now, so asking for "both" must not be answered "nothing to change".
+        $same = $this->tool('my_event_prepare', ['event_id' => $id, 'placement' => 'own_page'], $this->agentKey);
+        $this->assertTrue($same['is_error']);
+        $this->assertSame(AgentEventPlacement::LOCKED_MESSAGE, $same['text']);
+        $both = $this->agentEvent('Backfilled', 'u3', 'both');
+        $backfilled = $this->tool('my_event_prepare', ['event_id' => $both, 'placement' => 'both'], $this->agentKey);
+        $this->assertTrue($backfilled['is_error']);
+        $this->assertSame(AgentEventPlacement::LOCKED_MESSAGE, $backfilled['text']);
+        $this->assertStringNotContainsString('Nothing to change', $backfilled['text']);
+        // A change of something else on that event is not touched by the lock, and a company event keeps its own sentence.
+        $this->assertFalse($this->tool('my_event_prepare', ['event_id' => $both, 'capacity' => 7], $this->agentKey)['is_error']);
+        $company = $this->tool('fh_event_prepare', ['event_id' => $this->makeEvent('Plain Company', $this->id['admin']), 'placement' => 'both'], $this->adminKey);
+        $this->assertSame('Company events always appear on the Filipino Homes events page, so there is no choice to make.', $company['text']);
+        $this->assertSame(0, McpPendingAction::query()->where('record_id', $id)->count());
+
+        app(AgentEventPlacement::class)->set('choose');
+        $data = $this->prepared(['event_id' => $id, 'placement' => 'both'], $this->agentKey);
+        $this->assertSame(['Where it appears: Your page only → The Filipino Homes events page and your page'], $data['changes']);
+        $this->assertContains('The event appears on the Filipino Homes events page once it is public.', $data['what_follows']);
+        $this->assertSame('Save changes', $data['the_button_says']);
+
+        // The person's page says the same, as the person who made it reads it.
+        $action = $this->actionOf($data);
+        $this->api('u3');
+        $shown = $this->getJson('/api/mcp/actions/'.$action->public_id)->assertOk()->json('data');
+        $this->assertContains(['label' => 'Where it appears', 'before' => 'Your page only', 'after' => 'The Filipino Homes events page and your page'], $shown['preview']['changes']);
+        $this->assertTrue($shown['can_confirm']);
+
+        // An admin preparing the same change for the agent reads "the agent's page", never "your".
+        $adminData = $this->prepared(['event_id' => $id, 'placement' => 'events_page'], $this->adminKey);
+        $this->assertSame(['Where it appears: The agent\'s page only → The Filipino Homes events page only'], $adminData['changes']);
+        $this->assertContains('The event leaves the agent\'s page.', $adminData['what_follows']);
+        $this->assertContains('The event appears on the Filipino Homes events page once it is public.', $adminData['what_follows']);
+        $this->assertSame(McpPendingAction::PENDING, $action->fresh()->status, 'a change another person prepared does not replace this one');
+
+        // The setting moves back before the button: the page says so and the button is off; pressing it anyway changes nothing.
+        app(AgentEventPlacement::class)->set('own_page');
+        $detail = app(PendingActions::class)->detail($action, $this->person('u3'));
+        $this->assertNotNull($detail['preview']->blocked);
+        $this->assertStringContainsString('agent\'s own page only', $detail['preview']->blocked);
+        $this->assertFalse($detail['can_confirm']);
+        $this->assertSame(PendingActions::FAILED, app(PendingActions::class)->confirm($this->person('u3'), $action->public_id)['state']);
+        $this->assertSame('own_page', $this->row($id)->placement);
+
+        // Moved to choose again: a new change goes through, and is made on the button, as the dashboard's own edit.
+        app(AgentEventPlacement::class)->set('choose');
+        $again = $this->actionOf($this->prepared(['event_id' => $id, 'placement' => 'both'], $this->agentKey));
+        $this->assertSame(PendingActions::DONE, app(PendingActions::class)->confirm($this->person('u3'), $again->public_id)['state']);
+        $this->assertSame('both', $this->row($id)->placement);
+    }
+
+    public function test_the_events_list_says_where_each_event_appears_who_made_it_and_gives_the_address_that_follows(): void
+    {
+        $page = $this->agentEvent('Page Only', 'u3', 'own_page', ['is_public' => 1]);
+        $both = $this->agentEvent('Both Places', 'u3', 'both', ['is_public' => 1]);
+        $draft = $this->agentEvent('Still Private', 'u3', 'own_page', ['is_public' => 0]);
+        $company = $this->makeEvent('Company Summit', $this->id['admin'], ['is_public' => 1]);
+        $site = \App\Mcp\Support\McpLinks::site();
+
+        $admin = collect($this->tool('fh_events', [], $this->adminKey)['data']['events'])->keyBy('id');
+        // While agents do not choose, every agent event is on its agent's page only (what was chosen is kept, and comes back).
+        $this->assertSame("{$site}/website/agent-page/events/page-only", $admin[$page]['public_page']);
+        $this->assertSame('The agent\'s page only', $admin[$page]['appears_on']);
+        $this->assertSame("{$site}/website/agent-page/events/both-places", $admin[$both]['public_page']);
+        $this->assertArrayNotHasKey('also_at', $admin[$both]);
+        $this->assertSame("{$site}/website/agent-page/events/still-private", $admin[$draft]['public_page_once_published'], 'an event that is not public yet has the address it will have');
+        $this->assertSame(\App\Services\Events\AgentEventPlacement::nameOf(\App\Models\Agent::query()->find($this->id['a3'])), $admin[$both]['made_by']);
+        $this->assertArrayNotHasKey('made_by', $admin[$company]);
+        $this->assertSame('The Filipino Homes events page', $admin[$company]['appears_on']);
+        $this->assertSame("{$site}/events/company-summit", $admin[$company]['public_page']);
+        $this->assertSame("{$site}/admin/events?edit={$page}", $admin[$page]['link'], 'the editor is still the link to show');
+
+        // The person reads the same in "your".
+        $own = collect($this->tool('my_events', [], $this->agentKey)['data']['events'])->keyBy('id');
+        $this->assertSame('Your page only', $own[$page]['appears_on']);
+        $this->assertArrayNotHasKey('made_by', $own[$page]);
+
+        // When agents choose, what each chose counts: both has two addresses, the events page's first.
+        app(AgentEventPlacement::class)->set('choose');
+        $chosen = collect($this->tool('fh_events', [], $this->adminKey)['data']['events'])->keyBy('id');
+        $this->assertSame("{$site}/events/both-places", $chosen[$both]['public_page']);
+        $this->assertSame("{$site}/website/agent-page/events/both-places", $chosen[$both]['also_at']);
+        $this->assertSame('The Filipino Homes events page and the agent\'s page', $chosen[$both]['appears_on']);
+
+        // An agent who is not active, or whose page is gone, has it shown nowhere: no address, and the reason in words.
+        DB::table('agents')->where('id', $this->id['a3'])->update(['status' => 'inactive']);
+        $off = collect($this->tool('fh_events', [], $this->adminKey)['data']['events'])->keyBy('id');
+        $this->assertNull($off[$both]['public_page']);
+        $this->assertSame('Not shown anywhere while the agent is not active', $off[$both]['appears_on']);
+        $this->assertSame("{$site}/events/company-summit", $off[$company]['public_page'], 'a company event is not affected');
+    }
+
+    public function test_confirming_a_change_that_makes_an_agents_event_public_gives_the_address_where_it_appears(): void
+    {
+        $id = $this->agentEvent('Open House');
+        $data = $this->prepared(['event_id' => $id, 'is_public' => true], $this->agentKey);
+        $this->api('u3');
+        $done = $this->postJson('/api/mcp/actions/'.$this->actionOf($data)->public_id.'/confirm', ['version' => $this->getJson('/api/mcp/actions/'.$this->actionOf($data)->public_id)->json('data.version')])->assertOk()->json('data');
+
+        $this->assertStringEndsWith('/website/agent-page/events/open-house', $done['result']['link']);
+        $this->assertSame('Open the event page', $done['result']['link_label']);
+
+        // An event no page shows has no public page to open: the editor is the link.
+        $this->takePageAway('a3');
+        $nowhere = $this->agentEvent('Nowhere Fair');
+        $second = $this->prepared(['event_id' => $nowhere, 'is_public' => true], $this->agentKey);
+        $this->api('u3');
+        $version = $this->getJson('/api/mcp/actions/'.$this->actionOf($second)->public_id)->json('data.version');
+        $this->api('u3');
+        $done = $this->postJson('/api/mcp/actions/'.$this->actionOf($second)->public_id.'/confirm', ['version' => $version])->assertOk()->json('data');
+        $this->assertStringEndsWith("/agent/events?edit={$nowhere}", $done['result']['link']);
+    }
+
+    public function test_an_agents_event_write_tells_the_site_once_and_names_their_page(): void
+    {
+        config(['services.frontend.url' => 'https://site.test', 'services.frontend.revalidation_secret' => 'secret']);
+        Http::fake();
+
+        $this->tool('my_event_prepare', ['title' => 'Open House', 'place' => 'Mandaue', 'starts_at' => '2026-12-13T09:00'], $this->agentKey);
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request): bool => $request['tags'] === ['company-events', 'company-event-open-house', 'agent-events-agent-page'] && $request['slug'] === 'events/open-house');
+    }
+
+    public function test_the_guides_and_the_tool_say_where_events_appear_in_plain_words(): void
+    {
+        CapabilitySwitch::set(Capability::More, CapabilitySwitch::ON);
+        $agentTopic = json_encode($this->tool('my_guide', ['topic' => 'events'], $this->agentKey)['data'], JSON_UNESCAPED_SLASHES);
+        $this->assertStringContainsString('added to your own page', $agentTopic);
+        $this->assertStringContainsString('the Filipino Homes events page, or both', $agentTopic);
+        $this->assertStringContainsString('/agent/page-builder', $agentTopic);
+
+        $adminTopic = json_encode($this->tool('fh_site_guide', ['topic' => 'events'], $this->adminKey)['data'], JSON_UNESCAPED_SLASHES);
+        $this->assertStringContainsString('Agents\' events', $adminTopic);
+        $this->assertStringContainsString('the default', $adminTopic);
+
+        foreach ([$agentTopic, $adminTopic] as $text) {
+            $this->assertStringNotContainsString('saved hidden', $text);
+            $this->assertStringNotContainsString('closed to registrations', $text);
+        }
+
+        $tools = collect($this->rpc('tools/list', [], $this->agentKey)->json('result.tools'))->keyBy('name');
+        $this->assertSame(['own_page', 'events_page', 'both'], $tools['my_event_prepare']['inputSchema']['properties']['placement']['enum']);
+        $this->assertStringContainsString('not visible to the public yet and not taking sign-ups yet', $tools['my_event_prepare']['description']);
+        $this->assertStringContainsString('Ask where the event should appear only when the events tool says the person chooses', $tools['my_event_prepare']['description']);
+        $adminTools = collect($this->rpc('tools/list', [], $this->adminKey)->json('result.tools'))->keyBy('name');
+        $this->assertStringContainsString('A new event made here is a company event', $adminTools['fh_event_prepare']['description']);
+        $this->assertStringNotContainsString('hidden', $tools['my_event_prepare']['description'].$adminTools['fh_event_prepare']['description'].$tools['event_cover_photo']['title'].$tools['event_cover_upload_link']['title']);
     }
 
     // ── What a call writes ──────────────────────────────────────────────────

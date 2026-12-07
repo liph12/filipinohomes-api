@@ -301,9 +301,10 @@ class FhSiteGuideTest extends TestCase
         $topics = $answer['data']['topics'];
 
         $this->assertSame(SiteKnowledge::keys(), array_column($topics, 'topic'));
-        $this->assertCount(16, $topics);
+        // The sixteen it had, and `open`: which page opens which record.
+        $this->assertCount(17, $topics);
 
-        foreach (['overview', 'where', 'links', 'leads', 'agents', 'teams', 'inquiries', 'listings', 'audit', 'events', 'inbox', 'insights', 'numbers', 'system', 'ai', 'tools'] as $topic) {
+        foreach (['overview', 'where', 'links', 'leads', 'agents', 'teams', 'inquiries', 'listings', 'audit', 'events', 'inbox', 'insights', 'numbers', 'system', 'ai', 'tools', 'open'] as $topic) {
             $this->assertContains($topic, array_column($topics, 'topic'));
         }
 

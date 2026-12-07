@@ -6,6 +6,7 @@ use App\Mcp\Support\ClientText;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpPage;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use App\Models\ClientBrief;
 use App\Services\McpLeads\LeadReader;
 use App\Services\Reports\Executive\ReportRange;
@@ -338,7 +339,8 @@ final class MyLeadReader
         }
 
         $lead['contact'] = $this->reader->contact($brief, $kind, $profile);
-        $lead['links'] = ['open' => McpLinks::agentLead((int) $brief->id, $kind)];
+        // Where the agent opens it: their Buyers & Sellers Links page, on this lead.
+        $lead['link'] = RecordLinks::lead(McpRole::Agent, (int) $brief->id, $kind);
 
         if ($full) {
             $lead['answers'] = $this->reader->answers($brief);
@@ -360,16 +362,21 @@ final class MyLeadReader
             return ['id' => $id, 'deleted' => true];
         }
 
+        $own = $agentId !== null && (int) $listing->agent_id === $agentId;
+        $onWebsite = RecordLinks::onWebsite($listing->visibility, $listing->agent_status, $listing->agent_deleted_at);
+
         return [
             'id' => $id,
             'code' => $listing->code,
             'name' => $listing->name,
             'status' => $listing->property_status,
             'visibility' => $listing->visibility,
+            // Its public page while the website lists it; otherwise the edit form, for the agent it belongs to.
+            'link' => RecordLinks::listing(McpRole::Agent, $id, (string) $listing->slug, $onWebsite, $own),
             'links' => [
-                'edit' => $agentId !== null && (int) $listing->agent_id === $agentId ? McpLinks::listingEdit(McpRole::Agent, $id) : null,
+                'edit' => $own ? McpLinks::listingEdit(McpRole::Agent, $id) : null,
                 // A private listing has no page to share, and the website shows "no longer available" on the page of a listing whose agent is not active.
-                'public' => $listing->visibility === 'public' && $listing->agent_status === 'active' && $listing->agent_deleted_at === null && (string) $listing->slug !== '' ? McpLinks::listing((string) $listing->slug) : null,
+                'public' => RecordLinks::listingPublicPage((string) $listing->slug, $onWebsite),
             ],
         ];
     }

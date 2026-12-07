@@ -6,6 +6,7 @@ use App\Auditing\LogsActivity;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 use OwenIt\Auditing\Contracts\Auditable;
@@ -38,7 +39,13 @@ use Throwable;
  * started, for people who join late. isPast() is what the lists use to say it is over, and is not the gate.
  *
  * Every helper reads the columns the way they are when the migration has not run (an empty value is one day), so the
- * code and the schema can be deployed in either order.
+ * code and the schema can be deployed in either order. The one exception is the agent columns (`agent_id`, `placement`):
+ * the public lists filter on them, so their migration is run first.
+ *
+ * An event made by an agent belongs to that agent (`agent_id`) and says where it is meant to appear (`placement`: the
+ * agent's own page, the events page, or both). Where it really appears is worked out when a page is read, from that
+ * choice, the site-wide setting and whether the agent is active and has a page (AgentEventPlacement::effective()); the
+ * stored choice is never rewritten by any of those, so it comes back when they do.
  */
 class CompanyEvent extends Model implements Auditable
 {
@@ -76,6 +83,8 @@ class CompanyEvent extends Model implements Auditable
         'registration_open',
         'capacity',
         'created_by',
+        'agent_id',
+        'placement',
     ];
 
     protected $casts = [
@@ -92,6 +101,18 @@ class CompanyEvent extends Model implements Auditable
         'registration_fields' => 'array',
         'retired_registration_fields' => 'array',
     ];
+
+    /**
+     * Where an agent's event is meant to appear (`placement`): the agent's own page only, the Filipino Homes events page
+     * only, or both. A company event (no `agent_id`) has none: it is always on the events page.
+     */
+    public const PLACEMENT_OWN_PAGE = 'own_page';
+
+    public const PLACEMENT_EVENTS_PAGE = 'events_page';
+
+    public const PLACEMENT_BOTH = 'both';
+
+    public const PLACEMENTS = [self::PLACEMENT_OWN_PAGE, self::PLACEMENT_EVENTS_PAGE, self::PLACEMENT_BOTH];
 
     /** The most days an event may run. */
     public const MAX_DAYS = 7;
@@ -133,6 +154,66 @@ class CompanyEvent extends Model implements Auditable
     public function registrations(): HasMany
     {
         return $this->hasMany(CompanyEventRegistration::class, 'company_event_id');
+    }
+
+    /**
+     * The agent an event belongs to, deleted or not: an agent who is deleted keeps their events (which are then shown
+     * nowhere, see AgentEventPlacement::effective()), and the dashboards still say whose they are.
+     */
+    public function agent(): BelongsTo
+    {
+        return $this->belongsTo(Agent::class, 'agent_id')->withTrashed();
+    }
+
+    /** Whether an agent made it (it has a placement), as opposed to a company event made by an admin. */
+    public function isAgentEvent(): bool
+    {
+        return $this->agent_id !== null;
+    }
+
+    /**
+     * Reads, in one go, what AgentEventPlacement::effective() needs of the host of every agent event of a list: the agent,
+     * their page and the user's role (an admin's page has one more condition to be public).
+     */
+    public function scopeWithHost(Builder $query): Builder
+    {
+        return $query->with(['agent' => fn ($agent) => $agent->with(['pageBuilder', 'user.role'])]);
+    }
+
+    /**
+     * The events the Filipino Homes events page lists, whatever else is true of them: the company's, and the events of an
+     * ACTIVE agent that are placed there. Under the setting `own_page` every agent event is on its agent's page only, so
+     * none is listed (the stored placements are kept, and count again when agents may choose).
+     */
+    public function scopeOnEventsPage(Builder $query, string $mode): Builder
+    {
+        if ($mode !== 'choose') {
+            return $query->whereNull('agent_id');
+        }
+
+        return $query->where(function (Builder $q): void {
+            $q->whereNull('agent_id')->orWhere(function (Builder $agent): void {
+                $agent->whereIn('placement', [self::PLACEMENT_EVENTS_PAGE, self::PLACEMENT_BOTH])
+                    ->whereIn('agent_id', Agent::query()->select('id')->where('status', 'active'));
+            });
+        });
+    }
+
+    /**
+     * One agent's events that are placed on their own page (the caller has already checked that the page is there to be
+     * seen): all of them under the setting `own_page`, and when agents may choose every one that is not placed on the events
+     * page only. A placement that is empty or not one of the three counts as their own page, as AgentEventPlacement::effective()
+     * reads it (the writer never leaves one, so this is the same rule said once more, held by a test).
+     */
+    public function scopeOnAgentPage(Builder $query, int $agentId, string $mode): Builder
+    {
+        $query->where('agent_id', $agentId);
+
+        if ($mode !== 'choose') {
+            return $query;
+        }
+
+        return $query->where(fn (Builder $q) => $q->whereNull('placement')->orWhere('placement', '!=', self::PLACEMENT_EVENTS_PAGE));
     }
 
     /** Upcoming first among the living; the controller orders the rest. */

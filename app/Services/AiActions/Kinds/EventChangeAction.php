@@ -4,14 +4,17 @@ namespace App\Services\AiActions\Kinds;
 
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use App\Models\CompanyEvent;
 use App\Models\McpPendingAction;
 use App\Models\User;
 use App\Services\AiActions\ActionKind;
 use App\Services\AiActions\ActionRefused;
 use App\Services\AiActions\Preview;
+use App\Services\Events\AgentEventPlacement;
 use App\Services\Events\Canonical;
 use App\Services\Events\CompanyEventWriter;
+use App\Services\Events\EventPlacementWords;
 use App\Services\Events\EventSeats;
 use App\Services\Events\EventVideo;
 use App\Services\Events\RegistrationFields;
@@ -34,6 +37,10 @@ use Illuminate\Validation\ValidationException;
  *
  * Who may: an admin, any event; an agent or team leader, an event they created: the dashboard's own rule
  * (CompanyEventController::mustManage). The event's link (its slug) is never changed by an edit.
+ *
+ * Where an agent's event appears (`placement`) is a change like the others, with the same rule as the dashboard's: only for an
+ * agent's event, and only while agents may choose (the writer refuses it otherwise, and the page then says so before the
+ * button). The consequences say whether the event leaves or joins the Filipino Homes events page and the agent's own page.
  */
 final class EventChangeAction implements ActionKind
 {
@@ -54,6 +61,7 @@ final class EventChangeAction implements ActionKind
         'day_seats' => 'Seats per day',
         'video_url' => 'Video link',
         'registration_fields' => 'Sign-up questions',
+        'placement' => 'Where it appears',
     ];
 
     /** The audit's source for an edit made as an admin, and as an agent: the labels the dashboard's own form uses. */
@@ -98,10 +106,11 @@ final class EventChangeAction implements ActionKind
         $changed = self::changed($event, $payload);
         $tz = $event->timezone ?: 'Asia/Manila';
         $current = self::current($event);
+        $own = (int) $event->created_by === (int) $person->id;
 
         $rows = [];
         foreach ($changed as $field => $value) {
-            $rows[] = ['label' => self::FIELDS[$field], 'before' => self::say($field, $current[$field], $tz), 'after' => self::say($field, $value, $tz)];
+            $rows[] = ['label' => self::FIELDS[$field], 'before' => self::say($field, $current[$field], $tz, $own), 'after' => self::say($field, $value, $tz, $own)];
         }
 
         $label = count($changed) === 0 ? 'the event' : implode(', ', array_map(fn (string $field): string => Str::lower(self::FIELDS[$field]), array_keys($changed)));
@@ -111,7 +120,7 @@ final class EventChangeAction implements ActionKind
             'Change the event "'.$event->title.'": '.$label,
             ['type' => 'event', 'label' => (string) $event->title, 'link' => McpLinks::eventEditor($role, (int) $event->id)],
             $rows,
-            self::consequences($event, $changed),
+            self::consequences($event, $changed, $own),
             $publishes ? 'Publish event' : 'Save changes',
             $this->blocked($event, $changed),
         );
@@ -169,10 +178,13 @@ final class EventChangeAction implements ActionKind
         // The dashboard's own edit: the same rules, the same saved row, the same audit and the same refresh of the public pages.
         $saved = $this->writer->update($event, $changed, $role === McpRole::Admin ? self::SOURCE_ADMIN : self::SOURCE_AGENT);
 
+        // Its public page, where the event is shown and public; else its editor.
+        $page = RecordLinks::eventPublicPage($saved->slug === null ? null : (string) $saved->slug, (bool) $saved->is_public, app(AgentEventPlacement::class)->effective($saved));
+
         return [
             'message' => 'Saved the changes to "'.$saved->title.'": '.implode(', ', array_map(fn (string $field): string => Str::lower(self::FIELDS[$field]), array_keys($changed))).'.',
-            'link' => $saved->is_public ? McpLinks::companyEvent((string) $saved->slug) : McpLinks::eventEditor($role, (int) $saved->id),
-            'link_label' => $saved->is_public ? 'Open the event page' : 'Open the event',
+            'link' => $page ?? McpLinks::eventEditor($role, (int) $saved->id),
+            'link_label' => $page !== null ? 'Open the event page' : 'Open the event',
         ];
     }
 
@@ -200,6 +212,8 @@ final class EventChangeAction implements ActionKind
             'day_seats' => array_slice(array_pad(array_values((array) ($event->day_seats ?? [])), $event->dayCount(), null), 0, $event->dayCount()),
             'video_url' => EventVideo::clean($event->video_url),
             'registration_fields' => RegistrationFields::stored($event->registration_fields),
+            // Where an agent's event appears, as stored (null for a company event, which has no choice).
+            'placement' => in_array($event->placement, CompanyEvent::PLACEMENTS, true) ? (string) $event->placement : null,
         ];
     }
 
@@ -234,6 +248,7 @@ final class EventChangeAction implements ActionKind
             'day_seats' => Canonical::same(self::daySeats($now), self::daySeats($new)),
             'video_url' => (string) EventVideo::clean($now) === (string) EventVideo::clean($new),
             'registration_fields' => Canonical::same(RegistrationFields::stored($now), RegistrationFields::stored($new)),
+            'placement' => (string) $now === (string) $new,
             default => $now === $new,
         };
     }
@@ -300,9 +315,10 @@ final class EventChangeAction implements ActionKind
      * also go to Claude.
      *
      * @param  array<string, mixed>  $changed
+     * @param  bool  $own  the person who reads it made the event ("your page"; else "the agent's page")
      * @return list<string>
      */
-    private static function consequences(CompanyEvent $event, array $changed): array
+    private static function consequences(CompanyEvent $event, array $changed, bool $own = true): array
     {
         $after = array_merge(self::current($event), $changed);
         $lines = [];
@@ -326,6 +342,10 @@ final class EventChangeAction implements ActionKind
             }
         }
 
+        if (isset($changed['placement'])) {
+            $lines = array_merge($lines, self::placementConsequences($event, (string) $changed['placement'], (bool) $after['is_public'], $own));
+        }
+
         // The writer drops a map pin when the place's text changes (it marked the old place): the person is told before the button.
         if (array_key_exists('place', $changed) && trim((string) $changed['place']) !== trim((string) $event->place)
             && ($event->place_lat !== null || $event->place_lng !== null || $event->place_id !== null)) {
@@ -343,6 +363,38 @@ final class EventChangeAction implements ActionKind
         }
 
         return array_merge($lines, self::dayConsequences($event, $changed, $after), self::questionConsequences($event, $changed, $signedUp));
+    }
+
+    /**
+     * What a new placement does: whether the event leaves or joins the Filipino Homes events page and the agent's own page, from
+     * where it is shown now to where it would be (the setting and the agent's page counted).
+     *
+     * @return list<string>
+     */
+    private static function placementConsequences(CompanyEvent $event, string $new, bool $public, bool $own): array
+    {
+        $placement = app(AgentEventPlacement::class);
+        $before = $placement->effective($event);
+        $after = $placement->effective($event, AgentEventPlacement::CHOOSE, $new);
+        $page = $own ? 'your page' : 'the agent\'s page';
+        $later = $public ? '' : ' once it is public';
+        $lines = [];
+
+        if ($before['on_main'] && ! $after['on_main']) {
+            $lines[] = 'The event leaves the Filipino Homes events page.';
+        } elseif (! $before['on_main'] && $after['on_main']) {
+            $lines[] = 'The event appears on the Filipino Homes events page'.$later.'.';
+        }
+
+        if ($before['on_agent_page'] && ! $after['on_agent_page']) {
+            $lines[] = 'The event leaves '.$page.'.';
+        } elseif (! $before['on_agent_page'] && $after['on_agent_page']) {
+            $lines[] = 'The event appears on '.$page.$later.'.';
+        } elseif (! $after['on_agent_page'] && $new !== CompanyEvent::PLACEMENT_EVENTS_PAGE) {
+            $lines[] = ucfirst($page).' is not there to show it: '.($own ? 'you have no page of your own' : 'the agent has no page of their own').'.';
+        }
+
+        return $lines;
     }
 
     /**
@@ -422,8 +474,8 @@ final class EventChangeAction implements ActionKind
         return $count === 1 ? '1 seat' : $count.' seats';
     }
 
-    /** A value in words, as the dashboard shows it. */
-    private static function say(string $field, mixed $value, string $tz): string
+    /** A value in words, as the dashboard shows it. `$own`: the person who reads it made the event. */
+    private static function say(string $field, mixed $value, string $tz, bool $own = true): string
     {
         return match ($field) {
             'starts_at', 'ends_at' => $value === null || $value === '' ? 'No end time' : Carbon::createFromFormat('Y-m-d\TH:i', (string) $value, 'UTC')->format('D, M j, Y, g:i A').' ('.($tz === 'Asia/Manila' ? 'Manila time' : $tz).')',
@@ -435,6 +487,7 @@ final class EventChangeAction implements ActionKind
             'day_times' => self::sayDayTimes((array) $value),
             'day_seats' => self::sayDaySeats((array) $value),
             'video_url' => EventVideo::clean($value) ?? 'No video',
+            'placement' => EventPlacementWords::chosen($value === null ? null : (string) $value, $own),
             'registration_fields' => ($questions = RegistrationFields::stored($value)) === [] ? 'No extra questions' : implode('; ', array_map(fn (array $question): string => RegistrationFields::describe($question), $questions)),
             default => (string) $value,
         };
@@ -472,9 +525,10 @@ final class EventChangeAction implements ActionKind
      * it is on (never the link), and the sign-up questions by how many there are (the person reads them there).
      *
      * @param  array<string, mixed>  $changed
+     * @param  bool  $own  the person asking made the event
      * @return list<string>
      */
-    public static function clientLines(CompanyEvent $event, array $changed): array
+    public static function clientLines(CompanyEvent $event, array $changed, bool $own = true): array
     {
         $current = self::current($event);
         $tz = $event->timezone ?: 'Asia/Manila';
@@ -485,7 +539,7 @@ final class EventChangeAction implements ActionKind
                 'description' => self::FIELDS[$field].': changed (the person reads it in full on the website)',
                 'video_url' => self::FIELDS[$field].': '.self::videoWords($current[$field]).' → '.self::videoWords($value),
                 'registration_fields' => self::FIELDS[$field].': '.self::questionCount(count($current[$field])).' → '.self::questionCount(count(RegistrationFields::stored($value))).' (the person reads them on the website)',
-                default => self::FIELDS[$field].': '.self::say($field, $current[$field], $tz).' → '.self::say($field, $value, $tz),
+                default => self::FIELDS[$field].': '.self::say($field, $current[$field], $tz, $own).' → '.self::say($field, $value, $tz, $own),
             };
         }
 

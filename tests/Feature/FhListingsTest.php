@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\AssertsRecordLinks;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
 
@@ -34,6 +35,7 @@ use Tests\TestCase;
  */
 class FhListingsTest extends TestCase
 {
+    use AssertsRecordLinks;
     use CreatesExecutiveReportTables;
 
     private const ENDPOINT = '/mcp/filipinohomes';
@@ -500,6 +502,7 @@ class FhListingsTest extends TestCase
             'name' => 'Maria Santos',
             'team' => ['id' => $this->id['zulu'], 'name' => 'Zulu Squad'],
             'status' => 'active',
+            'link' => self::SITE.'/admin/agents/'.$this->id['maria'],
         ], $answer['agent']);
 
         $this->assertSame('2026-10-01T10:00:00+08:00', $answer['created_at']);
@@ -511,6 +514,9 @@ class FhListingsTest extends TestCase
             'agent' => self::SITE.'/admin/agents/'.$this->id['maria'],
             'project' => self::SITE.'/projects/mantra',
         ], $answer['links']);
+
+        // The one link to show for it: its public page, because the website lists it.
+        $this->assertSame(self::SITE.'/for-sale-2br-condo-in-lahug-cebu-city', $answer['link']);
     }
 
     public function test_the_numbers_for_one_listing_are_its_views_and_inquiries_in_the_period_and_how_many_wait_for_a_reply(): void
@@ -623,6 +629,7 @@ class FhListingsTest extends TestCase
         $this->assertStringContainsString('searches', $answer['on_the_website_note']);
         $this->assertNull($answer['links']['public'], 'no page to share');
         $this->assertSame(self::SITE.'/admin/create-listing?edit='.$this->id['private'], $answer['links']['admin']);
+        $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$this->id['private'], $answer['link'], 'the admin\'s read view of it, which opens whatever its visibility');
         $this->assertSame('Land', $answer['type']);
     }
 
@@ -634,7 +641,8 @@ class FhListingsTest extends TestCase
         $this->assertFalse($answer['on_the_website']);
         $this->assertStringContainsString('agent is not active', $answer['on_the_website_note']);
         $this->assertNull($answer['links']['public']);
-        $this->assertSame(['id' => $this->id['cruz'], 'name' => 'Maria Cruz', 'team' => null, 'status' => 'inactive'], $answer['agent']);
+        $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$this->id['inactiveAgent'], $answer['link']);
+        $this->assertSame(['id' => $this->id['cruz'], 'name' => 'Maria Cruz', 'team' => null, 'status' => 'inactive', 'link' => self::SITE.'/admin/agents/'.$this->id['cruz']], $answer['agent']);
         $this->assertSame(12345.5, $answer['price']);
     }
 
@@ -739,13 +747,15 @@ class FhListingsTest extends TestCase
             'type' => 'Condominium',
             'status' => 'active',
             'visibility' => 'public',
-            'agent' => ['id' => $this->id['maria'], 'name' => 'Maria Santos', 'team' => ['id' => $this->id['zulu'], 'name' => 'Zulu Squad'], 'status' => 'active'],
+            'agent' => ['id' => $this->id['maria'], 'name' => 'Maria Santos', 'team' => ['id' => $this->id['zulu'], 'name' => 'Zulu Squad'], 'status' => 'active', 'link' => self::SITE.'/admin/agents/'.$this->id['maria']],
             'audit' => ['status' => 'not audited', 'audited_on' => null],
             'ats' => ['status' => 'none', 'expires_on' => null],
             'on_the_website' => true,
             'location' => ['city' => 'Mandaue City', 'province' => 'Cebu'],
             'views' => 20,
             'inquiries' => 1,
+            // The one link to show on the row: its public page, because the website lists it.
+            'link' => self::SITE.'/'.DB::table('listings')->where('id', $this->id['assume'])->value('slug'),
             'links' => [
                 'public' => self::SITE.'/'.DB::table('listings')->where('id', $this->id['assume'])->value('slug'),
                 'admin' => self::SITE.'/admin/create-listing?edit='.$this->id['assume'],
@@ -755,6 +765,7 @@ class FhListingsTest extends TestCase
         // A sold or private listing that is still looked at is in the ranking and says so.
         $private = collect($this->ask(['rank' => 'most_viewed', 'days' => 7])['rows'])->firstWhere('id', $this->id['private']);
         $this->assertSame(['sold', 'private', false, null], [$private['status'], $private['visibility'], $private['on_the_website'], $private['links']['public']]);
+        $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$this->id['private'], $private['link'], 'a row with no public page still has a link: the admin\'s read view of it');
     }
 
     public function test_a_ranking_can_be_narrowed_to_a_category_or_to_an_agent(): void
@@ -1002,15 +1013,34 @@ class FhListingsTest extends TestCase
         $this->assertSame('http://localhost:3131/admin/create-listing?edit='.$this->id['full'], $this->listingInFull('full')['links']['admin']);
     }
 
-    public function test_the_agents_are_only_ever_an_id_a_name_a_team_and_a_status(): void
+    public function test_the_agents_are_only_ever_an_id_a_name_a_team_a_status_and_the_link_to_their_page(): void
     {
         foreach ($this->everyAnswer() as $answer) {
             foreach ($answer['rows'] ?? [$answer] as $row) {
                 if ($row['agent'] !== null) {
-                    $this->assertSame(['id', 'name', 'team', 'status'], array_keys($row['agent']));
+                    $this->assertSame(['id', 'name', 'team', 'status', 'link'], array_keys($row['agent']));
+                    $this->assertSame(self::SITE.'/admin/agents/'.$row['agent']['id'], $row['agent']['link']);
                 }
             }
         }
+    }
+
+    public function test_every_row_and_every_listing_in_full_has_one_link_and_a_ranking_points_to_the_whole_list(): void
+    {
+        foreach ($this->everyAnswer() as $answer) {
+            foreach ($answer['rows'] ?? [$answer] as $row) {
+                $this->assertArrayHasKey('link', $row);
+                $this->assertStringStartsWith(self::SITE.'/', (string) $row['link']);
+                // Its public page when it has one, else the admin's read view by its id.
+                $this->assertSame($row['links']['public'] ?? self::SITE.'/admin/listing-audit-queue?listing='.$row['id'], $row['link']);
+            }
+        }
+
+        // A ranking is not the whole list: it says which tool lists every listing of an agent or a place.
+        $notes = implode(' ', $this->ask(['rank' => 'most_viewed', 'days' => 7])['notes']);
+        $this->assertStringContainsString('fh_metric_records', $notes);
+        $this->assertStringContainsString('listings.total', $notes);
+        $this->assertStringContainsString('agent_id and city_id', $notes);
     }
 
     // ── Reading changes nothing ─────────────────────────────────────────────
@@ -1078,5 +1108,24 @@ class FhListingsTest extends TestCase
         }
 
         return $keys;
+    }
+
+    // ── Every row says where it opens ───────────────────────────────────────
+
+    public function test_every_row_of_a_ranking_says_where_it_opens_however_the_page_address_reads(): void
+    {
+        foreach (['as it stands', 'with page addresses the output lock would break'] as $pass => $state) {
+            if ($pass === 1) {
+                $this->breakEveryListingAddress();
+            }
+
+            foreach (ListingsService::RANKS as $rank) {
+                $rows = $this->ask(['rank' => $rank, 'days' => 90, 'per_page' => 25])['rows'];
+
+                $this->assertEveryRowIsLinked($rows, "fh_listings {$rank}, {$state}");
+                $this->assertNotContains(null, array_column($rows, 'link'), 'an admin has a page for every listing');
+                $this->assertEveryRowIsLinked(array_values(array_filter(array_column($rows, 'agent'))), "fh_listings {$rank}: the agents, {$state}");
+            }
+        }
     }
 }

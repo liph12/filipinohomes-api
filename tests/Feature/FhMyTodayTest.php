@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Tests\Concerns\AssertsRecordLinks;
 use Tests\Concerns\CallsOwnMcpTools;
 use Tests\Concerns\CreatesCompanyEventTables;
 use Tests\Concerns\CreatesExecutiveReportTables;
@@ -38,6 +39,7 @@ use Tests\TestCase;
  */
 class FhMyTodayTest extends TestCase
 {
+    use AssertsRecordLinks;
     use CallsOwnMcpTools;
     use CreatesCompanyEventTables;
     use CreatesExecutiveReportTables;
@@ -524,9 +526,35 @@ class FhMyTodayTest extends TestCase
         $this->assertSame(3, $this->section($data, 'ats')['count']);
         $this->assertSame(2, $this->section($data, 'events')['count'], 'the huddle of a1 and the expo of a2');
 
+        // A member's event is listed once it is public, and opens on its public page: the leader has no editor for it.
+        foreach ($this->section($data, 'events')['items'] as $event) {
+            $this->assertTrue($event['shown_on_website']);
+            $this->assertSame(self::SITE.'/events/'.DB::table('company_events')->where('id', $event['id'])->value('slug'), $event['link']);
+        }
+
         // One member (a2) has not opened FH for two months, and did use it before.
         $this->assertSame(1, $this->section($data, 'members_quiet')['count']);
         $this->assertSame(['never_used_fh' => 0, 'used_fh_before' => 1], $this->section($data, 'members_quiet')['detail']);
+    }
+
+    public function test_a_members_agent_event_in_the_team_brief_opens_where_it_is_shown_and_is_left_out_when_no_page_shows_it(): void
+    {
+        $a2 = $this->id['a2'];
+        $u2 = (int) DB::table('agents')->where('id', $a2)->value('user_id');
+        $this->givePage($a2, 'ana-agent');
+        $onPage = $this->event('Page Fair', '2026-11-12 10:00', $u2, ['agent_id' => $a2, 'placement' => 'own_page']);
+        // The leader's own, from an agent who has no page: no page shows it, so the public cannot see it.
+        $nowhere = $this->event('Pageless Fair', '2026-11-12 11:00', (int) DB::table('agents')->where('id', $this->id['a1'])->value('user_id'), ['agent_id' => $this->id['a1'], 'placement' => 'own_page']);
+
+        $items = collect($this->section($this->team(), 'events')['items'])->keyBy('id');
+
+        $this->assertSame(self::SITE.'/website/ana-agent/events/page-fair', $items[$onPage]['link']);
+        $this->assertArrayNotHasKey($nowhere, $items->all());
+
+        // Their own brief (the leader's) still opens their own event in its editor, shown or not.
+        $own = collect($this->section($this->today($this->leaderKey), 'events')['items'])->keyBy('id');
+        $this->assertSame(self::SITE.'/agent/events?edit='.$nowhere, $own[$nowhere]['link']);
+        $this->assertFalse($own[$nowhere]['shown_on_website'], 'public, but no page shows it');
     }
 
     public function test_the_team_numbers_are_the_ai_reports_own_for_the_team(): void
@@ -557,16 +585,17 @@ class FhMyTodayTest extends TestCase
         $data = $this->team();
 
         $leads = $this->section($data, 'new_leads');
+        // Each member with the leader's page for them: the one link to show on the row.
         $this->assertSame([
-            ['agent_id' => $this->id['a2'], 'name' => 'Agent '.$this->id['u2'], 'count' => 3, 'hot' => 1],
-            ['agent_id' => $this->id['a1'], 'name' => 'Agent '.$this->id['u1'], 'count' => 2, 'hot' => 1],
+            ['agent_id' => $this->id['a2'], 'name' => 'Agent '.$this->id['u2'], 'link' => self::SITE.'/agent/agents/'.$this->id['a2'], 'count' => 3, 'hot' => 1],
+            ['agent_id' => $this->id['a1'], 'name' => 'Agent '.$this->id['u1'], 'link' => self::SITE.'/agent/agents/'.$this->id['a1'], 'count' => 2, 'hot' => 1],
         ], $leads['by_member']);
         $this->assertSame(0, $leads['other_members']);
 
         $waiting = $this->section($data, 'inquiries_waiting');
         $this->assertEqualsCanonicalizing([
-            ['agent_id' => $this->id['a1'], 'name' => 'Agent '.$this->id['u1'], 'count' => 1],
-            ['agent_id' => $this->id['a2'], 'name' => 'Agent '.$this->id['u2'], 'count' => 1],
+            ['agent_id' => $this->id['a1'], 'name' => 'Agent '.$this->id['u1'], 'link' => self::SITE.'/agent/agents/'.$this->id['a1'], 'count' => 1],
+            ['agent_id' => $this->id['a2'], 'name' => 'Agent '.$this->id['u2'], 'link' => self::SITE.'/agent/agents/'.$this->id['a2'], 'count' => 1],
         ], $waiting['by_member']);
 
         // The other sections have no split: the numbers behind them are the AI Report's, which team_metric_breakdown splits.
@@ -776,12 +805,17 @@ class FhMyTodayTest extends TestCase
                 $this->assertDoesNotMatchRegularExpression('/phone|mobile|email|whats|viber|avatar|photo|client_name/i', $name, $tool);
             }
 
-            // Every link is the agent's own website: never the admin's, never a contact detail.
+            // Every link is the agent's own website, or the public page of a member's published event (a leader has no
+            // editor for somebody else's event): never the admin's, never a contact detail.
             preg_match_all('#https?://[^"\s]+#', $answer['text'], $links);
             $this->assertNotEmpty($links[0]);
 
             foreach ($links[0] as $link) {
-                $this->assertStringStartsWith(self::SITE.'/agent/', $link);
+                $this->assertMatchesRegularExpression('#^'.preg_quote(self::SITE, '#').'/(?:agent/|events/[a-z0-9-]+$)#', $link, $tool);
+            }
+
+            if ($tool !== 'team_today') {
+                $this->assertStringNotContainsString(self::SITE.'/events/', $answer['text'], 'a person\'s own events open in their editor');
             }
         }
     }
@@ -857,5 +891,21 @@ class FhMyTodayTest extends TestCase
                 $this->assertNotSame('', $e->getMessage());
             }
         }
+    }
+
+    // ── Every row says where it opens ───────────────────────────────────────
+
+    public function test_every_event_and_every_member_named_in_a_brief_says_where_it_opens(): void
+    {
+        // A person's own events open in their editor, hidden ones too.
+        $own = $this->section($this->today(), 'events')['items'];
+        $this->assertEveryRowIsLinked($own, 'my_today: the events');
+        $this->assertNotContains(null, array_column($own, 'link'));
+
+        // The team's: the members' public events on their public page, and each member named in a split on the leader's page for them.
+        $team = $this->team();
+        $this->assertEveryRowIsLinked($this->section($team, 'events')['items'], 'team_today: the events');
+        $this->assertEveryRowIsLinked($this->section($team, 'new_leads')['by_member'], 'team_today: the members');
+        $this->assertEveryRowIsLinked($this->section($team, 'inquiries_waiting')['by_member'], 'team_today: the members with an inquiry waiting');
     }
 }

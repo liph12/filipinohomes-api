@@ -4,8 +4,10 @@ namespace App\Services\McpFind;
 
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use App\Models\AssumeDetail;
 use App\Models\CompanyEvent;
+use App\Services\Events\AgentEventPlacement;
 use App\Services\Reports\Executive\ReportQueries;
 use App\Services\Reports\Executive\ReportRange;
 use App\Services\Reports\Executive\RowHydrator;
@@ -28,7 +30,8 @@ use InvalidArgumentException;
  *    cannot leak through it.
  *  - It does not write, and it does not pick one of many: at most LIMIT results, the closest first, and `more`
  *    when there were others, so a text that fits a hundred records says so and the person narrows it.
- *  - A link is built only by McpLinks, which is the one place that knows where the website keeps a page.
+ *  - A link is built only by McpLinks, which is the one place that knows where the website keeps a page, and
+ *    which page a record's `link` opens is RecordLinks' to say, as for every other tool.
  *
  * Why the listing search is a query of its own rather than the Executive Report's listing chain
  * (ReportQueries::listingBase() and listingDetails()): that chain is the report's definition of a listing, which
@@ -146,6 +149,8 @@ final class FindService
         // The drill lists' own agent rows: name, team, office region, status and when they were last online.
         foreach ($this->hydrator->agents($ids) as $row) {
             $agent = $row['agent'];
+            // The public profile is only there for an active agent (the website shows a notice for anyone else).
+            $public = RecordLinks::agentIsPublic($row['status']);
 
             $results[] = [
                 'id' => $agent['id'],
@@ -154,8 +159,10 @@ final class FindService
                 'team' => $agent['team'],
                 'office_region' => $row['office'],
                 'last_seen_online' => $row['last_online'] !== null ? substr((string) $row['last_online'], 0, 10) : null,
+                // Where the admin opens the agent: their page in the admin, whatever their status.
+                'link' => RecordLinks::agent(McpRole::Admin, $agent['id'], $agent['slug'], $public),
                 'links' => [
-                    'public' => McpLinks::agent($agent['slug']),
+                    'public' => RecordLinks::agentProfile($agent['id'], $agent['slug'], $public),
                     'admin' => McpLinks::agentPage(McpRole::Admin, $agent['id']),
                 ],
             ];
@@ -200,6 +207,8 @@ final class FindService
                 'properties.status', 'properties.has_ats_files', 'properties.ats_status', 'properties.ats_expiration_date',
                 'categories.name as category', 'pt.name as type',
                 'a.first_name as agent_first_name', 'a.last_name as agent_last_name', 'au.name as agent_user_name',
+                // Whether the website lists it is the agent's state as much as the listing's own.
+                'a.status as agent_status', 'a.deleted_at as agent_deleted_at',
             ]);
 
         return $rows->map(fn (object $row): array => $this->listingResult($row))->all();
@@ -210,6 +219,8 @@ final class FindService
     {
         // The photos are left out (null): an answer names things, it does not show them.
         $agent = $this->hydrator->agentCell($row->agent_id, $row->agent_first_name, $row->agent_last_name, $row->agent_user_name, null, null);
+        // The website's own rule: public, and its agent active and not deleted.
+        $onWebsite = RecordLinks::onWebsite($row->visibility, $row->agent_status, $row->agent_deleted_at);
 
         return [
             'id' => (int) $row->id,
@@ -221,15 +232,23 @@ final class FindService
             'type' => $row->type,
             'status' => $row->status,
             'visibility' => $row->visibility,
-            'agent' => $agent === null ? null : ['id' => $agent['id'], 'name' => $agent['name'], 'team' => $agent['team']],
+            'agent' => $agent === null ? null : [
+                'id' => $agent['id'],
+                'name' => $agent['name'],
+                'team' => $agent['team'],
+                'link' => RecordLinks::agent(McpRole::Admin, $agent['id'], $agent['slug'], RecordLinks::agentIsPublic($row->agent_status, $row->agent_deleted_at)),
+            ],
             'audit' => [
                 'status' => $row->verification_status ?? 'not audited',
                 'audited_on' => $this->day($row->audited_at),
             ],
             'ats' => $this->ats($row),
+            // Where the admin opens it: its public page while it is on the website, else the read view of it in the admin.
+            'link' => RecordLinks::listing(McpRole::Admin, (int) $row->id, (string) $row->slug, $onWebsite),
             'links' => [
-                // A private listing has no page to share.
-                'public' => $row->visibility === 'public' ? McpLinks::listing((string) $row->slug) : null,
+                // A listing that is not on the website (private, or its agent is not active) has no page to share.
+                'public' => RecordLinks::listingPublicPage((string) $row->slug, $onWebsite),
+                // The form that changes it.
                 'admin' => McpLinks::listingEdit(McpRole::Admin, (int) $row->id),
             ],
         ];
@@ -303,6 +322,9 @@ final class FindService
                 'members' => $team->pluck('agent_id')->unique()->count(),
                 // The AI Report credits an agent who sits in two teams to the lower-numbered one only.
                 'members_in_report_numbers' => count($this->teams->members((int) $row->id)),
+                // A team has no page of its own: its people are on the Agents page, narrowed to it.
+                'link' => RecordLinks::team(McpRole::Admin, (int) $row->id, $row->name === null ? null : (string) $row->name),
+                // Where teams are made and changed.
                 'links' => ['admin' => McpLinks::adminTeams()],
             ];
         })->values()->all();
@@ -319,7 +341,7 @@ final class FindService
      */
     private function events(string $text): array
     {
-        $query = CompanyEvent::query()->live();
+        $query = CompanyEvent::query()->live()->withHost();
 
         $this->everyWord($query, $this->words($text), ['company_events.title']);
 
@@ -337,6 +359,10 @@ final class FindService
     /** @return array<string, mixed> */
     private function eventResult(CompanyEvent $event): array
     {
+        // Where an agent's event is shown now (a company event is on the events page, and reads no setting).
+        $placement = app(AgentEventPlacement::class);
+        $where = $placement->effective($event);
+
         return [
             'id' => (int) $event->id,
             'name' => $event->title,
@@ -344,12 +370,15 @@ final class FindService
             'ends_at' => EventClock::iso($event, $event->ends_at),
             'when' => $event->isPast() ? 'over' : ($event->starts_at->lessThanOrEqualTo(Carbon::now()) ? 'happening now' : 'upcoming'),
             'place' => $event->place,
-            // Live is every event found here; whether the public can see it is a switch of its own.
-            'shown_on_website' => (bool) $event->is_public,
+            // Live is every event found here; whether the public can see it is a switch of its own, and an agent's event also needs a page to show it.
+            'shown_on_website' => (bool) $event->is_public && $placement->reachable($where),
             'registration_open' => (bool) $event->registration_open,
             'capacity' => $event->capacity,
+            // Where the admin opens it: the event's own editor.
+            'link' => RecordLinks::companyEvent(McpRole::Admin, (int) $event->id, $event->slug === null ? null : (string) $event->slug, (bool) $event->is_public),
             'links' => [
-                'public' => $event->is_public && $event->slug ? McpLinks::companyEvent((string) $event->slug) : null,
+                // Nobody can open the address of an event that is not public yet; an agent's follows where it is shown.
+                'public' => RecordLinks::eventPublicPage($event->slug === null ? null : (string) $event->slug, (bool) $event->is_public, $where),
                 'admin' => McpLinks::adminEvents(),
             ],
         ];

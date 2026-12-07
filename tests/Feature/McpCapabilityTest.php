@@ -228,6 +228,127 @@ class McpCapabilityTest extends TestCase
         $this->assertSame($off, McpInstructions::for(null));
     }
 
+    public function test_everyone_is_told_to_show_the_link_of_every_record_once_and_the_first_line_is_as_it_was(): void
+    {
+        $admin = User::query()->findOrFail($this->adminId);
+        $agent = User::query()->findOrFail($this->makeUser(self::AGENT));
+        $this->makeAgentRowFor($agent);
+
+        $rule = 'Links: every record these tools return (a listing, an agent, an inquiry, a lead, an event, a team) comes with a `link`';
+
+        // Whoever connects, and with every switch off: the rule is in what everyone is told.
+        foreach (['nobody signed in' => null, 'an admin' => $admin, 'an agent' => $agent] as $who => $user) {
+            $text = McpInstructions::for($user);
+
+            $this->assertSame('Filipino Homes reporting, read-only.', explode("\n", $text)[0], "{$who}: the first line is unchanged");
+            $this->assertSame(1, substr_count($text, $rule), "{$who} is told the rule once");
+        }
+
+        // The whole paragraph: what to show, where, and what never to do.
+        preg_match('/^Links: .*$/m', McpInstructions::for(null), $found);
+        $paragraph = $found[0] ?? '';
+
+        foreach (['clickable link', 'name or code', 'in tables and lists too', 'Never leave the links out', 'never build or guess an address', 'has no page to open'] as $phrase) {
+            $this->assertStringContainsString($phrase, $paragraph);
+        }
+
+        // It is told to everyone, so it names no tool of any role: nobody learns of a tool they are not shown.
+        $this->assertDoesNotMatchRegularExpression('/\b(?:fh|my|team)_[a-z]/', $paragraph);
+        $this->assertStringNotContainsString('admin', strtolower($paragraph));
+
+        // With every switch open it is still said once: the sentence the admin's section used to carry is gone.
+        foreach (Capability::cases() as $capability) {
+            CapabilitySwitch::set($capability, CapabilitySwitch::ON);
+        }
+
+        foreach ([$admin, $agent] as $user) {
+            $text = McpInstructions::for($user);
+
+            $this->assertSame(1, substr_count($text, $rule));
+            $this->assertStringNotContainsString('Every answer about a record has a link to its page', $text);
+            $this->assertStringStartsWith('Filipino Homes reporting', $text);
+        }
+    }
+
+    public function test_everyone_is_told_how_to_write_an_answer_in_plain_business_language_once_and_the_first_line_is_as_it_was(): void
+    {
+        $admin = User::query()->findOrFail($this->adminId);
+        $agent = User::query()->findOrFail($this->makeUser(self::AGENT));
+        $this->makeAgentRowFor($agent);
+
+        $opening = 'How to write: answer the way a professional assistant to a real-estate business owner or agent would, in plain business language.';
+
+        // Whoever connects, and with every switch off: it is in what everyone is told, after the first line, which is unchanged.
+        foreach (['nobody signed in' => null, 'an admin' => $admin, 'an agent' => $agent] as $who => $user) {
+            $text = McpInstructions::for($user);
+
+            $this->assertSame('Filipino Homes reporting, read-only.', explode("\n", $text)[0], "{$who}: the first line is unchanged");
+            $this->assertSame(1, substr_count($text, $opening), "{$who} is told how to write once");
+            // The sentence the wider instructions are built on is still there to be built on.
+            $this->assertStringContainsString('What you cannot do: change, create, delete, send or approve anything', $text);
+        }
+
+        preg_match('/^How to write: .*$/m', McpInstructions::for(null), $found);
+        $paragraph = $found[0] ?? '';
+
+        // What it asks for: the answer first, plain words, and nothing of how the answer was made.
+        foreach ([
+            'Lead with the answer, then the few details that matter, then what to do next',
+            'a short table only when listing several records',
+            'Never mention tool names, field or column names, record ids or internal codes the person did not ask for',
+            'a listing\'s code only where that is how they refer to the listing',
+            'or how the answer was found',
+            '"not visible to the public yet"',
+            '"waiting for your confirmation on the website"',
+            'never "hidden", "draft", "is_public", "slug" or "payload"',
+            'Never invent a fact to sound smooth',
+            'say so kindly and say the one thing to do',
+        ] as $phrase) {
+            $this->assertStringContainsString($phrase, $paragraph);
+        }
+
+        // One short paragraph, told to everyone: it names no tool of any role, and says nothing about the assistant itself.
+        $this->assertLessThan(900, strlen($paragraph));
+        $this->assertDoesNotMatchRegularExpression('/\b(?:fh|my|team)_[a-z]/', $paragraph);
+        $this->assertDoesNotMatchRegularExpression('/\b(?:Claude|ChatGPT|AI|model|admin)\b/i', $paragraph);
+
+        // With every switch open it is still said once, and still before what each role is told of its own tools.
+        foreach (Capability::cases() as $capability) {
+            CapabilitySwitch::set($capability, CapabilitySwitch::ON);
+        }
+
+        foreach ([$admin, $agent] as $user) {
+            $text = McpInstructions::for($user);
+
+            $this->assertSame(1, substr_count($text, $opening));
+            $this->assertStringStartsWith('Filipino Homes reporting', $text);
+            $this->assertLessThan(strpos($text, 'What you cannot do'), strpos($text, $opening));
+        }
+    }
+
+    public function test_the_whole_list_of_an_agents_or_a_towns_listings_is_pointed_to_the_records_tool_of_each_role(): void
+    {
+        $admin = User::query()->findOrFail($this->adminId);
+        $agent = User::query()->findOrFail($this->makeUser(self::AGENT));
+        $this->makeAgentRowFor($agent);
+
+        // Told with the records, so only while "Leads and inquiries" lets the person in.
+        $this->assertStringNotContainsString('listings.total', McpInstructions::for($admin));
+        $this->assertStringNotContainsString('listings.total', McpInstructions::for($agent));
+
+        CapabilitySwitch::set(Capability::Records, CapabilitySwitch::ON);
+
+        $told = McpInstructions::for($admin);
+        $this->assertStringContainsString('ask fh_metric_records for listings.total', $told);
+        $this->assertStringContainsString('with agent_id and city_id', $told);
+        $this->assertStringContainsString('a link on each row', $told);
+
+        $own = McpInstructions::for($agent);
+        $this->assertStringContainsString('ask my_metric_records for listings.total with city_id', $own);
+        $this->assertStringNotContainsString('fh_metric_records', $own);
+        $this->assertStringNotContainsString('team_metric_records', $own, 'the team\'s is a team leader\'s');
+    }
+
     private function makeAgentRowFor(User $user): void
     {
         DB::table('agents')->insert(['user_id' => $user->id, 'first_name' => 'A', 'last_name' => 'Gent', 'status' => 'active', 'region' => 'cebu', 'created_at' => now(), 'updated_at' => now()]);
@@ -246,6 +367,12 @@ class McpCapabilityTest extends TestCase
         $this->assertSame('https://example.test/admin/create-listing?edit=5', McpLinks::listingEdit(McpRole::Admin, 5));
         $this->assertSame('https://example.test/agent/create-listing?edit=5', McpLinks::listingEdit(McpRole::TeamLeader, 5));
         $this->assertSame('https://example.test/admin/agents/9', McpLinks::agentPage(McpRole::Admin, 9));
+        // One listing open to read, whatever its visibility: an admin's audit view, and a team leader's for the team.
+        $this->assertSame('https://example.test/admin/listing-audit-queue?listing=5', McpLinks::listingView(McpRole::Admin, 5));
+        $this->assertSame('https://example.test/agent/listing-audit-queue?listing=5', McpLinks::listingView(McpRole::TeamLeader, 5));
+        // A team has no page of its own: the Agents page, narrowed to it.
+        $this->assertSame('https://example.test/admin/agents-teams/agents?team_id=3&team_name=Alpha%20Cebu', McpLinks::adminTeamAgents(3, 'Alpha Cebu'));
+        $this->assertSame('https://example.test/admin/agents-teams/agents?team_id=3', McpLinks::adminTeamAgents(3));
 
         // A local setup that points the consent page at its own website points every link too.
         config(['fhmcp.consent_url' => 'http://localhost:3131/connect/claude']);

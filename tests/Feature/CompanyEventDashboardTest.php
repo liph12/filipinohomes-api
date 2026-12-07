@@ -87,8 +87,10 @@ class CompanyEventDashboardTest extends TestCase
     {
         $adminEvent = $this->postJson('/api/admin/events', ['title' => 'Company Summit', 'place' => 'Manila', 'starts_at' => '2026-12-10T09:00'])->json('data.id');
 
-        [, $agentUser] = $this->makeAgent();
+        // An agent makes events once they have a page of their own (AgentEventPlacementTest holds the gate).
+        [$agentId, $agentUser] = $this->makeAgent();
         [, $otherUser] = $this->makeAgent();
+        $this->givePage($agentId, 'juan-agent');
         Sanctum::actingAs(User::query()->findOrFail($agentUser));
 
         // The same form, the same defaults: live on the public site, theirs.
@@ -403,7 +405,8 @@ class CompanyEventDashboardTest extends TestCase
 
     public function test_an_agent_makes_events_with_the_same_days_and_questions(): void
     {
-        [, $agentUser] = $this->makeAgent();
+        [$agentId, $agentUser] = $this->makeAgent();
+        $this->givePage($agentId, 'juan-agent');
         Sanctum::actingAs(User::query()->findOrFail($agentUser));
 
         $this->postJson('/api/agent/events', $this->basic(['event_days' => 2, 'registration_fields' => [['label' => 'Company', 'type' => 'text']]]))

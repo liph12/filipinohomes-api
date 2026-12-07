@@ -11,6 +11,7 @@ use App\Mcp\Support\Asks;
 use App\Mcp\Support\Capability;
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpKeys;
+use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpOutput;
 use App\Mcp\Support\McpRole;
 use App\Mcp\Tools\Actions\ActionTool;
@@ -36,6 +37,7 @@ use InvalidArgumentException;
 use ReflectionClass;
 use RuntimeException;
 use Symfony\Component\Finder\Finder;
+use Tests\Concerns\AssertsRecordLinks;
 use Tests\Concerns\CreatesCompanyEventTables;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
@@ -51,6 +53,7 @@ use Tests\TestCase;
  */
 class FhMcpTest extends TestCase
 {
+    use AssertsRecordLinks;
     use CreatesCompanyEventTables;
     use CreatesExecutiveReportTables;
 
@@ -830,6 +833,49 @@ class FhMcpTest extends TestCase
         // A deleted event is out of both lists.
         DB::table('company_events')->where('id', $company)->update(['status' => 'deleted']);
         $this->assertSame([$mine], array_column($this->tool('fh_events', [], $this->adminKey)['data']['events'], 'id'));
+    }
+
+    public function test_every_event_in_a_list_opens_in_its_editor_and_names_its_public_page_for_what_it_is(): void
+    {
+        $shown = $this->makeEvent('Company Summit', $this->id['admin']);
+        $hidden = $this->makeEvent('Closed Caravan', $this->id['admin'], ['is_public' => 0, 'registration_open' => 0]);
+        $mine = $this->makeEvent('Open House Mandaue', $this->id['u1']);
+        $draft = $this->makeEvent('Mandaue Preview', $this->id['u1'], ['is_public' => 0]);
+        // A title with a mobile number in it made this address: the output lock would blank the number inside a link.
+        $phone = $this->makeEvent('Call 0917 123 4567', $this->id['u1'], ['slug' => 'open-house-call-0917-123-4567']);
+        $site = McpLinks::site();
+
+        $admin = collect($this->tool('fh_events', [], $this->adminKey)['data']['events'])->keyBy('id');
+        $this->assertEveryRowIsLinked($admin->values()->all(), 'fh_events');
+
+        // The one link to show is the editor, the admin's for any event.
+        foreach ($admin as $id => $event) {
+            $this->assertSame("{$site}/admin/events?edit={$id}", $event['link']);
+            $this->assertSame($event['link'], $event['open_to_edit']);
+        }
+
+        // A published event has a public page; a hidden one's address answers "not found", and is named for what it is.
+        $this->assertSame("{$site}/events/company-summit", $admin[$shown]['public_page']);
+        $this->assertArrayNotHasKey('public_page_once_published', $admin[$shown]);
+        $this->assertSame("{$site}/events/closed-caravan", $admin[$hidden]['public_page_once_published']);
+        $this->assertArrayNotHasKey('public_page', $admin[$hidden]);
+
+        // An agent: their own events, each in the editor of their own dashboard.
+        $own = collect($this->tool('my_events', [], $this->a1Key)['data']['events'])->keyBy('id');
+        $this->assertEqualsCanonicalizing([$mine, $draft, $phone], $own->keys()->all());
+        $this->assertEveryRowIsLinked($own->values()->all(), 'my_events');
+
+        foreach ($own as $id => $event) {
+            $this->assertSame("{$site}/agent/events?edit={$id}", $event['link']);
+        }
+
+        $this->assertSame("{$site}/events/open-house-mandaue", $own[$mine]['public_page']);
+        $this->assertSame("{$site}/events/mandaue-preview", $own[$draft]['public_page_once_published']);
+
+        // An address the lock would break is not given: the event still opens in its editor.
+        $this->assertNull($own[$phone]['public_page']);
+        $this->assertSame("{$site}/agent/events?edit={$phone}", $own[$phone]['link']);
+        $this->assertStringNotContainsString('[number removed]', (string) $own[$phone]['link']);
     }
 
     public function test_the_events_list_counts_sign_ups_but_never_shows_who(): void

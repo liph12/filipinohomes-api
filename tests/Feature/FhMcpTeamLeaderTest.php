@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\AssertsRecordLinks;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
 
@@ -30,6 +31,7 @@ use Tests\TestCase;
  */
 class FhMcpTeamLeaderTest extends TestCase
 {
+    use AssertsRecordLinks;
     use CreatesExecutiveReportTables;
 
     private const ENDPOINT = '/mcp/filipinohomes';
@@ -280,6 +282,23 @@ class FhMcpTeamLeaderTest extends TestCase
         $this->assertFalse($members[$this->id['a2']]['is_leader']);
         $this->assertTrue($members[$this->id['a2']]['counted_in_team_numbers'], 'a2 is credited to Alpha, the lower team id');
         $this->assertStringNotContainsString('@', $roster['text'], 'names and ids, no contact details');
+    }
+
+    public function test_every_team_and_member_in_the_roster_says_where_it_opens_for_its_leader(): void
+    {
+        $teams = $this->tool('team_roster', [], $this->leaderKey)['data']['teams'];
+
+        $this->assertEveryRowIsLinked($teams, 'team_roster: the teams');
+
+        foreach ($teams as $team) {
+            // A team has no page of its own: its people are on the leader's Team Members page.
+            $this->assertStringEndsWith('/agent/team-activity/team-members', $team['link']);
+            $this->assertEveryRowIsLinked($team['members'], 'team_roster: the members');
+
+            foreach ($team['members'] as $member) {
+                $this->assertStringEndsWith('/agent/agents/'.$member['agent_id'], $member['link']);
+            }
+        }
     }
 
     public function test_a_leader_keeps_their_own_numbers_in_the_agent_tools(): void

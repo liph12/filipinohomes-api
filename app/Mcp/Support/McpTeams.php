@@ -61,9 +61,10 @@ final class McpTeams
 
     /**
      * Each team this person leads with the people in it, for the roster tool.
-     * Names and ids only: no contact details.
+     * Names and ids only: no contact details. Each team and each member says
+     * where the leader opens it (a `link`).
      *
-     * @return list<array{team_id: int, team: string, members: list<array{agent_id: int, name: string, is_leader: bool, agent_status: string|null, counted_in_team_numbers: bool}>}>
+     * @return list<array{team_id: int, team: string, link: string|null, members: list<array{agent_id: int, name: string, is_leader: bool, agent_status: string|null, counted_in_team_numbers: bool, link: string|null}>}>
      */
     public static function roster(User $user, ?int $onlyTeam = null): array
     {
@@ -97,12 +98,22 @@ final class McpTeams
                     'agent_status' => $agent->status,
                     // The reports credit an agent who sits in two teams to the lower-numbered one only.
                     'counted_in_team_numbers' => $directory->teamOf((int) $agent->id) === $teamId,
+                    // The member's page, which a leader has for the people of their team.
+                    'link' => RecordLinks::agent(McpRole::TeamLeader, (int) $agent->id, null, false, led: true),
                 ];
             }
 
             usort($members, fn (array $a, array $b): int => [! $a['is_leader'], $a['name']] <=> [! $b['is_leader'], $b['name']]);
 
-            $teams[] = ['team_id' => $teamId, 'team' => (string) ($directory->name($teamId) ?? 'Team '.$teamId), 'members' => $members];
+            $name = (string) ($directory->name($teamId) ?? 'Team '.$teamId);
+
+            $teams[] = [
+                'team_id' => $teamId,
+                'team' => $name,
+                // A team has no page of its own: its people are on the leader's Team Members page.
+                'link' => RecordLinks::team(McpRole::TeamLeader, $teamId, $name, led: true),
+                'members' => $members,
+            ];
         }
 
         return $teams;

@@ -21,6 +21,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\AssertsRecordLinks;
 use Tests\Concerns\CreatesCompanyEventTables;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
@@ -37,6 +38,7 @@ use Tests\TestCase;
  */
 class FhTodayTest extends TestCase
 {
+    use AssertsRecordLinks;
     use CreatesCompanyEventTables;
     use CreatesExecutiveReportTables;
 
@@ -481,13 +483,30 @@ class FhTodayTest extends TestCase
         $this->assertSame(6, $events['count']);
         $this->assertCount(5, $events['items'], 'five are named, the count says how many there are');
 
+        // Each with the one link to show for it: the event's own editor, a hidden one's too.
+        $editor = fn (string $event): string => self::SITE.'/admin/events?edit='.$this->id[$event];
+
         $this->assertSame([
-            ['id' => $this->id['e_today'], 'name' => 'Sales Huddle', 'starts_at' => '2026-11-10T09:00:00+08:00', 'shown_on_website' => true, 'registration_open' => true],
-            ['id' => $this->id['e_12'], 'name' => 'Mantra Open House', 'starts_at' => '2026-11-12T09:00:00+08:00', 'shown_on_website' => true, 'registration_open' => true],
-            ['id' => $this->id['e_15'], 'name' => 'Closed Caravan', 'starts_at' => '2026-11-15T08:00:00+08:00', 'shown_on_website' => false, 'registration_open' => false],
-            ['id' => $this->id['e_18'], 'name' => 'Cebu Expo', 'starts_at' => '2026-11-18T10:00:00+08:00', 'shown_on_website' => true, 'registration_open' => true],
-            ['id' => $this->id['e_20'], 'name' => 'Year-End Party', 'starts_at' => '2026-11-20T18:00:00+08:00', 'shown_on_website' => true, 'registration_open' => true],
+            ['id' => $this->id['e_today'], 'name' => 'Sales Huddle', 'starts_at' => '2026-11-10T09:00:00+08:00', 'shown_on_website' => true, 'registration_open' => true, 'link' => $editor('e_today')],
+            ['id' => $this->id['e_12'], 'name' => 'Mantra Open House', 'starts_at' => '2026-11-12T09:00:00+08:00', 'shown_on_website' => true, 'registration_open' => true, 'link' => $editor('e_12')],
+            ['id' => $this->id['e_15'], 'name' => 'Closed Caravan', 'starts_at' => '2026-11-15T08:00:00+08:00', 'shown_on_website' => false, 'registration_open' => false, 'link' => $editor('e_15')],
+            ['id' => $this->id['e_18'], 'name' => 'Cebu Expo', 'starts_at' => '2026-11-18T10:00:00+08:00', 'shown_on_website' => true, 'registration_open' => true, 'link' => $editor('e_18')],
+            ['id' => $this->id['e_20'], 'name' => 'Year-End Party', 'starts_at' => '2026-11-20T18:00:00+08:00', 'shown_on_website' => true, 'registration_open' => true, 'link' => $editor('e_20')],
         ], $events['items']);
+    }
+
+    public function test_an_agents_event_that_no_page_shows_is_not_reported_as_shown_on_the_website(): void
+    {
+        $this->givePage($this->id['a3'], 'agent-three');
+        $onPage = $this->event('Agent Page Fair', '2026-11-11 10:00', ['agent_id' => $this->id['a3'], 'placement' => 'own_page']);
+        $nowhere = $this->event('Pageless Fair', '2026-11-11 11:00', ['agent_id' => $this->id['a6'], 'placement' => 'own_page']);
+
+        $items = collect($this->section($this->today(), 'events')['items'])->keyBy('id');
+
+        // Public, but no page shows the second (its agent has no page): the admin is not told the website shows it.
+        $this->assertTrue($items[$onPage]['shown_on_website']);
+        $this->assertFalse($items[$nowhere]['shown_on_website']);
+        $this->assertSame(self::SITE.'/admin/events?edit='.$nowhere, $items[$nowhere]['link'], 'it is still the admin\'s to run');
     }
 
     public function test_a_day_with_nothing_waiting_says_zero_and_not_nothing(): void
@@ -635,7 +654,9 @@ class FhTodayTest extends TestCase
         }
 
         preg_match_all('#https?://[^"\s]+#', $answer['text'], $links);
-        $this->assertCount(10, $links[0], 'one link for each section');
+        $named = count(collect($answer['data']['sections'])->firstWhere('key', 'events')['items'] ?? []);
+        $this->assertGreaterThan(0, $named);
+        $this->assertCount(10 + $named, $links[0], 'one link for each section, and one for each event that is named');
 
         foreach ($links[0] as $link) {
             $this->assertStringStartsWith(self::SITE.'/admin/', $link);
@@ -677,5 +698,15 @@ class FhTodayTest extends TestCase
         $call = DB::table('mcp_calls')->where('tool', 'fh_today')->first();
         $this->assertSame('ok', $call->outcome);
         $this->assertSame('admin', $call->role);
+    }
+
+    // ── Every row says where it opens ───────────────────────────────────────
+
+    public function test_every_event_named_in_the_morning_check_says_where_it_opens(): void
+    {
+        $items = $this->section($this->today(), 'events')['items'];
+
+        $this->assertEveryRowIsLinked($items, 'fh_today: the events');
+        $this->assertNotContains(null, array_column($items, 'link'), 'an admin has the editor of every event, a hidden one too');
     }
 }

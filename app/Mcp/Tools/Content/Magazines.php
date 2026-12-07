@@ -8,6 +8,7 @@ use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
 use App\Mcp\Support\McpTeams;
+use App\Mcp\Support\RecordLinks;
 use App\Mcp\Support\Refusal;
 use App\Mcp\Tools\FhTool;
 use App\Models\User;
@@ -274,7 +275,8 @@ final class Magazines extends FhTool
                 'price' => $l['price'],
                 'category' => $l['category'],
                 'photo' => $l['photo'],
-                'link' => McpLinks::listing($l['slug']),
+                // A live listing's public page, unless the last lock would break the address (a number in it).
+                'link' => RecordLinks::listingPublicPage($l['slug'], true),
             ], $p['listings']),
         ];
     }

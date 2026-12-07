@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\AssertsRecordLinks;
 use Tests\Concerns\CreatesCompanyEventTables;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
@@ -29,6 +30,7 @@ use Tests\TestCase;
  */
 class FhFindTest extends TestCase
 {
+    use AssertsRecordLinks;
     use CreatesCompanyEventTables;
     use CreatesExecutiveReportTables;
 
@@ -360,9 +362,11 @@ class FhFindTest extends TestCase
             'type' => 'Condominium',
             'status' => 'active',
             'visibility' => 'public',
-            'agent' => ['id' => $this->id['maria'], 'name' => 'Maria Santos', 'team' => ['id' => $this->id['zulu'], 'name' => 'Zulu Squad']],
+            'agent' => ['id' => $this->id['maria'], 'name' => 'Maria Santos', 'team' => ['id' => $this->id['zulu'], 'name' => 'Zulu Squad'], 'link' => self::SITE.'/admin/agents/'.$this->id['maria']],
             'audit' => ['status' => 'not audited', 'audited_on' => null],
             'ats' => ['status' => 'none', 'expires_on' => null],
+            // The one link to show: its public page, because it is on the website.
+            'link' => self::SITE.'/for-sale-2br-condo-in-lahug-cebu-city',
             'links' => [
                 'public' => self::SITE.'/for-sale-2br-condo-in-lahug-cebu-city',
                 'admin' => self::SITE.'/admin/create-listing?edit='.$this->id['condo'],
@@ -393,6 +397,44 @@ class FhFindTest extends TestCase
         $this->assertSame('sold', $result['status']);
         $this->assertNull($result['links']['public']);
         $this->assertSame(self::SITE.'/admin/create-listing?edit='.$this->id['private'], $result['links']['admin']);
+        // Its one link is the admin's read view of it, which opens whatever the listing's visibility.
+        $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$this->id['private'], $result['link']);
+    }
+
+    public function test_a_public_listing_whose_agent_is_not_active_or_was_deleted_has_no_public_page_either(): void
+    {
+        // CEB-20001 is public, and its agent (Maria Cruz) is inactive: the website shows "no longer available" on its page.
+        $result = $this->find('listing', 'CEB-20001')['results'][0];
+
+        $this->assertSame('public', $result['visibility']);
+        $this->assertSame($this->id['cruz'], $result['agent']['id']);
+        $this->assertNull($result['links']['public']);
+        $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$result['id'], $result['link']);
+        $this->assertSame(self::SITE.'/admin/agents/'.$this->id['cruz'], $result['agent']['link']);
+
+        // An active agent who was deleted takes their listings off the website the same way.
+        $condo = $this->find('listing', 'CEB-12345')['results'][0];
+        $this->assertSame(self::SITE.'/for-sale-2br-condo-in-lahug-cebu-city', $condo['link']);
+
+        DB::table('agents')->where('id', $this->id['maria'])->update(['deleted_at' => now()]);
+
+        $condo = $this->find('listing', 'CEB-12345')['results'][0];
+        $this->assertNull($condo['links']['public']);
+        $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$this->id['condo'], $condo['link']);
+    }
+
+    public function test_a_listing_whose_page_address_holds_a_number_is_linked_by_its_id_so_the_link_arrives_whole(): void
+    {
+        // A title with a mobile number in it made this page address; the output lock would blank the number inside the link.
+        DB::table('listings')->where('id', $this->id['condo'])->update(['slug' => 'condo-in-lahug-call-0917-123-4567']);
+
+        $this->switchTo('admins');
+        $answer = $this->tool('fh_find', ['kind' => 'listing', 'text' => 'CEB-12345'], $this->adminKey);
+        $result = $answer['data']['results'][0];
+
+        $this->assertStringNotContainsString('[number removed]', $answer['text']);
+        $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$this->id['condo'], $result['link']);
+        $this->assertNull($result['links']['public']);
     }
 
     public function test_an_assume_balance_listing_is_found_too_and_its_price_is_said_to_be_only_the_cash_out(): void
@@ -484,6 +526,8 @@ class FhFindTest extends TestCase
             'office_region' => 'Cebu',
             // 01:30 on Nov 10 in Manila, stored as Nov 9 in UTC.
             'last_seen_online' => '2026-11-10',
+            // The one link to show: the agent's page in the admin.
+            'link' => self::SITE.'/admin/agents/'.$this->id['maria'],
             'links' => [
                 'public' => self::SITE.'/agents/maria-santos-'.$this->id['maria'],
                 'admin' => self::SITE.'/admin/agents/'.$this->id['maria'],
@@ -499,6 +543,16 @@ class FhFindTest extends TestCase
         $this->assertSame([$this->id['cruz'], $this->id['maria'], $this->id['mariano']], $this->ids($answer));
         $this->assertSame(['inactive', 'active', 'terminated'], array_column($answer['results'], 'status'));
         $this->assertNotContains($this->id['gone'], $this->ids($answer));
+
+        // Each opens on their page in the admin, and only the active one has a public profile (the website shows a notice for the others).
+        $this->assertSame(
+            [self::SITE.'/admin/agents/'.$this->id['cruz'], self::SITE.'/admin/agents/'.$this->id['maria'], self::SITE.'/admin/agents/'.$this->id['mariano']],
+            array_column($answer['results'], 'link'),
+        );
+        $this->assertSame(
+            [null, self::SITE.'/agents/maria-santos-'.$this->id['maria'], null],
+            array_map(fn (array $result): ?string => $result['links']['public'], $answer['results']),
+        );
 
         // No office region and no team are said so, not guessed.
         $mariano = $answer['results'][2];
@@ -535,6 +589,8 @@ class FhFindTest extends TestCase
             'leader' => 'Maria Santos',
             'members' => 2,
             'members_in_report_numbers' => 2,
+            // A team has no page of its own: its link opens the Agents page narrowed to it.
+            'link' => self::SITE.'/admin/agents-teams/agents?team_id='.$this->id['zulu'].'&team_name=Zulu%20Squad',
             'links' => ['admin' => self::SITE.'/admin/agents-teams/teams'],
         ], $answer['results'][0]);
     }
@@ -547,7 +603,7 @@ class FhFindTest extends TestCase
         $this->assertSame([$this->id['zulu_solo'], $this->id['zulu_reserve'], $this->id['zulu']], $this->ids($answer));
 
         $this->assertSame(
-            ['id' => $this->id['zulu_reserve'], 'name' => 'Zulu Reserve', 'status' => 'inactive', 'leader' => null, 'members' => 0, 'members_in_report_numbers' => 0, 'links' => ['admin' => self::SITE.'/admin/agents-teams/teams']],
+            ['id' => $this->id['zulu_reserve'], 'name' => 'Zulu Reserve', 'status' => 'inactive', 'leader' => null, 'members' => 0, 'members_in_report_numbers' => 0, 'link' => self::SITE.'/admin/agents-teams/agents?team_id='.$this->id['zulu_reserve'].'&team_name=Zulu%20Reserve', 'links' => ['admin' => self::SITE.'/admin/agents-teams/teams']],
             $answer['results'][1],
         );
         $this->assertSame(['name' => 'Zulu', 'status' => 'active', 'leader' => null, 'members' => 0], array_intersect_key($answer['results'][0], array_flip(['name', 'status', 'leader', 'members'])));
@@ -588,6 +644,8 @@ class FhFindTest extends TestCase
             'shown_on_website' => true,
             'registration_open' => true,
             'capacity' => 100,
+            // The one link to show: the event's own editor.
+            'link' => self::SITE.'/admin/events?edit='.$this->id['open_house'],
             'links' => [
                 'public' => self::SITE.'/events/mantra-open-house',
                 'admin' => self::SITE.'/admin/events',
@@ -597,6 +655,25 @@ class FhFindTest extends TestCase
         $over = $answer['results'][1];
         $this->assertSame('over', $over['when']);
         $this->assertSame('2025-11-20T12:00:00+08:00', $over['ends_at']);
+    }
+
+    public function test_an_agents_event_has_the_public_address_where_it_is_shown(): void
+    {
+        [$agent] = $this->makeAgent();
+        $this->givePage($agent, 'maria-agent');
+        $this->makeEvent('Agent Roadshow', '2026-11-22 09:00', ['agent_id' => $agent, 'placement' => 'both']);
+
+        // While agents' events are on their own pages only (the default), that is where it is: not /events.
+        $public = $this->find('event', 'agent roadshow')['results'][0]['links']['public'];
+        $this->assertSame(self::SITE.'/website/maria-agent/events/agent-roadshow', $public);
+
+        $this->assertTrue($this->find('event', 'agent roadshow')['results'][0]['shown_on_website']);
+
+        // No page shows it (its agent is not active): there is no public page to give, and the website does not show it.
+        DB::table('agents')->where('id', $agent)->update(['status' => 'inactive']);
+        $result = $this->find('event', 'agent roadshow')['results'][0];
+        $this->assertNull($result['links']['public']);
+        $this->assertFalse($result['shown_on_website'], 'public, but nothing shows it');
     }
 
     public function test_a_hidden_event_has_no_public_link_and_the_soonest_comes_first(): void
@@ -610,6 +687,7 @@ class FhFindTest extends TestCase
         $this->assertFalse($caravan['registration_open']);
         $this->assertNull($caravan['links']['public']);
         $this->assertSame(self::SITE.'/admin/events', $caravan['links']['admin']);
+        $this->assertSame(self::SITE.'/admin/events?edit='.$this->id['caravan'], $caravan['link'], 'a hidden event still opens in its editor');
     }
 
     public function test_an_event_that_is_on_now_says_so_and_is_shown_in_its_own_time_zone(): void
@@ -856,5 +934,24 @@ class FhFindTest extends TestCase
         }
 
         return $keys;
+    }
+
+    // ── Every row says where it opens ───────────────────────────────────────
+
+    public function test_every_result_of_every_kind_says_where_it_opens_however_the_page_address_reads(): void
+    {
+        foreach (['as it stands', 'with page addresses the output lock would break'] as $pass => $state) {
+            if ($pass === 1) {
+                $this->breakEveryListingAddress();
+            }
+
+            foreach ([['listing', 'CEB'], ['agent', 'maria'], ['team', 'zulu'], ['event', 'mantra']] as [$kind, $text]) {
+                $results = $this->find($kind, $text)['results'];
+
+                $this->assertEveryRowIsLinked($results, "fh_find {$kind}, {$state}");
+                // An admin has a page for every one of them: none is left without a link.
+                $this->assertNotContains(null, array_column($results, 'link'), "fh_find {$kind}, {$state}");
+            }
+        }
     }
 }

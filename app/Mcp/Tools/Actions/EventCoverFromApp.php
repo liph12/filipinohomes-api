@@ -18,15 +18,15 @@ use Laravel\Mcp\Server\Attributes\Title;
 use Laravel\Mcp\Server\Ui\Enums\Visibility;
 
 /**
- * Saves the photo the person chose in the "Add cover photo" box (EventCoverApp) as the cover of an event that is still
- * hidden. Called by the box only (visibility "app": the model is not offered it), after the person pressed "Save as
+ * Saves the photo the person chose in the "Add cover photo" box (EventCoverApp) as the cover of an event that is not
+ * public yet. Called by the box only (visibility "app": the model is not offered it), after the person pressed "Save as
  * cover", with the photo shrunk in their browser and sent as base64. EventPreparer checks the event and hands the photo to
  * the dashboard's writer, which checks and stores it like an upload. The record keeps which fields were sent, never the
  * photo (ActionTool::kept()).
  */
 #[Name('event_cover_from_app')]
 #[Title('Filipino Homes: save the cover photo chosen in the box')]
-#[Description('Used by the "Add cover photo" box only: saves the photo chosen there as the cover of the hidden event.')]
+#[Description('Used by the "Add cover photo" box only: saves the photo chosen there as the cover of an event that is not public yet.')]
 #[RendersApp(EventCoverApp::class, visibility: [Visibility::App])]
 final class EventCoverFromApp extends ActionTool
 {

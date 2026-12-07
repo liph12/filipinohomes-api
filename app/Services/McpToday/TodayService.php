@@ -3,9 +3,12 @@
 namespace App\Services\McpToday;
 
 use App\Mcp\Support\McpLinks;
+use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use App\Models\ClientBrief;
 use App\Models\CompanyEvent;
 use App\Models\ReactivationRequest;
+use App\Services\Events\AgentEventPlacement;
 use App\Services\FhOne\MetricService;
 use App\Services\Inquiry\InquiryReadState;
 use App\Services\Inquiry\UnansweredInquiryService;
@@ -329,7 +332,8 @@ final class TodayService
     private function comingEvents(): array
     {
         $from = Carbon::now(ReportRange::TZ)->startOfDay();
-        $events = CompanyEvent::query()->live()
+        $placement = app(AgentEventPlacement::class);
+        $events = CompanyEvent::query()->live()->withHost()
             ->where('starts_at', '>=', $from->copy()->utc())
             ->where('starts_at', '<', $from->copy()->addDays(self::EVENT_DAYS)->utc())
             ->orderBy('starts_at')->orderBy('id')
@@ -341,8 +345,11 @@ final class TodayService
                 'id' => (int) $event->id,
                 'name' => $event->title,
                 'starts_at' => EventClock::iso($event, $event->starts_at),
-                'shown_on_website' => (bool) $event->is_public,
+                // Public, and a page shows it: an agent's event whose agent is not active, or who has no page, is not shown.
+                'shown_on_website' => (bool) $event->is_public && $placement->reachable($placement->effective($event)),
                 'registration_open' => (bool) $event->registration_open,
+                // The event's own editor, where the admin runs it.
+                'link' => RecordLinks::companyEvent(McpRole::Admin, (int) $event->id, $event->slug === null ? null : (string) $event->slug, (bool) $event->is_public),
             ])->values()->all(),
         ];
     }

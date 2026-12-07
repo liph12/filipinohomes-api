@@ -3,7 +3,8 @@
 namespace App\Services\McpListingSearch;
 
 use App\Mcp\Support\ClientText;
-use App\Mcp\Support\McpLinks;
+use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -258,7 +259,9 @@ final class ListingFinder
             ],
             // The caller's own listing. It is the one thing said about a listing's agent.
             'yours' => $agentId !== null && (int) $row->agent_id === $agentId,
-            'link' => McpLinks::listing((string) $row->slug),
+            // Its public page (every listing found here is on the website). Should the last lock break that address (a
+            // number in it), the caller's own listing falls back to their edit form, and another agent's has no link.
+            'link' => RecordLinks::listing(McpRole::Agent, (int) $row->id, (string) $row->slug, true, $agentId !== null && (int) $row->agent_id === $agentId),
         ];
 
         $why = $this->why($row, $search);

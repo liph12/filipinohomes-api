@@ -296,6 +296,11 @@ Route::middleware('strip.tags')->group(function () {
         // Top 10 certificate templates (agent / team) — read by every certificate drawn in the browser,
         // including the Top 10 certificates on agents' public websites. Layout + image URLs only.
         Route::get('/certificate-templates', [\App\Http\Controllers\CertificateTemplateController::class, 'show']);
+        // The events shown on one agent's page (the site's /website/{slug} section). Registered before the two routes below that
+        // would swallow it: a page whose slug is "agent" asks /page/agents/agent/events, which is not an agent id. Token-less,
+        // like the page itself.
+        Route::get('/page/agents/{slug}/events', [CompanyEventController::class, 'agentPageIndex'])
+            ->where('slug', '[A-Za-z0-9][A-Za-z0-9_-]*');
         Route::get('/page/agents/check-slug', [PageBuilderController::class, 'checkSlug']);
         Route::get('/page/agents/agent/{agentId}', [PageBuilderController::class, 'showByAgent']);
         Route::get('/page/agents/deleted', [PageBuilderController::class, 'deleted'])
@@ -1327,6 +1332,9 @@ Route::middleware('strip.tags')->group(function () {
 
                 // ── Website Analytics (GA4) dashboard ───────────────────
                 // Server-cached GA Data API reports (10 min; realtime 45 s).
+                // System Settings → Agents' events: where agents' events appear (their own page only, or where each agent chooses).
+                Route::get('/admin/event-settings', [\App\Http\Controllers\Admin\EventSettingsController::class, 'show']);
+                Route::put('/admin/event-settings', [\App\Http\Controllers\Admin\EventSettingsController::class, 'update']);
                 // System Settings → Maps: nearby-facilities provider (Google / OpenStreetMap).
                 Route::get('/admin/map-settings', [\App\Http\Controllers\MapSettingsController::class, 'show']);
                 Route::put('/admin/map-settings', [\App\Http\Controllers\MapSettingsController::class, 'update']);

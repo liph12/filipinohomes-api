@@ -9,6 +9,7 @@ use App\Mcp\Support\ClientText;
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use App\Mcp\Tools\ReportTool;
 use App\Models\User;
 use App\Services\McpCapabilities\CapabilitySwitch;
@@ -92,8 +93,8 @@ final class FhInquirySummary extends ReportTool
                 'region' => $key,
                 'label' => $data['label'],
                 'totals' => $data['totals'],
-                'agents' => array_slice($data['agents'], 0, $region === null ? self::GLANCE_AGENTS : InquiryDaySummary::LISTED_AGENTS),
-                'top_listings' => $data['top_listings'],
+                'agents' => array_map(self::agent(...), array_slice($data['agents'], 0, $region === null ? self::GLANCE_AGENTS : InquiryDaySummary::LISTED_AGENTS)),
+                'top_listings' => array_map(self::listing(...), $data['top_listings']),
                 // Not called "email...": McpOutput drops any key with that word in it.
                 'sent_to' => $key === 'unassigned' || ! $goesTo->has($key) ? null : [
                     'secretary_accounts' => count($goesTo[$key]['secretaries']),
@@ -105,6 +106,8 @@ final class FhInquirySummary extends ReportTool
                 $row['inquiries'] = array_map(fn (array $inquiry): array => [
                     ...$inquiry,
                     'client' => ClientText::fence($inquiry['client'], 80),
+                    // The inquiry's thread, which the website opens in the admin's own inbox.
+                    'link' => RecordLinks::thread(null, (int) $inquiry['chat_id']),
                 ], $data['inquiries']);
                 $row['inquiries_not_listed'] = $data['inquiries_more'];
             }
@@ -123,5 +126,35 @@ final class FhInquirySummary extends ReportTool
                 'summary_settings' => McpLinks::adminPage('/admin/system-settings'),
             ],
         ];
+    }
+
+    /**
+     * One of a region's agents, with the admin's page for them (an inquiry nobody was given has no agent, and no page).
+     *
+     * @param  array<string, mixed>  $agent
+     * @return array<string, mixed>
+     */
+    private static function agent(array $agent): array
+    {
+        return $agent + ['link' => RecordLinks::agent(McpRole::Admin, (int) ($agent['agent_id'] ?? 0), null, false)];
+    }
+
+    /**
+     * One of a region's most inquired listings, with the one link an admin opens it by (RecordLinks) in place of the
+     * address the email carries: its public page while the website lists it, else the admin's read view of it.
+     *
+     * @param  array<string, mixed>  $listing
+     * @return array<string, mixed>
+     */
+    private static function listing(array $listing): array
+    {
+        $link = RecordLinks::listing(
+            McpRole::Admin,
+            (int) ($listing['listing_id'] ?? 0),
+            isset($listing['slug']) ? (string) $listing['slug'] : null,
+            (bool) ($listing['on_the_website'] ?? false),
+        );
+
+        return array_diff_key($listing, ['url' => true, 'slug' => true]) + ['link' => $link];
     }
 }

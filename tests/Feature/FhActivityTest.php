@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\AssertsRecordLinks;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
 
@@ -23,6 +24,7 @@ use Tests\TestCase;
  */
 class FhActivityTest extends TestCase
 {
+    use AssertsRecordLinks;
     use CreatesExecutiveReportTables;
 
     private const ENDPOINT = '/mcp/filipinohomes';
@@ -250,23 +252,50 @@ class FhActivityTest extends TestCase
             'subject' => ['type' => 'Agent', 'id' => 302, 'label' => 'Maria Santos'],
             'changed_fields' => ['status'],
             'changes' => ['status' => ['from' => 'active', 'to' => 'deactivated']],
-            'open' => self::SITE.'/admin/agents/302',
+            // The one link to show for the row: the page of what it is about.
+            'link' => self::SITE.'/admin/agents/302',
         ], $answer['rows'][0]);
         $this->assertSame([['category' => 'agents', 'count' => 1]], $answer['by_category']);
         $this->assertSame(self::SITE.'/admin/system-logs', $answer['open']);
         $this->assertSame(7, $answer['window']['days']);
     }
 
-    public function test_a_listing_row_links_to_its_edit_page_and_a_deleted_record_has_no_link(): void
+    public function test_a_listing_row_links_to_the_admins_view_of_it_and_a_deleted_record_has_no_page(): void
     {
         $this->audit(['subject_label' => 'A condo', 'auditable_type' => 'App\\Models\\Listing', 'auditable_id' => 41, 'description' => 'Price changed', 'old_values' => json_encode(['price' => 5000000]), 'new_values' => json_encode(['price' => 4800000])]);
         $this->audit(['event' => 'deleted', 'subject_label' => 'Old condo', 'auditable_type' => 'App\\Models\\Listing', 'auditable_id' => 42, 'description' => 'Deleted']);
 
         $rows = array_column($this->answer()['rows'], null, 'id');
 
-        $this->assertSame(self::SITE.'/admin/create-listing?edit=41', $rows[1]['open']);
+        // Only the listing's id is known to the log, so it opens on the admin's side, whatever its visibility: the read view.
+        $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing=41', $rows[1]['link']);
         $this->assertSame(['price' => ['from' => 5000000, 'to' => 4800000]], $rows[1]['changes']);
-        $this->assertArrayNotHasKey('open', $rows[2]);
+        // A row always says whether there is a page: null when there is none.
+        $this->assertArrayHasKey('link', $rows[2]);
+        $this->assertNull($rows[2]['link']);
+        $this->assertArrayNotHasKey('open', $rows[1]);
+    }
+
+    public function test_an_inquiry_an_event_and_a_team_open_where_the_admin_has_a_page_for_them_and_anything_else_has_none(): void
+    {
+        $this->audit(['subject_label' => 'A chat', 'auditable_type' => 'App\\Models\\Chat', 'auditable_id' => 77, 'category' => 'inquiries', 'description' => 'Closed']);
+        $this->audit(['subject_label' => 'Open House', 'auditable_type' => 'App\\Models\\CompanyEvent', 'auditable_id' => 4, 'category' => 'company_events', 'description' => 'Published']);
+        $this->audit(['subject_label' => 'Alpha', 'auditable_type' => 'App\\Models\\Team', 'auditable_id' => 3, 'category' => 'agents', 'description' => 'Renamed']);
+        $this->audit(['subject_label' => 'A conversation', 'auditable_type' => 'App\\Models\\Conversation', 'auditable_id' => 9, 'category' => 'inquiries', 'description' => 'Accepted']);
+        $this->audit(['description' => 'Signed in', 'category' => 'auth']);
+
+        $rows = array_column($this->answer()['rows'], null, 'id');
+
+        $this->assertSame(self::SITE.'/inbox/chat-77', $rows[1]['link']);
+        $this->assertSame(self::SITE.'/admin/events?edit=4', $rows[2]['link']);
+        $this->assertSame(self::SITE.'/admin/agents-teams/agents?team_id=3', $rows[3]['link']);
+        // A conversation is not its chat (the thread opens on the chat's number), and a sign-in is about no record.
+        $this->assertNull($rows[4]['link']);
+        $this->assertNull($rows[5]['link']);
+
+        foreach ($rows as $row) {
+            $this->assertSame('link', array_key_last($row));
+        }
     }
 
     public function test_no_email_row_no_ip_address_no_visited_page_and_no_field_value_ever_comes_out(): void
@@ -580,5 +609,22 @@ class FhActivityTest extends TestCase
         $this->audit(['description' => 'x']);
 
         $this->assertStringContainsString('by_category counts the days within every filter except category', $this->answer()['note']);
+    }
+
+    // ── Every row says where it opens ───────────────────────────────────────
+
+    public function test_every_row_of_the_log_has_a_link_or_says_it_has_none(): void
+    {
+        foreach ([['Agent', 302], ['Listing', 41], ['Chat', 77], ['CompanyEvent', 4], ['Team', 3], ['User', 9], ['Conversation', 5]] as [$type, $id]) {
+            $this->audit(['auditable_type' => 'App\\Models\\'.$type, 'auditable_id' => $id, 'subject_label' => 'A record', 'description' => 'Changed']);
+        }
+
+        $this->audit(['description' => 'Signed in', 'category' => 'auth']);
+
+        $rows = $this->answer(['per_page' => 25])['rows'];
+
+        $this->assertCount(8, $rows);
+        $this->assertEveryRowIsLinked($rows, 'fh_activity');
+        $this->assertCount(5, array_filter(array_column($rows, 'link')), 'a listing, an agent, an inquiry, an event and a team have a page; a user, a conversation and a sign-in have none');
     }
 }

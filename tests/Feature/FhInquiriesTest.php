@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
 use InvalidArgumentException;
+use Tests\Concerns\AssertsRecordLinks;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
 
@@ -39,6 +40,7 @@ use Tests\TestCase;
  */
 class FhInquiriesTest extends TestCase
 {
+    use AssertsRecordLinks;
     use CreatesExecutiveReportTables;
 
     private const ENDPOINT = '/mcp/filipinohomes';
@@ -512,6 +514,8 @@ class FhInquiriesTest extends TestCase
             'waiting' => ['since' => 'approved', 'minutes' => 28 * 60, 'text' => '1 day 4 hours'],
             'client_messages' => ['count' => 2, 'last_at' => '2026-11-09T18:00:00+08:00'],
             'flags' => ['given_the_office_number' => false, 'office_number_given_at' => null, 'office_number_reason' => null, 'agent_not_on_fh' => false],
+            // The one link to show for the row: the inquiry's thread.
+            'link' => self::SITE.'/inbox/for-sale-2br-condo-in-lahug-'.$this->id['u_rosa'],
             'links' => [
                 'thread' => self::SITE.'/inbox/for-sale-2br-condo-in-lahug-'.$this->id['u_rosa'],
                 'queue_page' => self::SITE.'/admin/unanswered-inquiries',
@@ -552,6 +556,48 @@ class FhInquiriesTest extends TestCase
         );
         // Its thread is still there to open.
         $this->assertSame(self::SITE.'/inbox/sold-out-villa-'.$this->id['u_gone'], $this->row($answer, $this->id['u_gone'])['links']['thread']);
+        $this->assertSame(self::SITE.'/inbox/sold-out-villa-'.$this->id['u_gone'], $this->row($answer, $this->id['u_gone'])['link']);
+    }
+
+    public function test_a_listing_that_is_not_on_the_website_opens_on_the_admins_view_of_it_in_every_queue_and_in_the_thread(): void
+    {
+        // Private: no page to share, so the admin's read view of it, by its id.
+        DB::table('listings')->where('id', $this->id['lahug'])->update(['visibility' => 'private']);
+        $view = self::SITE.'/admin/listing-audit-queue?listing='.$this->id['lahug'];
+
+        $this->assertSame($view, $this->row($this->ask(), $this->id['u_rosa'])['listing']['link']);
+        $this->assertSame($view, $this->row($this->ask(['queue' => 'pending_approval']), $this->id['p_juan'])['listing']['link']);
+        $this->assertSame($view, $this->ask(['chat_id' => $this->id['u_rosa']])['listing']['link']);
+
+        // Public again, but its agent is not active: the website shows "no longer available" on its page.
+        DB::table('listings')->where('id', $this->id['lahug'])->update(['visibility' => 'public']);
+        $this->assertSame(self::SITE.'/for-sale-2br-condo-in-lahug', $this->row($this->ask(), $this->id['u_rosa'])['listing']['link']);
+
+        DB::table('agents')->where('id', $this->id['maria'])->update(['status' => 'inactive']);
+
+        $this->assertSame($view, $this->row($this->ask(), $this->id['u_rosa'])['listing']['link']);
+        $this->assertSame($view, $this->row($this->ask(['queue' => 'pending_approval']), $this->id['p_juan'])['listing']['link']);
+        $this->assertSame($view, $this->ask(['chat_id' => $this->id['u_rosa']])['listing']['link']);
+
+        // The inquiry itself still opens on its thread.
+        $this->assertSame(self::SITE.'/inbox/for-sale-2br-condo-in-lahug-'.$this->id['u_rosa'], $this->row($this->ask(), $this->id['u_rosa'])['link']);
+    }
+
+    public function test_a_page_address_with_a_number_in_it_does_not_break_the_links_of_a_row(): void
+    {
+        // A title with a mobile number in it made this page address; the output lock would blank the number inside a link.
+        DB::table('listings')->where('id', $this->id['lahug'])->update(['slug' => 'condo-in-lahug-call-0917-123-4567']);
+
+        $row = $this->row($this->ask(), $this->id['u_rosa']);
+
+        $this->assertSame(self::SITE.'/inbox/chat-'.$this->id['u_rosa'], $row['link'], 'the thread by the chat\'s number alone');
+        $this->assertSame($row['link'], $row['links']['thread']);
+        $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$this->id['lahug'], $row['listing']['link']);
+        $this->assertStringNotContainsString('[number removed]', json_encode($row));
+
+        $thread = $this->ask(['chat_id' => $this->id['u_rosa']]);
+        $this->assertSame(self::SITE.'/inbox/chat-'.$this->id['u_rosa'], $thread['link']);
+        $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$this->id['lahug'], $thread['listing']['link']);
     }
 
     public function test_the_contact_block_says_what_is_on_file_and_never_what_it_is(): void
@@ -619,6 +665,7 @@ class FhInquiriesTest extends TestCase
             'waiting' => ['since' => 'sent', 'minutes' => 53 * 60, 'text' => '2 days 5 hours'],
             'client_messages' => ['count' => 1, 'last_at' => '2026-11-08T09:00:00+08:00'],
             'flags' => [],
+            'link' => self::SITE.'/inbox/for-sale-2br-condo-in-lahug-'.$this->id['p_juan'],
             'links' => [
                 'thread' => self::SITE.'/inbox/for-sale-2br-condo-in-lahug-'.$this->id['p_juan'],
                 'queue_page' => self::SITE.'/admin/listing-inquiries?tab=inquiries',
@@ -791,6 +838,7 @@ class FhInquiriesTest extends TestCase
         $this->assertSame('2026-11-09T09:04:00+08:00', $answer['messages'][0]['at']);
 
         $this->assertSame(self::SITE.'/inbox/for-sale-2br-condo-in-lahug-'.$chat, $answer['links']['thread']);
+        $this->assertSame(self::SITE.'/inbox/for-sale-2br-condo-in-lahug-'.$chat, $answer['link'], 'the one link to show for the inquiry');
         $this->assertSame(self::SITE.'/admin/unanswered-inquiries', $answer['links']['inquiries_page']);
         $this->assertStringContainsString('does not mark it read', $answer['note']);
     }
@@ -1167,10 +1215,12 @@ class FhInquiriesTest extends TestCase
         $this->assertNull($row['agent']['link']);
         $this->assertSame('Maria Santos', $row['agent']['name'], 'by their account\'s name');
         $this->assertSame(self::SITE.'/inbox/chat-'.$this->id['u_gone'], $row['links']['thread']);
+        $this->assertSame(self::SITE.'/inbox/chat-'.$this->id['u_gone'], $row['link']);
 
         $thread = $this->ask(['chat_id' => $this->id['u_gone']]);
         $this->assertNull($thread['listing']);
         $this->assertSame(self::SITE.'/inbox/chat-'.$this->id['u_gone'], $thread['links']['thread']);
+        $this->assertSame(self::SITE.'/inbox/chat-'.$this->id['u_gone'], $thread['link']);
     }
 
     // ── The whole tool writes nothing ───────────────────────────────────────
@@ -1186,6 +1236,27 @@ class FhInquiriesTest extends TestCase
             // No Eloquent model is touched by the readers: a plain select through the query builder is the only way in.
             if (str_starts_with($file, 'app/Services/')) {
                 $this->assertDoesNotMatchRegularExpression('/use App\\\\Models\\\\/', $code, $file);
+            }
+        }
+    }
+
+    // ── Every row says where it opens ───────────────────────────────────────
+
+    public function test_every_row_of_both_queues_says_where_it_opens_however_the_page_address_reads(): void
+    {
+        foreach (['as it stands', 'with page addresses the output lock would break'] as $pass => $state) {
+            if ($pass === 1) {
+                $this->breakEveryListingAddress();
+            }
+
+            foreach (['unanswered', 'pending_approval'] as $queue) {
+                $rows = $this->ask(['queue' => $queue, 'per_page' => 25])['rows'];
+
+                $this->assertEveryRowIsLinked($rows, "fh_inquiries {$queue}, {$state}");
+                $this->assertNotContains(null, array_column($rows, 'link'), 'every inquiry has its thread');
+                // The listing it is about (a removed one has no page) and the agent it was sent to (one with no agent row has none).
+                $this->assertEveryRowIsLinked(array_values(array_filter(array_column($rows, 'listing'))), "fh_inquiries {$queue}: the listings, {$state}");
+                $this->assertEveryRowIsLinked(array_column($rows, 'agent'), "fh_inquiries {$queue}: the agents, {$state}");
             }
         }
     }

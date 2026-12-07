@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
 use InvalidArgumentException;
+use Tests\Concerns\AssertsRecordLinks;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
 
@@ -31,6 +32,7 @@ use Tests\TestCase;
  */
 class FhLeadsTest extends TestCase
 {
+    use AssertsRecordLinks;
     use CreatesExecutiveReportTables;
 
     private const ENDPOINT = '/mcp/filipinohomes';
@@ -705,9 +707,11 @@ class FhLeadsTest extends TestCase
                 ['label' => 'Property type', 'value' => 'Condominium, House and Lot'],
                 ['label' => 'Areas', 'value' => 'Cebu, Cagayan de Oro'],
             ],
-            'came_through' => ['type' => 'agent', 'agent_id' => $this->id['maria'], 'name' => 'Maria Santos', 'links' => ['admin' => self::SITE.'/admin/agents/'.$this->id['maria']]],
+            // The agent it came through opens on their page in the admin: one address, so one `link`.
+            'came_through' => ['type' => 'agent', 'agent_id' => $this->id['maria'], 'name' => 'Maria Santos', 'link' => self::SITE.'/admin/agents/'.$this->id['maria']],
             'contact' => ['on_file' => true, 'reach_by' => ['mobile', 'email'], 'best_time' => 'Morning', 'preferred_channel' => 'WhatsApp'],
-            'links' => ['admin' => self::SITE.'/admin/buyers-link?view=buyers&brief='.$this->id['b_priority']],
+            // The one link to show for the lead (it was the only address under `links`, which is gone).
+            'link' => self::SITE.'/admin/buyers-link?view=buyers&brief='.$this->id['b_priority'],
         ], $lead);
     }
 
@@ -727,7 +731,8 @@ class FhLeadsTest extends TestCase
             ['label' => 'Status', 'value' => 'Built and ready'],
             ['label' => 'Paid', 'value' => 'Fully paid'],
         ], $lead['highlights']);
-        $this->assertSame(self::SITE.'/admin/buyers-link?view=sellers&brief='.$this->id['s_listed'], $lead['links']['admin']);
+        $this->assertSame(self::SITE.'/admin/buyers-link?view=sellers&brief='.$this->id['s_listed'], $lead['link']);
+        $this->assertArrayNotHasKey('links', $lead);
         $this->assertArrayNotHasKey('budget', $lead);
         $this->assertArrayNotHasKey('grade', $lead);
 
@@ -738,6 +743,8 @@ class FhLeadsTest extends TestCase
             'name' => 'For Sale: House in Lahug',
             'status' => 'active',
             'visibility' => 'public',
+            // The one link to show for the listing: its public page, because the website lists it.
+            'link' => self::SITE.'/for-sale-house-in-lahug',
             'links' => [
                 'admin' => self::SITE.'/admin/create-listing?edit='.$this->id['made'],
                 'public' => self::SITE.'/for-sale-house-in-lahug',
@@ -760,6 +767,7 @@ class FhLeadsTest extends TestCase
         $this->assertSame('sold', $private['status']);
         $this->assertNull($private['links']['public']);
         $this->assertSame(self::SITE.'/admin/create-listing?edit='.$this->id['hidden'], $private['links']['admin']);
+        $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$this->id['hidden'], $private['link'], 'the admin\'s read view of it, which opens whatever its visibility');
 
         $this->assertSame(['id' => $this->id['gone'], 'deleted' => true], $this->lead($answer, $this->id['s_gone'])['listing']);
     }
@@ -768,12 +776,12 @@ class FhLeadsTest extends TestCase
     {
         $answer = $this->leads();
 
-        $this->assertSame(['type' => 'agent', 'agent_id' => $this->id['juan'], 'name' => 'Juan Reyes', 'links' => ['admin' => self::SITE.'/admin/agents/'.$this->id['juan']]], $this->lead($answer, $this->id['b_qualified'])['came_through'], 'the page\'s own name for an agent: the row\'s, not shouted');
+        $this->assertSame(['type' => 'agent', 'agent_id' => $this->id['juan'], 'name' => 'Juan Reyes', 'link' => self::SITE.'/admin/agents/'.$this->id['juan']], $this->lead($answer, $this->id['b_qualified'])['came_through'], 'the page\'s own name for an agent: the row\'s, not shouted');
         // An old lead with only the agent row is the agent's.
         $this->assertSame($this->id['maria'], $this->lead($answer, $this->id['b_legacy'])['came_through']['agent_id']);
         // An admin's own link: an admin with no agent row has no page for an agent to link to; one with an agent row has.
-        $this->assertSame(['type' => 'admin', 'agent_id' => null, 'name' => 'Owner Admin', 'links' => ['admin' => null]], $this->lead($answer, $this->id['b_nurture'])['came_through']);
-        $this->assertSame(['type' => 'admin', 'agent_id' => $this->id['nora'], 'name' => 'Nora Boss', 'links' => ['admin' => self::SITE.'/admin/agents/'.$this->id['nora']]], $this->lead($answer, $this->id['b_nora'])['came_through']);
+        $this->assertSame(['type' => 'admin', 'agent_id' => null, 'name' => 'Owner Admin', 'link' => null], $this->lead($answer, $this->id['b_nurture'])['came_through']);
+        $this->assertSame(['type' => 'admin', 'agent_id' => $this->id['nora'], 'name' => 'Nora Boss', 'link' => self::SITE.'/admin/agents/'.$this->id['nora']], $this->lead($answer, $this->id['b_nora'])['came_through']);
         $this->assertNull($this->lead($answer, $this->id['b_orphan'])['came_through']);
     }
 
@@ -1119,6 +1127,27 @@ class FhLeadsTest extends TestCase
 
         foreach (['Manila calendar days', 'today included', 'every agent and every admin', 'grade', 'Not included', 'phone numbers', 'map pin', 'boxed', '2,000'] as $part) {
             $this->assertStringContainsString($part, $text);
+        }
+    }
+
+    // ── Every row says where it opens ───────────────────────────────────────
+
+    public function test_every_lead_and_the_listing_made_from_it_says_where_it_opens_however_the_page_address_reads(): void
+    {
+        foreach (['as it stands', 'with page addresses the output lock would break'] as $pass => $state) {
+            if ($pass === 1) {
+                $this->breakEveryListingAddress();
+            }
+
+            $leads = $this->leads(['days' => 365, 'per_page' => 25])['leads'];
+
+            $this->assertEveryRowIsLinked($leads, "fh_leads, {$state}");
+            $this->assertNotContains(null, array_column($leads, 'link'), 'an admin has a page for every lead');
+
+            // The listing a seller's lead became, where it is still there, and whose link each lead came through.
+            $listings = array_values(array_filter(array_column($leads, 'listing'), fn (?array $listing): bool => $listing !== null && ! ($listing['deleted'] ?? false)));
+            $this->assertEveryRowIsLinked($listings, "fh_leads: the listings, {$state}");
+            $this->assertEveryRowIsLinked(array_values(array_filter(array_column($leads, 'came_through'))), "fh_leads: whose link, {$state}");
         }
     }
 }

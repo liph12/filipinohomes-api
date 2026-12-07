@@ -151,6 +151,30 @@ class Agent extends Model implements Auditable
         return $this->hasOne(PageBuilder::class, 'agent_id');
     }
 
+    /**
+     * Whether the agent has a page of their own (the Website Builder page, /website/{slug}) that is not deleted. This is
+     * what an agent needs before they can make an event: every agent already has a profile, so that cannot be the gate.
+     */
+    public function hasOwnPage(): bool
+    {
+        return $this->pageBuilder()->exists();
+    }
+
+    /**
+     * Whether this agent's page is there for the public: the agent is active and not deleted, and an admin's page also
+     * waits for a listing on the website (the same rule as the agents directory). The one rule behind PageBuilder::publiclyVisible().
+     */
+    public function pageIsPublic(): bool
+    {
+        if ($this->trashed() || $this->status !== 'active') {
+            return false;
+        }
+
+        $ownedByAdmin = $this->loadMissing('user.role')->user?->role?->name === 'admin';
+
+        return ! $ownedByAdmin || $this->isEligibleForPublicDirectory();
+    }
+
     public function teamMembers()
     {
         return $this->hasMany(TeamAgent::class, 'agent_id');

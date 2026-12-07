@@ -75,6 +75,24 @@ final class McpLinks
             : self::portal($role, 'listing-improvements?scope='.($team ? 'team' : 'mine'));
     }
 
+    /**
+     * One listing opened to read on the person's own dashboard, whatever its visibility or status: the audit view, which
+     * reads the listing's id from its address (`listing`). An admin has it for every listing, a team leader for the
+     * listings of the people they lead; an agent has no such page, so none is made for one.
+     */
+    public static function listingView(McpRole $role, int $listingId): string
+    {
+        if ($listingId < 1) {
+            throw new InvalidArgumentException('That is not the number of a listing.');
+        }
+
+        if ($role === McpRole::Agent) {
+            throw new InvalidArgumentException('An agent has no audit view: only an admin and a team leader do.');
+        }
+
+        return self::portal($role, 'listing-audit-queue?listing='.$listingId);
+    }
+
     /** An agent's page on the admin's website (a team leader has it for the members of their team). */
     public static function agentPage(McpRole $role, int $agentId): string
     {
@@ -116,13 +134,35 @@ final class McpLinks
     // ── Phase 2, fh_find and fh_today: the admin's pages those answers point to ─────────────────────────
     //
     // One method for each page, so that where it is on the website is written down once. Every path was
-    // checked against the website's route folders (src/app/(user)/admin, src/app/(landing)). None of them
-    // takes an id: the page opens on the list, and the person finds the record there.
+    // checked against the website's route folders (src/app/(user)/admin, src/app/(landing)). A page that reads
+    // an id from its address (an event's editor, a lead, an inquiry's thread, a team's agents) opens that record;
+    // the others open on the list, and the person finds the record there.
 
     /** A company event's public page, with its registration form (the website reads the slug). */
     public static function companyEvent(string $slug): string
     {
         return self::site('events/'.rawurlencode($slug));
+    }
+
+    /** An agent's own page (the one the Website Builder makes; the website reads the page's slug). */
+    public static function agentWebsite(string $pageSlug): string
+    {
+        return self::site('website/'.rawurlencode($pageSlug));
+    }
+
+    /**
+     * An agent's event at its address under the agent's own page, with the same registration form. The website only
+     * serves it for the page's own agent, and forwards it to the events page when the event is not on the agent's page.
+     */
+    public static function agentWebsiteEvent(string $pageSlug, string $eventSlug): string
+    {
+        return self::site('website/'.rawurlencode($pageSlug).'/events/'.rawurlencode($eventSlug));
+    }
+
+    /** The Website Builder, where an agent makes their own page (they need one before they can add an event). */
+    public static function websiteBuilder(): string
+    {
+        return self::agentPortalPage('/agent/page-builder');
     }
 
     /**
@@ -151,6 +191,26 @@ final class McpLinks
     public static function adminTeams(): string
     {
         return self::portal(McpRole::Admin, 'agents-teams/teams');
+    }
+
+    /** The longest team name a page link may carry. */
+    private const TEAM_NAME_MAX = 80;
+
+    /**
+     * The admin's Agents page narrowed to one team: a team has no page of its own, so this is where its people are.
+     * The page reads `team_id` from its address, and `team_name` for the chip that says which team is shown (it is
+     * only a label: the id decides the list). The id has to be a plain number.
+     */
+    public static function adminTeamAgents(int $teamId, ?string $name = null): string
+    {
+        if ($teamId < 1) {
+            throw new InvalidArgumentException('That is not the number of a team.');
+        }
+
+        $name = $name === null ? '' : trim((string) preg_replace('/[\x00-\x1F\x7F\s]+/u', ' ', $name));
+        $query = ['team_id' => $teamId] + ($name === '' ? [] : ['team_name' => mb_substr($name, 0, self::TEAM_NAME_MAX)]);
+
+        return self::portal(McpRole::Admin, 'agents-teams/agents?'.http_build_query($query, '', '&', PHP_QUERY_RFC3986));
     }
 
     /** One company event's editor on the events page (the page reads ?edit=<id>), for an admin, or the agent's own events page. */

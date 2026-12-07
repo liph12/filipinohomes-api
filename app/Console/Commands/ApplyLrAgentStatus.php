@@ -440,6 +440,9 @@ class ApplyLrAgentStatus extends Command
             return;
         }
 
+        // Their events are shown nowhere from now on (AgentEventPlacement): one POST for the lists of agents' events, however many.
+        app(\App\Natcon\Services\LandingCachePurger::class)->purgeAgentEvents();
+
         if ($demoted->count() <= self::PURGE_INDIVIDUALLY_UP_TO) {
             $demoted->each(fn ($row) => $purger->purgeAgent((int) $row->id, true));
 

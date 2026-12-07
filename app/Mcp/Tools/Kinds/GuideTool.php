@@ -171,7 +171,7 @@ abstract class GuideTool extends ReportTool
                 'tools' => $changes ? ['my_events', 'my_event_prepare'] : ['my_events'],
                 'covers' => array_merge(
                     ['the company events you created: when and where, how many days, shown on the public site or not, accepting registrations, seats, how many signed up (not who); one event opened in full with its seats day by day and its sign-up questions'],
-                    $changes ? ['creating a new event, saved hidden and closed to registrations: Claude asks for what is missing (date, time, venue, days, seats, description, a video link, extra sign-up questions), repeats it back and saves it once (you add its photo and publish it on the website)', 'preparing a change to one of your events, which you confirm on the website after seeing it before and after (not deleting them; sign-ups are in your dashboard\'s Events page)'] : [],
+                    $changes ? ['creating a new event, not visible to the public yet and not taking sign-ups yet: Claude asks for what is missing (date, time, venue, days, seats, description, a video link, extra sign-up questions), repeats it back and saves it once to your own page, which you need to have (you add its photo and make it public on the website)', 'preparing a change to one of your events, which you confirm on the website after seeing it before and after (not deleting them; sign-ups are in your dashboard\'s Events page)'] : [],
                 ),
                 'examples' => $changes
                     ? ['What events do I have coming up?', 'Create an event: Open House at Mandaue, Dec 13 2026, 9am', 'Prepare closing registrations for my Open House']
@@ -284,7 +284,7 @@ abstract class GuideTool extends ReportTool
                 'tools' => $changes ? ['fh_events', 'fh_event_prepare'] : ['fh_events'],
                 'covers' => array_merge(
                     ['the company events: when and where, how many days, shown on the public site or not, accepting registrations, seats, how many signed up (not who); one event opened in full with its seats day by day and its sign-up questions'],
-                    $changes ? ['creating a new event, saved hidden and closed to registrations: Claude asks for what is missing (date, time, venue, days, seats, description, a video link, extra sign-up questions), repeats it back and saves it once (its photo is added and it is published on the website)', 'preparing a change to an event, which the person confirms on the website after seeing it before and after (not deleting it)'] : [],
+                    $changes ? ['creating a new event, not visible to the public yet and not taking sign-ups yet: Claude asks for what is missing (date, time, venue, days, seats, description, a video link, extra sign-up questions), repeats it back and saves it once (its photo is added and it is made public on the website)', 'preparing a change to an event, which the person confirms on the website after seeing it before and after (not deleting it)'] : [],
                 ),
                 'examples' => $changes
                     ? ['What events are coming up?', 'Create an event: Year-end party, Dec 19 2026 6pm, Radisson Blu Cebu', 'Prepare moving the Year-end party to 7pm and closing registrations']

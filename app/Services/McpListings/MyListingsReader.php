@@ -5,6 +5,8 @@ namespace App\Services\McpListings;
 use App\Mcp\Support\ClientText;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpPage;
+use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use App\Models\AssumeDetail;
 use App\Services\Reports\Executive\ReportRange;
 use App\Services\Reports\Executive\TeamDirectory;
@@ -294,6 +296,7 @@ final class MyListingsReader
         return $answer + [
             'created_at' => $this->stamp($row->created_at),
             'updated_at' => $this->stamp($row->updated_at),
+            'link' => $facts['link'],
             'links' => $facts['links'],
             'notes' => $this->notes($scope),
         ];
@@ -470,12 +473,21 @@ final class MyListingsReader
         ];
 
         if ($scope->forTeam()) {
-            $facts['agent'] = ['id' => (int) $row->agent_id, 'name' => $this->agentName($row->agent_first_name, $row->agent_last_name, $row->agent_user_name, (int) $row->agent_id)];
+            $facts['agent'] = [
+                'id' => (int) $row->agent_id,
+                'name' => $this->agentName($row->agent_first_name, $row->agent_last_name, $row->agent_user_name, (int) $row->agent_id),
+                // The member's page, which a leader has for the people of their team.
+                'link' => RecordLinks::agent(McpRole::TeamLeader, (int) $row->agent_id, null, false, led: true),
+            ];
         }
+
+        // The one link to show for it: its public page while the website lists it; otherwise its owner's edit form, or the
+        // team's audit view for a leader looking at a member's listing.
+        $facts['link'] = RecordLinks::listing($scope->role, (int) $row->id, (string) $row->slug, $listed['yes'], $own, $scope->forTeam() && ! $own);
 
         $facts['links'] = [
             // A listing that is not on the website has no page to share.
-            'public' => $listed['yes'] ? McpLinks::listing((string) $row->slug) : null,
+            'public' => RecordLinks::listingPublicPage((string) $row->slug, $listed['yes']),
             // Only its own agent has the edit form (the listing's update is the owner's, or an admin's).
             'edit' => $own ? McpLinks::listingEdit($scope->role, (int) $row->id) : null,
             'page' => $this->rowLink($scope, (string) $row->code, (string) $row->name),
@@ -559,7 +571,8 @@ final class MyListingsReader
             return ['yes' => false, 'note' => 'Private: it is in none of the website\'s searches, lists or sitemap.'];
         }
 
-        if ($row->agent_status !== 'active' || $row->agent_deleted_at !== null) {
+        // The one rule every tool shares (RecordLinks): public, and its agent active and not deleted.
+        if (! RecordLinks::onWebsite($row->visibility, $row->agent_status, $row->agent_deleted_at)) {
             return ['yes' => false, 'note' => 'Its agent is not active, so the website keeps it off its searches and lists.'];
         }
 
@@ -767,7 +780,12 @@ final class MyListingsReader
 
         foreach ($shown as $counts) {
             $person = $names->get($counts['id']);
-            $list[] = ['id' => $counts['id'], 'name' => $this->agentName($person?->first_name, $person?->last_name, $person?->user_name, $counts['id'])] + array_diff_key($counts, ['id' => 1]);
+            $list[] = [
+                'id' => $counts['id'],
+                'name' => $this->agentName($person?->first_name, $person?->last_name, $person?->user_name, $counts['id']),
+                // The member's page, which a leader has for the people of their team.
+                'link' => RecordLinks::agent(McpRole::TeamLeader, $counts['id'], null, false, led: true),
+            ] + array_diff_key($counts, ['id' => 1]);
         }
 
         return ['members' => $list] + (count($ranked) > count($shown) ? ['not_shown' => count($ranked) - count($shown)] : []);

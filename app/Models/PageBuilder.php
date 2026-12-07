@@ -117,4 +117,15 @@ class PageBuilder extends Model implements Auditable
     {
         return $this->belongsTo(Agent::class);
     }
+
+    /**
+     * Whether the public may open this page: its agent is active and not deleted (anyone else's page answers "not found"),
+     * and an admin's page also waits for a listing on the website. The one rule behind the page's own address
+     * (PageBuilderController) and behind the events that appear on it (AgentEventPlacement), so the two cannot drift. A
+     * page that has been deleted is not a page at all: it is not found by a query to begin with.
+     */
+    public function publiclyVisible(): bool
+    {
+        return $this->agent?->pageIsPublic() ?? false;
+    }
 }

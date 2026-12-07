@@ -6,6 +6,7 @@ use App\Mcp\Support\ClientText;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpPage;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use App\Models\AssumeDetail;
 use App\Services\Listing\ListingDemandService;
 use App\Services\Reports\Executive\ReportQueries;
@@ -162,8 +163,9 @@ final class ListingsService
             ],
             'created_at' => $this->stamp($row->created_at),
             'updated_at' => $this->stamp($row->updated_at),
+            'link' => $summary['link'],
             'links' => $summary['links'] + [
-                'agent' => $row->agent_id === null ? null : McpLinks::agentPage(McpRole::Admin, (int) $row->agent_id),
+                'agent' => $summary['agent']['link'] ?? null,
                 'project' => $row->project_slug === null || $row->project_slug === '' ? null : McpLinks::project((string) $row->project_slug),
             ],
             'notes' => [
@@ -303,11 +305,12 @@ final class ListingsService
             $summary = $this->summary($row);
             $listed = $this->listed($row);
 
-            $rows[] = ['position' => $offset + $i + 1] + array_diff_key($summary, ['links' => 1]) + [
+            $rows[] = ['position' => $offset + $i + 1] + array_diff_key($summary, ['link' => 1, 'links' => 1]) + [
                 'on_the_website' => $listed['yes'],
                 'location' => ['city' => $this->first($row->project_city, $row->barangay_city), 'province' => $this->first($row->project_province, $row->barangay_province)],
                 'views' => (int) ($views[$ranked['id']] ?? 0),
                 'inquiries' => (int) ($inquiries[$ranked['id']] ?? 0),
+                'link' => $summary['link'],
                 'links' => $summary['links'],
             ];
         }
@@ -323,6 +326,8 @@ final class ListingsService
                 ? 'Most viewed: the views the website counted in the period. '.$this->viewsNote($window)
                 : 'Most inquired: the conversations clients opened on a listing in the period, whatever their approval status (the AI Report\'s rule). views is the website\'s count over the same days.',
             'Every category, status and visibility is included (a sold or private listing that is still looked at is in it, and says so), a deleted one is not. The Listing Insights page leaves Assume Balance out, so its top five can differ.',
+            // A ranking only holds the listings that had activity. The whole list of an agent or a place is another tool's.
+            'A ranking is only the listings that were viewed or inquired about. For every listing of an agent or a place (an agent\'s listings in a town, say), ask fh_metric_records for listings.total, or listings.live for the ones on the website now, with agent_id and city_id: each row has a link, and no view count.',
         ];
 
         if ($listed >= self::RANK_LIMIT) {
@@ -490,15 +495,19 @@ final class ListingsService
                 'name' => $agent['name'],
                 'team' => $agent['team'],
                 'status' => $row->agent_status,
+                'link' => RecordLinks::agent(McpRole::Admin, $agent['id'], $agent['slug'], RecordLinks::agentIsPublic($row->agent_status, $row->agent_deleted_at)),
             ],
             'audit' => [
                 'status' => $row->verification_status ?? 'not audited',
                 'audited_on' => $this->day($row->audited_at),
             ],
             'ats' => $this->ats($row, detail: false),
+            // Where the admin opens it: its public page while it is on the website, else the read view of it in the admin.
+            'link' => RecordLinks::listing(McpRole::Admin, (int) $row->id, (string) $row->slug, $listed['yes']),
             'links' => [
                 // A listing that is not on the website has no page to share.
-                'public' => $listed['yes'] ? McpLinks::listing((string) $row->slug) : null,
+                'public' => RecordLinks::listingPublicPage((string) $row->slug, $listed['yes']),
+                // The form that changes it.
                 'admin' => McpLinks::listingEdit(McpRole::Admin, (int) $row->id),
             ],
         ];
@@ -516,7 +525,8 @@ final class ListingsService
             return ['yes' => false, 'note' => 'Private: it is in none of the website\'s searches, lists or sitemap. Its page still opens for anyone who has the link.'];
         }
 
-        if ($row->agent_id === null || $row->agent_status !== 'active' || $row->agent_deleted_at !== null) {
+        // The one rule every tool shares (RecordLinks): public, and its agent active and not deleted.
+        if (! RecordLinks::onWebsite($row->visibility, $row->agent_id === null ? null : $row->agent_status, $row->agent_deleted_at)) {
             return ['yes' => false, 'note' => 'Its agent is not active, so the website keeps it off its searches and lists and shows "no longer available" on its page.'];
         }
 

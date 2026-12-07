@@ -6,6 +6,7 @@ use App\Mcp\Support\ClientText;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpPage;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use App\Services\Inquiry\InquiryAiReplyService;
 use App\Services\Inquiry\UnansweredInquiryService;
 use App\Services\Reports\Executive\ReportQueries;
@@ -158,6 +159,8 @@ final class InquiriesService
                 'pcv.created_at as sent_at', DB::raw('NULL as approved_at'),
                 'pcv.agent_user_id as agent_user_id',
                 'listings.id as listing_id', 'listings.name as listing_name', 'listings.slug as listing_slug', 'listings.code as listing_code', DB::raw('0 as listing_removed'),
+                // Whether the website lists it: the listing's visibility and its own agent's state (the report's chain joins the owner).
+                'listings.visibility as listing_visibility', 'owner.status as listing_agent_status', 'owner.deleted_at as listing_agent_deleted_at',
                 'inq.name as client_name', 'clag.first_name as client_first', 'clag.last_name as client_last', 'inq_role.name as client_role',
                 'cag.id as agent_id', 'cag.first_name as agent_first', 'cag.last_name as agent_last', 'cau.name as agent_account_name', 'cag.status as agent_status',
                 DB::raw('NULL as office_number_at'), DB::raw('NULL as office_number_source'),
@@ -212,12 +215,15 @@ final class InquiriesService
             ->leftJoin('agents as a', fn ($join) => $join->on('a.user_id', '=', 'c.agent_user_id')->whereNull('a.deleted_at'))
             ->leftJoin('agents as ca', fn ($join) => $join->on('ca.user_id', '=', 'ch.user_id')->whereNull('ca.deleted_at'))
             ->leftJoin('roles as cr', 'cr.id', '=', 'cu.role_id')
+            // The listing's own agent, whose state decides with its visibility whether the website lists it.
+            ->leftJoin('agents as lo', 'lo.id', '=', 'l.agent_id')
             ->select([
                 'ch.id as chat_id', 'c.id as conversation_id', 'c.status as status',
                 'c.created_at as sent_at', 'c.reviewed_at as approved_at',
                 'c.agent_user_id as agent_user_id',
                 'l.id as listing_id', 'l.name as listing_name', 'l.slug as listing_slug', 'l.code as listing_code',
                 DB::raw('CASE WHEN l.deleted_at IS NULL THEN 0 ELSE 1 END as listing_removed'),
+                'l.visibility as listing_visibility', 'lo.status as listing_agent_status', 'lo.deleted_at as listing_agent_deleted_at',
                 'cu.name as client_name', 'ca.first_name as client_first', 'ca.last_name as client_last', 'cr.name as client_role',
                 'a.id as agent_id', 'a.first_name as agent_first', 'a.last_name as agent_last', 'au.name as agent_account_name', 'a.status as agent_status',
                 'esc.created_at as office_number_at', 'esc.source as office_number_source',
@@ -264,6 +270,8 @@ final class InquiriesService
             $minutes = InquiryFacts::minutesSince($since);
             $said = $heard[(int) $row->conversation_id] ?? null;
             $slug = (string) ($row->listing_slug ?? '');
+            // The row's own link: the inquiry's thread.
+            $thread = RecordLinks::thread($slug === '' ? null : $slug, (int) $row->chat_id);
 
             $flags = $queue === 'unanswered' ? [
                 'given_the_office_number' => $row->office_number_at !== null,
@@ -279,14 +287,20 @@ final class InquiriesService
                     'id' => (int) $row->listing_id,
                     'name' => $row->listing_name === null ? null : mb_substr((string) $row->listing_name, 0, 160),
                     'code' => $row->listing_code,
-                    'link' => (bool) $row->listing_removed || $slug === '' ? null : McpLinks::listing($slug),
+                    // Its public page while the website lists it, else the admin's read view of it; a removed listing has no page.
+                    'link' => (bool) $row->listing_removed ? null : RecordLinks::listing(
+                        McpRole::Admin,
+                        (int) $row->listing_id,
+                        $slug,
+                        RecordLinks::onWebsite($row->listing_visibility, $row->listing_agent_status, $row->listing_agent_deleted_at),
+                    ),
                     'removed' => (bool) $row->listing_removed,
                 ],
                 'agent' => [
                     'id' => $row->agent_id === null ? null : (int) $row->agent_id,
                     'name' => InquiryFacts::name($row->agent_first, $row->agent_last, $row->agent_account_name),
                     'status' => $row->agent_status,
-                    'link' => $row->agent_id === null ? null : McpLinks::agentPage(McpRole::Admin, (int) $row->agent_id),
+                    'link' => $row->agent_id === null ? null : RecordLinks::agent(McpRole::Admin, (int) $row->agent_id, null, false),
                 ],
                 'client' => [
                     // A client by their account's name; an agent or an admin who asked, by the name on their profile.
@@ -309,8 +323,9 @@ final class InquiriesService
                     'last_at' => InquiryFacts::manila($said['last_at'] ?? null),
                 ],
                 'flags' => $flags,
+                'link' => $thread,
                 'links' => [
-                    'thread' => McpLinks::thread($slug === '' ? null : $slug, (int) $row->chat_id),
+                    'thread' => $thread,
                     'queue_page' => $pageLink,
                 ],
             ];

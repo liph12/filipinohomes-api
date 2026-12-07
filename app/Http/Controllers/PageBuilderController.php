@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Resources\PageBuilderResource;
 use App\Models\Agent;
 use App\Models\PageBuilder;
+use App\Natcon\Services\LandingCachePurger;
 use App\Services\PageBuilder\PageBuilderCachePurger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -12,7 +13,12 @@ use Illuminate\Support\Facades\Cache;
 
 class PageBuilderController extends Controller
 {
-    public function __construct(private PageBuilderCachePurger $purger) {}
+    /**
+     * The events listed on an agent's page come from the page's agent and the page itself (AgentEventPlacement), so a page that is
+     * created, deleted, restored or given another address moves them: the lists of agents' events are purged with it
+     * (`$events`; no path, one POST, only on those four, never on an ordinary edit).
+     */
+    public function __construct(private PageBuilderCachePurger $purger, private LandingCachePurger $events) {}
 
     private function trackingIdentifier(Request $request): string
     {
@@ -181,11 +187,8 @@ class PageBuilderController extends Controller
     private function guardInactiveAgentPage(PageBuilder $page): void
     {
         $agent = $page->agent;
-        $ownedByAdmin = $agent
-            && $agent->loadMissing('user.role')->user?->role?->name === 'admin';
 
-        if ($agent && $agent->status === 'active'
-            && (! $ownedByAdmin || $agent->isEligibleForPublicDirectory())) {
+        if ($page->publiclyVisible()) {
             return;
         }
 
@@ -259,6 +262,7 @@ class PageBuilderController extends Controller
 
         $page = PageBuilder::create($data);
         $this->purger->purge($page);
+        $this->events->purgeAgentEvents();
 
         return new PageBuilderResource($page);
     }
@@ -305,6 +309,10 @@ class PageBuilderController extends Controller
         // agent just saw in the builder preview is what visitors see.
         $this->purger->purge($pageBuilder, $previousSlug);
 
+        if ($previousSlug !== $pageBuilder->slug) {
+            $this->events->purgeAgentEvents();
+        }
+
         return new PageBuilderResource($pageBuilder);
     }
 
@@ -315,6 +323,7 @@ class PageBuilderController extends Controller
 
         $pageBuilder->delete();
         $this->purger->purge($pageBuilder);
+        $this->events->purgeAgentEvents();
 
         return response()->json([
             'success' => true,
@@ -328,6 +337,7 @@ class PageBuilderController extends Controller
         $this->authorize('delete', $pageBuilder);
         $pageBuilder->restore();
         $this->purger->purge($pageBuilder);
+        $this->events->purgeAgentEvents();
 
         return response()->json([
             'success' => true,

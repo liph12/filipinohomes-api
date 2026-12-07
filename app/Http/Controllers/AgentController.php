@@ -1091,6 +1091,8 @@ class AgentController extends Controller
         $agent = Agent::findOrFail($id);
         $agent->delete();
         app(AgentCachePurger::class)->purgeAgent((int) $agent->id, true);
+        // A deleted agent's events are shown nowhere (AgentEventPlacement), and come back with the agent.
+        app(\App\Natcon\Services\LandingCachePurger::class)->purgeAgentEvents();
 
         return response()->json(['message' => 'Agent removed.']);
     }
@@ -1105,6 +1107,7 @@ class AgentController extends Controller
         $agent = Agent::onlyTrashed()->findOrFail($id);
         $agent->restore();
         app(AgentCachePurger::class)->purgeAgent((int) $agent->id, true);
+        app(\App\Natcon\Services\LandingCachePurger::class)->purgeAgentEvents();
 
         return response()->json(['data' => new AgentResource($agent)]);
     }

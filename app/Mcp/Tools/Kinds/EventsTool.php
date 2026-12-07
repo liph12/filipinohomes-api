@@ -5,8 +5,11 @@ namespace App\Mcp\Tools\Kinds;
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use App\Mcp\Tools\ReportTool;
 use App\Models\CompanyEvent;
+use App\Services\Events\AgentEventPlacement;
+use App\Services\Events\EventPlacementWords;
 use App\Services\Events\EventSeats;
 use App\Services\Events\EventSummary;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -20,6 +23,12 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
  * the video as the provider it is on, and the sign-up questions with their keys, which is what a change to the questions
  * starts from (the questions are sent back as the whole list the form should have afterwards). Whether an event is over is
  * the model's own answer (the last day, and its end), not three copies of "its end, or its start".
+ *
+ * An agent's event says where it appears (`appears_on`, in words) and its public address follows that (the events page's, or
+ * its address under the agent's own page; `also_at` is the second one when it is on both). An admin also sees who made it
+ * (`made_by`). For an agent or a team leader the answer opens with `your_events_setup`: whether they may add an event (they need a
+ * page of their own, and the link to make it when they have none), their page, and whether they choose where each event appears:
+ * the live facts, which the server's instructions cannot carry (a client reads those once, and the setting can change).
  */
 abstract class EventsTool extends ReportTool
 {
@@ -51,6 +60,7 @@ abstract class EventsTool extends ReportTool
         $events = CompanyEvent::live()
             ->when($actor->role !== McpRole::Admin, fn ($q) => $q->where('created_by', $actor->user->id))
             ->when($one !== null, fn ($q) => $q->whereKey($one))
+            ->withHost()
             ->withCount(['registrations', 'livePhotos'])
             ->when($search !== '', fn ($q) => $q->where(fn ($w) => $w->where('title', 'like', "%{$search}%")->orWhere('place', 'like', "%{$search}%")))
             ->get()
@@ -64,12 +74,16 @@ abstract class EventsTool extends ReportTool
             ->values();
 
         $taken = $one === null ? [] : EventSeats::takenByDay($events);
+        $placement = app(AgentEventPlacement::class);
 
-        return [
+        return array_filter([
+            'your_events_setup' => $actor->role === McpRole::Admin ? null : $this->setup($actor, $placement),
             'count' => $events->count(),
-            'events' => $events->map(function (CompanyEvent $e) use ($actor, $one, $taken) {
+            'events' => $events->map(function (CompanyEvent $e) use ($actor, $one, $taken, $placement) {
                 $tz = $e->timezone ?: 'Asia/Manila';
                 $questions = EventSummary::questions($e);
+                $where = $placement->effective($e);
+                $own = (int) $e->created_by === (int) $actor->user->id;
 
                 return [
                     'id' => $e->id,
@@ -85,16 +99,47 @@ abstract class EventsTool extends ReportTool
                     'video' => EventSummary::video($e),
                     'sign_up_question_count' => count($questions['questions'] ?? []),
                     'has_cover_photo' => $e->live_photos_count > 0,
-                    'public_page' => McpLinks::companyEvent($e->slug),
+                    // The one link to show for it: its editor, which is this person's to open (an admin's for any event, anyone else's for the ones they made).
+                    // Where the public can find it now, in words (a company event is on the events page).
+                    'appears_on' => EventPlacementWords::inEffect($where, $own),
+                    // The one link to show for it: its editor, which is this person's to open (an admin's for any event, anyone else's for the ones they made).
+                    'link' => RecordLinks::companyEvent($actor->role, (int) $e->id, $e->slug, (bool) $e->is_public, own: true, where: $where),
+                    // Nobody can open the public address until the event is public, so it is named for what it is. It follows where the event appears.
+                    ($e->is_public ? 'public_page' : 'public_page_once_published') => RecordLinks::eventAddress($e->slug, $where),
                     'add_cover_photo' => McpLinks::eventPhotos($actor->role, (int) $e->id),
                     'open_to_edit' => McpLinks::eventEditor($actor->role, (int) $e->id),
-                ] + ($one === null ? [] : [
+                ] + ($actor->role === McpRole::Admin && $e->isAgentEvent() ? ['made_by' => AgentEventPlacement::nameOf($e->agent)] : [])
+                  + (RecordLinks::eventAlsoAt($e->slug, $where) === null ? [] : ['also_at' => RecordLinks::eventAlsoAt($e->slug, $where)])
+                  + ($one === null ? [] : [
                     'schedule' => EventSummary::days($e, $taken[$e->id] ?? null),
                     'venue_pinned' => EventSummary::venuePinned($e),
                     'sign_up_questions' => $questions,
                 ]);
             })->all(),
             'times' => 'Manila time (each event\'s own timezone). At most 50, upcoming soonest first, then past newest first.',
-        ];
+        ], fn (mixed $value): bool => $value !== null);
+    }
+
+    /**
+     * What an agent or a team leader needs to know before adding an event: whether they may (they need a page of their own, which is
+     * where a new event is saved), their page, and where an event appears (it depends on a setting an admin can change at any time).
+     *
+     * @return array<string, mixed>
+     */
+    private function setup(McpActor $actor, AgentEventPlacement $placement): array
+    {
+        $standing = $placement->standing($actor->user);
+        $slug = $standing['page']?->slug;
+        $mayChoose = $placement->mayChoose();
+        $noPage = $standing['refusal'] === AgentEventPlacement::NO_PAGE;
+
+        return array_filter([
+            'can_add_events' => $standing['host'] !== null,
+            'your_page' => $slug === null ? null : RecordLinks::safe(McpLinks::agentWebsite($slug)),
+            'create_your_page_here' => $noPage ? McpLinks::websiteBuilder() : null,
+            'note' => $standing['host'] === null ? ($noPage ? 'Events are added to your own page, and you do not have one yet. Create your page first, then add events. Events you already made can still be changed.' : 'Your account is not active, so events cannot be added right now. Events you already made can still be changed.') : null,
+            'where_events_appear' => EventPlacementWords::ruleForAgents($mayChoose),
+            'can_choose_where_events_appear' => $mayChoose,
+        ], fn (mixed $value): bool => $value !== null);
     }
 }

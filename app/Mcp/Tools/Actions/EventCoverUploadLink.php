@@ -15,17 +15,17 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Attributes\Title;
 
 /**
- * A one-time address for the cover photo of an event that is still hidden, for when the person attached the photo in the
+ * A one-time address for the cover photo of an event that is not public yet, for when the person attached the photo in the
  * Claude app: the tool cannot take the file (tools take text), but Claude's code-execution sandbox holds it and can send it
  * there (EventCoverUploadController). The tool itself changes nothing; the address does, once, for this event only.
  *
- * Only for an event that is not public (one that was just saved hidden): putting a photo on a public event is a change
+ * Only for an event that is not public (one that was just saved): putting a photo on a public event is a change
  * people see, and those are made on the website. The photo of a public event is changed in the event's editor.
  * For anyone who may edit the event: an admin any event, an agent or team leader their own (EventPreparer decides).
  */
 #[Name('event_cover_upload_link')]
-#[Title('Filipino Homes: a one-time upload address for the cover photo of a hidden event')]
-#[Description('A fallback only: use event_cover_photo (the box in the chat) first, and this only when the person says the box did not appear AND they attached the photo in this chat. For an event that is still hidden (one you just saved): gives a one-time address (15 minutes, one photo, this event only) to send the image file to from your code-execution sandbox, with a POST multipart/form-data request and the file in the field "photo" (JPG, PNG or WebP, at most 15 MB). It replaces the event\'s photo (an event has one). Most sandboxes cannot reach the address: after one failed try, stop and give the person the add_cover_photo link, which opens the event in their dashboard to upload it. Never print the address for the person to share.')]
+#[Title('Filipino Homes: a one-time upload address for the cover photo of an event that is not public yet')]
+#[Description('A fallback only: use event_cover_photo (the box in the chat) first, and this only when the person says the box did not appear AND they attached the photo in this chat. For an event that is not public yet (one you just saved): gives a one-time address (15 minutes, one photo, this event only) to send the image file to from your code-execution sandbox, with a POST multipart/form-data request and the file in the field "photo" (JPG, PNG or WebP, at most 15 MB). It replaces the event\'s photo (an event has one). Most sandboxes cannot reach the address: after one failed try, stop and give the person the add_cover_photo link, which opens the event in their dashboard to upload it. Never print the address for the person to share.')]
 final class EventCoverUploadLink extends ActionTool
 {
     /** Unused: open() below lets in anyone who may have changes; the preparer then decides which event. */
@@ -43,7 +43,7 @@ final class EventCoverUploadLink extends ActionTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'event_id' => $schema->integer()->min(1)->required()->description('The event\'s id (from the events tool, or the answer that saved it). It has to be one that is still hidden.'),
+            'event_id' => $schema->integer()->min(1)->required()->description('The event\'s id (from the events tool, or the answer that saved it). It has to be one that is not public yet.'),
         ];
     }
 

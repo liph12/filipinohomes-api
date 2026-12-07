@@ -7,6 +7,7 @@ use App\Mcp\Support\ContactBlock;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpPage;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use App\Mcp\Support\Refusal;
 use App\Models\Agent;
 use App\Models\ClientBrief;
@@ -370,7 +371,8 @@ final class LeadReader
         }
 
         $lead['contact'] = $this->contact($brief, $kind, $profile);
-        $lead['links'] = ['admin' => McpLinks::adminLead((int) $brief->id, $kind)];
+        // Where the admin opens it: Buyer & Seller Leads, on this lead.
+        $lead['link'] = RecordLinks::lead(McpRole::Admin, (int) $brief->id, $kind);
 
         if ($full) {
             $lead['answers'] = $this->answers($brief);
@@ -385,7 +387,7 @@ final class LeadReader
      * and the link is the agent's page in the admin (an admin who is not an agent has none).
      *
      * @param  array{agents: Collection, users: Collection, listings: Collection}  $context
-     * @return array{type: string, agent_id: int|null, name: string, links: array{admin: string|null}}|null
+     * @return array{type: string, agent_id: int|null, name: string, link: string|null}|null
      */
     private function owner(ClientBrief $brief, array $context): ?array
     {
@@ -402,7 +404,7 @@ final class LeadReader
             'type' => $user?->isAdmin() ? 'admin' : 'agent',
             'agent_id' => $agent?->id,
             'name' => Briefs::ownerName($agent, $user),
-            'links' => ['admin' => $agent === null ? null : McpLinks::agentPage(McpRole::Admin, (int) $agent->id)],
+            'link' => $agent === null ? null : RecordLinks::agent(McpRole::Admin, (int) $agent->id, null, false),
         ];
     }
 
@@ -418,16 +420,21 @@ final class LeadReader
             return ['id' => $id, 'deleted' => true];
         }
 
+        $onWebsite = RecordLinks::onWebsite($listing->visibility, $listing->agent_status, $listing->agent_deleted_at);
+
         return [
             'id' => $id,
             'code' => $listing->code,
             'name' => $listing->name,
             'status' => $listing->property_status,
             'visibility' => $listing->visibility,
+            // Its public page while the website lists it, else the admin's read view of it.
+            'link' => RecordLinks::listing(McpRole::Admin, $id, (string) $listing->slug, $onWebsite),
             'links' => [
+                // The form that changes it.
                 'admin' => McpLinks::listingEdit(McpRole::Admin, $id),
                 // A private listing has no page to share, and the website shows "no longer available" on the page of a listing whose agent is not active.
-                'public' => $listing->visibility === 'public' && $listing->agent_status === 'active' && $listing->agent_deleted_at === null && (string) $listing->slug !== '' ? McpLinks::listing((string) $listing->slug) : null,
+                'public' => RecordLinks::listingPublicPage((string) $listing->slug, $onWebsite),
             ],
         ];
     }

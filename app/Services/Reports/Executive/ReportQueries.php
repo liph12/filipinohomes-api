@@ -488,6 +488,8 @@ class ReportQueries extends ListingInsightsService
                 DB::raw($this->provinceNameExpr().' as province'),
                 'owner.first_name as agent_first_name', 'owner.last_name as agent_last_name',
                 'owner.avatar as agent_avatar', 'owner_user.name as agent_user_name', 'owner_user.avatar as agent_user_avatar',
+                // Whether the website lists it is the owner's state as much as the listing's own (RecordLinks::onWebsite).
+                'owner.status as agent_status', 'owner.deleted_at as agent_deleted_at',
             ])
             ->keyBy('id');
     }
@@ -514,8 +516,10 @@ class ReportQueries extends ListingInsightsService
                 'inq.name as client_name', 'inq.avatar as client_avatar',
                 'listings.id as listing_id', 'listings.name as listing_name', 'listings.slug as listing_slug',
                 'listings.code as listing_code', 'listings.featured_photo', 'listings.agent_id',
+                'listings.visibility as listing_visibility',
                 'owner.first_name as agent_first_name', 'owner.last_name as agent_last_name',
                 'owner.avatar as agent_avatar', 'owner_user.name as agent_user_name', 'owner_user.avatar as agent_user_avatar',
+                'owner.status as agent_status', 'owner.deleted_at as agent_deleted_at',
                 'dcv.status as conversation_status',
                 DB::raw($this->cityNameExpr().' as city'),
             ])

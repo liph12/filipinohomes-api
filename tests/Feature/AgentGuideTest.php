@@ -344,7 +344,9 @@ class AgentGuideTest extends TestCase
 
         $this->assertNotContains('team', $agent);
         $this->assertSame([...$agent, 'team'], $leader);
-        $this->assertSame(10, count($agent));
+        // The ten it had, and `open`: which page opens which record.
+        $this->assertSame(11, count($agent));
+        $this->assertContains('open', $agent);
 
         $this->openTheSite();
 
@@ -368,7 +370,7 @@ class AgentGuideTest extends TestCase
 
             $this->assertSame(AgentKnowledge::keys($role), array_column($index, 'topic'));
 
-            foreach (['overview', 'listings', 'inquiries', 'leads', 'links', 'events', 'resources', 'numbers', 'ai', 'tools'] as $topic) {
+            foreach (['overview', 'listings', 'inquiries', 'leads', 'links', 'events', 'resources', 'numbers', 'ai', 'tools', 'open'] as $topic) {
                 $this->assertContains($topic, array_column($index, 'topic'));
             }
 

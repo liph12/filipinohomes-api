@@ -129,7 +129,7 @@ use ReflectionClass;
  *
  * And two for company events, behind the "Changes" switch (Capability::Actions), built on ActionTool:
  * fh_event_prepare (an admin, any event) and my_event_prepare (an agent or team leader, only the events
- * they created). A new event is saved at once but hidden and closed to registrations; a change to an
+ * they created). A new event is saved at once, not visible to the public yet and not taking sign-ups yet; a change to an
  * event that exists is only prepared, and the person confirms it on the website, where the dashboard's
  * own form service (CompanyEventWriter) makes it. They cannot delete an event or see who signed up
  * (Tools/Actions, Services/AiActions/EventPreparer).
@@ -193,9 +193,9 @@ class FilipinoHomesServer extends Server
         FindProjects::class,
         // What our live listings in a place ask, for every role and any AI: no switch (my_market_prices, the same figures, stays the agents').
         AskingPrices::class,
-        // Company events for an admin: a new one saved hidden, or a change prepared for the person to confirm; behind the Changes switch (Capability::Actions).
+        // Company events for an admin: a new one saved (not public yet), or a change prepared for the person to confirm; behind the Changes switch (Capability::Actions).
         FhEventPrepare::class,
-        // A one-time address for the cover photo of an event that is still hidden, for a photo attached in the chat (Claude's sandbox sends it).
+        // A one-time address for the cover photo of an event that is not public yet, for a photo attached in the chat (Claude's sandbox sends it).
         EventCoverUploadLink::class,
         // The "Add cover photo" box in the chat (EventCoverApp), and its own save (the box only).
         EventCoverPhoto::class,

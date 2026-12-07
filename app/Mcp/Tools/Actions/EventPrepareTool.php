@@ -4,6 +4,7 @@ namespace App\Mcp\Tools\Actions;
 
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpLinks;
+use App\Models\CompanyEvent;
 use App\Services\AiActions\EventPreparer;
 use App\Services\Events\CompanyEventWriter;
 use App\Services\Events\RegistrationFields;
@@ -11,9 +12,10 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Company events through the "Changes" switch: a new event is saved hidden with registration closed, and a change to an
- * event that exists is prepared for the person to confirm on the website. An admin's tool is for any event; an agent's
- * (a team leader's too) is for the events they created. Everything it does is EventPreparer's (outside app/Mcp: it
+ * Company events through the "Changes" switch: a new event is saved at once, not visible to the public yet and not taking
+ * sign-ups yet, and a change to an event that exists is prepared for the person to confirm on the website. An admin's tool
+ * is for any event (a new one is a company event); an agent's (a team leader's too) is for the events they created, and a
+ * new one is saved to their own page, which they need to have. Everything it does is EventPreparer's (outside app/Mcp: it
  * writes), so this only hands over what was asked and tells what came back.
  *
  * The form's fields are named as the dashboard's event form names them, with the same limits (CompanyEventWriter::rules),
@@ -45,8 +47,9 @@ abstract class EventPrepareTool extends ActionTool
                 'options' => $schema->array()->max(RegistrationFields::MAX_OPTIONS)->items($schema->string()->max(RegistrationFields::MAX_OPTION))->description('The choices of a dropdown (select only), at least one.'),
                 'key' => $schema->string()->max(40)->description('Only for a question the event already has (the events tool with an event_id shows its key): sent back, it keeps the question and its answers when its name changes.'),
             ])->withoutAdditionalProperties())->description('The questions the sign-up form asks after name, email and mobile number (up to 20). On a change it is the WHOLE list the form should have afterwards: a question left out is removed (its answers are kept in the sign-ups). An empty list removes all of them.'),
-            'is_public' => $schema->boolean()->description('Only for a change: whether the event is shown on the public site. A new event is always saved hidden.'),
-            'registration_open' => $schema->boolean()->description('Only for a change: whether the event accepts registrations on its public page. A new event is always saved with registration closed.'),
+            'is_public' => $schema->boolean()->description('Only for a change: whether the event is visible to the public. A new event is always saved not visible to the public yet.'),
+            'registration_open' => $schema->boolean()->description('Only for a change: whether the event takes sign-ups on its public page. A new event is always saved not taking sign-ups yet.'),
+            'placement' => $schema->string()->enum(CompanyEvent::PLACEMENTS)->description('Only for an AGENT\'s event, and only when the events tool says the agent chooses where events appear: own_page (the agent\'s own page only), events_page (the Filipino Homes events page only) or both. Otherwise leave it out: it is ignored for a new event and refused for a change, and a company event has none.'),
         ];
     }
 
@@ -108,16 +111,20 @@ abstract class EventPrepareTool extends ActionTool
         $preparer = app(EventPreparer::class);
 
         if ($eventId === null) {
-            $saved = $preparer->saveHidden($actor, $fields);
+            $saved = $preparer->saveNew($actor, $fields);
 
             return array_filter([
-                'status' => 'saved_hidden',
+                'status' => 'saved',
                 'event' => $saved['event'],
-                'what_happened' => 'The event is saved. It is hidden from the public site and closed to registrations, and only its owner can see it.',
-                'still_to_do_on_the_website' => ['Add its photo (an event has one: its cover).', 'Show it on the public site and open registration, when it is ready.'],
+                'what_happened' => 'The event is saved. It is not visible to the public yet and is not taking sign-ups yet.',
+                'still_to_do_on_the_website' => ['Add its photo (every event has a cover photo).', 'Make it public and open sign-ups when it is ready.'],
                 'open_this_link_to_finish' => $saved['open_to_finish'],
+                // Where people will find it, once it is public: the events page's address, or the address under the agent's own page; both when it is on both.
                 'public_page_once_published' => $saved['public_link'],
-                'about_the_public_page' => 'Give the person this address too. The page says "not found" until the event is published on the website.',
+                'also_at' => $saved['also_at'],
+                'about_the_public_page' => $saved['public_link'] === null ? null : ($saved['also_at'] === null
+                    ? 'Give the person this address too. Nobody can open it until the event is made public on the website.'
+                    : 'The event appears in two places, so give the person both addresses. Nobody can open either until the event is made public on the website.'),
                 'not_set_yet' => $saved['not_set_yet'],
                 'ignored' => $saved['notes'],
             ], fn (mixed $value): bool => $value !== null && $value !== []);
@@ -132,7 +139,7 @@ abstract class EventPrepareTool extends ActionTool
             'changes' => $prepared['told'],
             'what_follows' => $preview->consequences,
             'the_button_says' => $preview->confirmLabel,
-            'photos' => 'Photos are added in the event\'s editor: '.McpLinks::eventPhotos($actor->role, (int) $eventId),
+            'photos' => 'Photos are added on the website: '.McpLinks::eventPhotos($actor->role, (int) $eventId),
         ], fn (mixed $value): bool => $value !== [] && $value !== null));
     }
 }

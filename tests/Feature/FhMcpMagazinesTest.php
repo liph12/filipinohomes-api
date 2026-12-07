@@ -316,6 +316,14 @@ final class FhMcpMagazinesTest extends TestCase
         $this->assertSame($live, $p['listings'][0]['id']);
         $this->assertSame('Costa Mira 1BR, sea view', $p['listings'][0]['title']['text'], 'Boxed: an agent wrote it.');
         $this->assertSame(3500000, $p['listings'][0]['price']);
+        $this->assertStringEndsWith('/'.DB::table('listings')->where('id', $live)->value('slug'), $p['listings'][0]['link'], 'its public page: a live listing is on the website');
+
+        // A page address the output lock would blank a number in is not given: the row says it has no link rather than a broken one.
+        DB::table('listings')->where('id', $live)->update(['slug' => 'costa-mira-call-0917-123-4567']);
+        $broken = $this->tool('magazines', ['magazine_id' => $issue, 'listings' => true], $this->agentKey);
+        $this->assertNull($broken['data']['projects'][0]['listings'][0]['link']);
+        $this->assertStringNotContainsString('[number removed]', $broken['text']);
+        DB::table('listings')->where('id', $live)->update(['slug' => 'costa-mira-1br-sea-view']);
 
         $byWords = $this->tool('magazines', ['text' => 'Costa Mira', 'listings' => true], $this->agentKey)['data'];
         $this->assertSame(['Costa Mira Panglao'], array_column($byWords['projects'], 'project'));

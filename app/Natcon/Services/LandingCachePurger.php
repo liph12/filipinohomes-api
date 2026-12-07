@@ -178,15 +178,32 @@ class LandingCachePurger
      * same two caches behind /events and /events/{slug}. The list page and
      * the detail page each carry `company-events`; the detail adds its own
      * slug tag, so one event's save refreshes both without touching others.
+     *
+     * An agent's event is also listed on that agent's own page, whose list carries `agent-events-{page slug}` (and
+     * `agent-events`), not `company-events`: that tag is purged on every sign-up and would refresh every agent's site. So
+     * the event's own write names its agent's page, in the same single POST.
      */
-    public function purgeCompanyEvents(?string $slug): void
+    public function purgeCompanyEvents(?string $slug, ?string $agentPageSlug = null): void
     {
         $tags = ['company-events'];
         if ($slug) {
             $tags[] = "company-event-{$slug}";
         }
+        if ($agentPageSlug) {
+            $tags[] = "agent-events-{$agentPageSlug}";
+        }
 
         $this->send($slug ? "events/{$slug}" : 'events', $tags);
+    }
+
+    /**
+     * Every list of agents' events: the events page and every agent's page. For a change that moves many events at once:
+     * the site-wide setting for where agents' events appear, an agent's page that is deleted, restored or given another
+     * address, and an agent who stops or starts being active. One POST, no paths: each page re-reads under its own tag.
+     */
+    public function purgeAgentEvents(): void
+    {
+        $this->send('events', ['company-events', 'agent-events']);
     }
 
     /**

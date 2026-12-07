@@ -5,6 +5,7 @@ namespace App\Services\McpListingQuality;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpPage;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use App\Services\Listing\ListingFeedSwitch;
 use App\Services\Listing\ListingImprovementService;
 use App\Services\Listing\ListingInsightsService;
@@ -462,12 +463,13 @@ final class ListingQualityReader extends ListingInsightsService
             ->get(['a.id', 'a.first_name', 'a.last_name', 'au.name as user_name'])
             ->keyBy('id');
 
-        return $rows->map(function (object $row) use ($names): array {
+        return $rows->map(function (object $row) use ($names, $scope): array {
             $person = $names->get($row->agent_id);
 
             return [
                 'id' => (int) $row->agent_id,
                 'name' => $this->agentName($person?->first_name, $person?->last_name, $person?->user_name, (int) $row->agent_id),
+                'link' => $this->agentLink($scope, (int) $row->agent_id),
                 'live_listings' => (int) $row->live_listings,
                 'failed_checks' => (int) $row->failed_checks,
                 'listings_with_a_problem' => (int) $row->with_problems,
@@ -561,14 +563,19 @@ final class ListingQualityReader extends ListingInsightsService
         ];
 
         if ($scope->namesAgents()) {
-            $out['agent'] = ['id' => (int) $row->agent_id, 'name' => $this->agentName($row->agent_first_name, $row->agent_last_name, $row->agent_user_name, (int) $row->agent_id)];
+            $out['agent'] = [
+                'id' => (int) $row->agent_id,
+                'name' => $this->agentName($row->agent_first_name, $row->agent_last_name, $row->agent_user_name, (int) $row->agent_id),
+                'link' => $this->agentLink($scope, (int) $row->agent_id),
+            ];
         }
 
         if (in_array('not_indexable', $failed, true)) {
             $out['not_indexable_because'] = $this->reasonSentence((string) $row->index_reason);
         }
 
-        $out['links'] = $this->rowLinks($row, $scope, $live);
+        $out['link'] = $this->rowLink($row, $scope);
+        $out['links'] = $this->rowLinks($row, $scope);
 
         return $out;
     }
@@ -653,7 +660,11 @@ final class ListingQualityReader extends ListingInsightsService
         ];
 
         if ($scope->namesAgents()) {
-            $listing['agent'] = ['id' => (int) $row->agent_id, 'name' => $this->agentName($row->agent_first_name, $row->agent_last_name, $row->agent_user_name, (int) $row->agent_id)];
+            $listing['agent'] = [
+                'id' => (int) $row->agent_id,
+                'name' => $this->agentName($row->agent_first_name, $row->agent_last_name, $row->agent_user_name, (int) $row->agent_id),
+                'link' => $this->agentLink($scope, (int) $row->agent_id),
+            ];
         }
 
         $answer = [
@@ -684,7 +695,8 @@ final class ListingQualityReader extends ListingInsightsService
                 'authority_to_sell' => $this->atsFacts($row, $today),
             ],
             'how_counted' => $this->howCounted(),
-            'links' => $this->rowLinks($row, $scope, $live),
+            'link' => $this->rowLink($row, $scope),
+            'links' => $this->rowLinks($row, $scope),
         ];
     }
 
@@ -1048,10 +1060,10 @@ final class ListingQualityReader extends ListingInsightsService
 
     // ── Facts and sentences ─────────────────────────────────────────────────
 
-    /** Whether the row is live on the website: the same rule as LIVE, from the columns the row carries. */
+    /** Whether the row is live on the website: the same rule as LIVE, from the columns the row carries (on the website, and still available). */
     private function isLive(object $row): bool
     {
-        return $row->visibility === 'public' && $row->property_status === 'active' && $row->agent_status === 'active' && $row->agent_deleted_at === null;
+        return $this->onWebsite($row) && $row->property_status === 'active';
     }
 
     /** What a check found on this listing, in a sentence, whether it failed or not; null when there is nothing to say. */
@@ -1236,18 +1248,42 @@ final class ListingQualityReader extends ListingInsightsService
     }
 
     /**
-     * Where to open a listing: its public page when it is live, and the edit form for its own agent or an admin (a team
-     * leader has no edit form for a member's listing).
+     * The one link to show for a listing (RecordLinks): its public page while the website lists it, which a sold or
+     * rented listing that is still public is (its page opens, though the checks leave it out as not live); otherwise the
+     * admin's read view, its own agent's edit form, or the team's audit view for a leader looking at a member's listing.
+     */
+    private function rowLink(object $row, QualityScope $scope): ?string
+    {
+        $own = $scope->viewerAgentId !== null && (int) $row->agent_id === $scope->viewerAgentId;
+
+        return RecordLinks::listing($scope->role, (int) $row->id, (string) $row->slug, $this->onWebsite($row), $own, $scope->forTeamLeader() && ! $own);
+    }
+
+    /**
+     * The other places a listing opens: its public page while the website lists it, and the edit form for its own agent
+     * or an admin (a team leader has no edit form for a member's listing).
      *
      * @return array<string, string|null>
      */
-    private function rowLinks(object $row, QualityScope $scope, bool $live): array
+    private function rowLinks(object $row, QualityScope $scope): array
     {
         $own = $scope->viewerAgentId !== null && (int) $row->agent_id === $scope->viewerAgentId;
 
         return [
-            'public' => $live ? McpLinks::listing((string) $row->slug) : null,
+            'public' => RecordLinks::listingPublicPage((string) $row->slug, $this->onWebsite($row)),
             'edit' => $own || $scope->role === McpRole::Admin ? McpLinks::listingEdit($scope->role, (int) $row->id) : null,
         ];
+    }
+
+    /** Whether the website lists it, by the rule every tool shares: public, and its agent active and not deleted. Its status is not part of it. */
+    private function onWebsite(object $row): bool
+    {
+        return RecordLinks::onWebsite($row->visibility, $row->agent_status, $row->agent_deleted_at);
+    }
+
+    /** An agent's page for whoever is reading the team's or the company's listings: the admin's, or a leader's for a member. */
+    private function agentLink(QualityScope $scope, int $agentId): ?string
+    {
+        return RecordLinks::agent($scope->role, $agentId, null, false, $scope->forTeamLeader());
     }
 }

@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\AssertsRecordLinks;
 use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
 
@@ -37,6 +38,7 @@ use Tests\TestCase;
  */
 class FhAgentsTest extends TestCase
 {
+    use AssertsRecordLinks;
     use CreatesExecutiveReportTables;
 
     private const ENDPOINT = '/mcp/filipinohomes';
@@ -418,6 +420,8 @@ class FhAgentsTest extends TestCase
             'live_listings' => 1,
             'this_month' => ['listings_added' => 2, 'inquiries' => 0, 'deals' => 0],
             'reactivation_request' => null,
+            // The one link to show for the agent: their page in the admin.
+            'link' => self::SITE.'/admin/agents/'.$this->id['maria'],
             'links' => [
                 'admin' => self::SITE.'/admin/agents/'.$this->id['maria'],
                 'public' => self::SITE.'/agents/maria-santos-'.$this->id['maria'],
@@ -712,6 +716,8 @@ class FhAgentsTest extends TestCase
             'all_listings' => 2,
             'this_month' => ['listings_added' => 2, 'inquiries' => 0, 'deals' => 0, 'leads' => 0],
             'reactivation_request' => null,
+            // The one link to show for the agent: their page in the admin.
+            'link' => self::SITE.'/admin/agents/'.$this->id['maria'],
             'links' => [
                 'admin' => self::SITE.'/admin/agents/'.$this->id['maria'],
                 'public' => self::SITE.'/agents/maria-santos-'.$this->id['maria'],
@@ -737,6 +743,7 @@ class FhAgentsTest extends TestCase
         $this->assertSame('over_45_days', $dax['quiet']);
         $this->assertSame('2026-10-20', $dax['reactivation_request']['asked_on']);
         $this->assertNull($dax['links']['public']);
+        $this->assertSame(self::SITE.'/admin/agents/'.$this->id['dax'], $dax['link'], 'an agent who is switched off still opens on their page in the admin');
         $this->assertSame(self::SITE.'/admin/agents-teams/reactivation-requests', $dax['links']['reactivation_requests']);
 
         // Earlier requests that were answered: how it went, when, and the admin's note, boxed, with no number in it.
@@ -1006,5 +1013,18 @@ class FhAgentsTest extends TestCase
         }
 
         return $keys;
+    }
+
+    // ── Every row says where it opens ───────────────────────────────────────
+
+    public function test_every_agent_in_a_list_says_where_they_open(): void
+    {
+        $agents = $this->agents(['per_page' => 25])['agents'];
+
+        $this->assertEveryRowIsLinked($agents, 'fh_agents');
+
+        foreach ($agents as $agent) {
+            $this->assertSame(self::SITE.'/admin/agents/'.$agent['id'], $agent['link'], 'whatever their status');
+        }
     }
 }

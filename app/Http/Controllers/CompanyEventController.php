@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\CompanyEvent;
 use App\Models\CompanyEventPhoto;
 use App\Models\CompanyEventRegistration;
+use App\Models\PageBuilder;
 use App\Natcon\Services\LandingCachePurger;
 use App\Services\CompanyEventPhotoService;
+use App\Services\Events\AgentEventPlacement;
 use App\Services\Events\CompanyEventWriter;
 use App\Services\Events\EventSeats;
 use App\Services\Events\RegistrationFields;
@@ -28,7 +30,15 @@ use RuntimeException;
  * answers to the event's own questions into company_event_registrations. Sign-ups never leave the admin API.
  *
  * Every write purges the Next cache for /events and /events/{slug} (tags
- * `company-events`, `company-event-{slug}`) through LandingCachePurger.
+ * `company-events`, `company-event-{slug}`, and for an agent's event `agent-events-{page slug}`) through LandingCachePurger,
+ * in one POST.
+ *
+ * ─── Agents' events ──────────────────────────────────────────────────────────
+ * An event an agent makes belongs to that agent and appears on the Filipino Homes events page, on the agent's own page
+ * (`/website/{page}`), or both (AgentEventPlacement says which, now: the site-wide setting, the agent's own choice and
+ * whether they are active and have a page). An agent needs a page of their own to MAKE an event (422 `code: no_page`);
+ * editing one they already have needs none. Every public read below answers "not found" for an event no page shows, and
+ * lists only the events its page is meant to show. Admin-made events are company events: always on /events.
  *
  * ─── Timestamps (the house rule) ─────────────────────────────────────────────
  * config('app.timezone') is UTC. The dashboard form posts
@@ -39,17 +49,27 @@ use RuntimeException;
  */
 class CompanyEventController extends Controller
 {
+    /** The most events an agent's page lists. */
+    private const PAGE_EVENTS = 24;
+
     public function __construct(
         private CompanyEventPhotoService $photos,
         private LandingCachePurger $purger,
         private CompanyEventWriter $writer,
+        private AgentEventPlacement $placement,
     ) {}
 
-    /** GET /admin/events — every live event (an agent's: their own), soonest-upcoming block first. */
+    /**
+     * GET /admin/events — every live event (an agent's: their own), soonest-upcoming block first. `meta` says how agents'
+     * events are handled: for an admin the site-wide rule, for an agent also whether they may choose where an event appears,
+     * whether they may add one (they need a page of their own) and that page.
+     */
     public function index(Request $request): JsonResponse
     {
+        $mode = $this->placement->mode();
         $events = CompanyEvent::live()
             ->when(! $this->isAdmin($request), fn ($q) => $q->where('created_by', $request->user()?->id))
+            ->withHost()
             ->with('livePhotos')
             ->withCount('registrations')
             ->orderByDesc('starts_at')
@@ -58,14 +78,31 @@ class CompanyEventController extends Controller
         $taken = EventSeats::takenByDay($events);
 
         return response()->json([
-            'data' => $events->map(fn (CompanyEvent $e) => $this->present($e, $taken[$e->id] ?? null))->values(),
+            'data' => $events->map(fn (CompanyEvent $e) => $this->present($e, $taken[$e->id] ?? null, $mode))->values(),
+            'meta' => $this->meta($request, $mode),
         ]);
     }
 
-    /** POST /admin/events */
+    /**
+     * POST /admin/events — an admin's event is a company event. An agent's belongs to them, and needs a page of their own
+     * first: without one the answer is 422 `{message, code: "no_page"}`, and for an agent whose account is not active (they have a
+     * page) `{message, code: "agent_inactive"}`; no `errors` key in either (the editor shows `message` alone).
+     */
     public function store(Request $request): JsonResponse
     {
-        $event = $this->writer->create($request->all(), $request->user()?->id, $this->source($request));
+        $forAgent = null;
+
+        if (! $this->isAdmin($request)) {
+            $standing = $request->user() === null ? ['host' => null, 'refusal' => AgentEventPlacement::NO_PAGE] : $this->placement->standing($request->user());
+
+            if ($standing['host'] === null) {
+                return response()->json(['message' => AgentEventPlacement::refusalMessage($standing['refusal']), 'code' => $standing['refusal']], 422);
+            }
+
+            $forAgent = (int) $standing['host']->id;
+        }
+
+        $event = $this->writer->create($request->all(), $request->user()?->id, $this->source($request), $forAgent);
 
         // Read back, so the defaults the database filled in (public, registrations open) show as saved.
         return response()->json(['data' => $this->present($event->fresh(['livePhotos'])->loadCount('registrations'))], 201);
@@ -87,7 +124,7 @@ class CompanyEventController extends Controller
         $event->status = CompanyEvent::STATUS_DELETED;
         $event->auditSource = 'admin_company_events';
         $event->save();
-        $this->purger->purgeCompanyEvents($event->slug);
+        $this->purgeEvent($event);
 
         return response()->json(['data' => true]);
     }
@@ -118,37 +155,71 @@ class CompanyEventController extends Controller
             return response()->json(['message' => 'Registration not found.'], 404);
         }
         $registration->delete();
-        $this->purger->purgeCompanyEvents($event->slug);
+        $this->purgeEvent($event);
 
         return response()->json(['data' => true]);
     }
 
     // ── The public page ─────────────────────────────────────────────────────
 
-    /** GET /events — published events, upcoming soonest-first, then past newest-first. */
+    /**
+     * GET /events — published events, upcoming soonest-first, then past newest-first. The company's, and the agents' that are
+     * placed on this page now (none while agents' events are on their own pages only).
+     */
     public function publicIndex(): JsonResponse
     {
-        $events = CompanyEvent::published()->with('livePhotos')->withCount('registrations')->get();
+        $mode = $this->placement->mode();
+        $events = CompanyEvent::published()->onEventsPage($mode)->withHost()->with('livePhotos')->withCount('registrations')->get();
         [$upcoming, $past] = $events->partition(fn (CompanyEvent $e) => ! $e->isPast());
         $taken = EventSeats::takenByDay($events);
 
         return response()->json([
             'data' => $upcoming->sortBy('starts_at')->values()
                 ->concat($past->sortByDesc('starts_at')->values())
-                ->map(fn (CompanyEvent $e) => $this->presentPublic($e, $taken[$e->id] ?? null))
+                ->map(fn (CompanyEvent $e) => $this->presentPublic($e, $taken[$e->id] ?? null, $mode))
                 ->values(),
         ]);
     }
 
-    /** GET /events/{slug} */
+    /**
+     * GET /events/{slug} — answers whichever address the event is asked at, as long as some page shows it (the events page, or
+     * its agent's page); "not found" only when none does. Where it is shown is in the answer.
+     */
     public function publicShow(string $slug): JsonResponse
     {
-        $event = CompanyEvent::published()->where('slug', $slug)->with('livePhotos')->withCount('registrations')->first();
-        if (! $event) {
+        $event = CompanyEvent::published()->where('slug', $slug)->withHost()->with('livePhotos')->withCount('registrations')->first();
+        if (! $event || ! $this->placement->reachable($this->placement->effective($event))) {
             return response()->json(['message' => 'Event not found.'], 404);
         }
 
         return response()->json(['data' => $this->presentPublic($event)]);
+    }
+
+    /**
+     * GET /page/agents/{slug}/events — the events shown on one agent's page: upcoming soonest first, then past newest first, at
+     * most 24, `[]` when there are none. "Not found" when the page is missing or the public may not open it (its agent is not
+     * active). Token-less, like the page itself.
+     */
+    public function agentPageIndex(string $slug): JsonResponse
+    {
+        $page = PageBuilder::query()->where('slug', $slug)->with('agent')->first();
+
+        if (! $page || ! $page->publiclyVisible()) {
+            return response()->json(['message' => 'Page not found.'], 404);
+        }
+
+        $mode = $this->placement->mode();
+        $events = CompanyEvent::published()->onAgentPage((int) $page->agent_id, $mode)->withHost()->with('livePhotos')->withCount('registrations')->get();
+        [$upcoming, $past] = $events->partition(fn (CompanyEvent $e) => ! $e->isPast());
+        $taken = EventSeats::takenByDay($events);
+
+        $listed = $upcoming->sortBy('starts_at')->values()
+            ->concat($past->sortByDesc('starts_at')->values())
+            ->take(self::PAGE_EVENTS)
+            ->map(fn (CompanyEvent $e) => $this->presentPublic($e, $taken[$e->id] ?? null, $mode))
+            ->values();
+
+        return response()->json(['data' => $listed, 'meta' => ['page_slug' => $page->slug, 'count' => $listed->count()]]);
     }
 
     /**
@@ -167,7 +238,7 @@ class CompanyEventController extends Controller
     public function register(Request $request, string $slug): JsonResponse
     {
         $event = CompanyEvent::published()->where('slug', $slug)->first();
-        if (! $event) {
+        if (! $event || ! $this->placement->reachable($this->placement->effective($event))) {
             return response()->json(['message' => 'Event not found.'], 404);
         }
         if (($closed = $this->closedMessage($event)) !== null) {
@@ -259,7 +330,7 @@ class CompanyEventController extends Controller
         $event = $outcome['event'];
 
         // The page shows the seat counts, so it is stale the moment someone signs up (after the sign-up is kept).
-        $this->purger->purgeCompanyEvents($event->slug);
+        $this->purgeEvent($event);
 
         $fresh = $this->freshDays($event);
 
@@ -389,18 +460,54 @@ class CompanyEventController extends Controller
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
+        // The cover is on the public pages (and on its agent's page, whose list has a ten minute window of its own).
+        $this->purgeEvent($event);
+
         return response()->json(['data' => $this->presentPhoto($photo)], 201);
     }
 
     /** DELETE /admin/events/photos/{photo} — status flip, same reason. */
     public function destroyPhoto(Request $request, CompanyEventPhoto $photo): JsonResponse
     {
-        $this->mustManage($request, CompanyEvent::query()->find($photo->company_event_id));
+        $event = CompanyEvent::query()->find($photo->company_event_id);
+        $this->mustManage($request, $event);
         $photo->status = CompanyEventPhoto::STATUS_DELETED;
         $photo->auditSource = $this->source($request);
         $photo->save();
+        $this->purgeEvent($event);
 
         return response()->json(['data' => true]);
+    }
+
+    /** The one purge of an event's pages: the events pages and, for an agent's event, its agent's page. */
+    private function purgeEvent(CompanyEvent $event): void
+    {
+        $this->purger->purgeCompanyEvents($event->slug, $this->placement->pageSlugOf($event));
+    }
+
+    /**
+     * What the list says about agents' events. An admin: the site-wide rule. An agent also: whether they may choose where an
+     * event appears, whether they may add one (they need a page of their own) and that page. The website builds the full
+     * addresses from its own origin.
+     *
+     * @return array<string, mixed>
+     */
+    private function meta(Request $request, string $mode): array
+    {
+        $meta = ['agent_placement' => $mode];
+
+        if ($this->isAdmin($request)) {
+            return $meta;
+        }
+
+        $standing = $request->user() === null ? ['host' => null, 'page' => null] : $this->placement->standing($request->user());
+        $slug = $standing['page']?->slug;
+
+        return $meta + [
+            'can_choose_placement' => $mode === AgentEventPlacement::CHOOSE,
+            'can_create' => $standing['host'] !== null,
+            'page' => $slug === null ? null : ['slug' => $slug, 'path' => '/website/'.$slug],
+        ];
     }
 
     private function isAdmin(Request $request): bool
@@ -433,10 +540,12 @@ class CompanyEventController extends Controller
      *
      * @param  list<int>|null  $taken  the sign-ups of each day, when the caller worked them out for a list
      */
-    private function present(CompanyEvent $e, ?array $taken = null): array
+    private function present(CompanyEvent $e, ?array $taken = null, ?string $mode = null): array
     {
         $tz = $e->timezone ?: 'Asia/Manila';
         $photos = $e->relationLoaded('livePhotos') ? $e->livePhotos : $e->livePhotos()->get();
+        $where = $this->placement->effective($e, $mode);
+        $paths = $this->placement->paths($e, $where);
 
         return [
             'id' => $e->id,
@@ -457,6 +566,18 @@ class CompanyEventController extends Controller
             'photo_count' => $photos->count(),
             'photos' => $photos->map(fn (CompanyEventPhoto $p) => $this->presentPhoto($p))->values(),
             'created_at' => $e->created_at?->toIso8601String(),
+            // Whose it is and where it appears. `placement.value` is what is stored (kept when the site-wide rule locks it);
+            // `on_main` and `on_agent_page` are what is in effect now; `can_change` says the asker may pick (agents choose).
+            'agent' => $e->isAgentEvent() ? ['id' => (int) $e->agent_id, 'name' => AgentEventPlacement::nameOf($e->agent), 'page_slug' => $where['page_slug']] : null,
+            'placement' => [
+                'value' => $where['value'],
+                'on_main' => $where['on_main'],
+                'on_agent_page' => $where['on_agent_page'],
+                'can_change' => $e->isAgentEvent() && $this->placement->mayChoose(),
+                'hidden_reason' => $where['hidden_reason'],
+            ],
+            'public_path' => $paths['public_path'],
+            'agent_page_path' => $paths['agent_page_path'],
         ] + $this->schedule($e, $taken);
     }
 
@@ -468,11 +589,13 @@ class CompanyEventController extends Controller
      *
      * @param  list<int>|null  $taken  the sign-ups of each day, when the caller worked them out for a list
      */
-    private function presentPublic(CompanyEvent $e, ?array $taken = null): array
+    private function presentPublic(CompanyEvent $e, ?array $taken = null, ?string $mode = null): array
     {
         $tz = $e->timezone ?: 'Asia/Manila';
         $photos = $e->relationLoaded('livePhotos') ? $e->livePhotos : $e->livePhotos()->get();
         $schedule = $this->schedule($e, $taken);
+        $where = $this->placement->effective($e, $mode);
+        $paths = $this->placement->paths($e, $where);
 
         return [
             'id' => $e->id,
@@ -492,6 +615,13 @@ class CompanyEventController extends Controller
             'spots_left' => $this->spotsLeft($schedule['days']),
             'is_full' => $schedule['days'] !== [] && collect($schedule['days'])->every(fn (array $day): bool => $day['full']),
             'is_past' => $e->isPast(),
+            // The agent hosting it (never a phone number or an email), where it is shown now, and the address to keep: the events
+            // page's when it is there, else its address under the agent's page. `page_slug` is the agent's page whatever the
+            // placement, so the site's agent address can tell it is theirs.
+            'host' => $e->isAgentEvent() ? ['name' => AgentEventPlacement::nameOf($e->agent), 'avatar' => AgentEventPlacement::avatarOf($e->agent), 'page_slug' => $where['page_slug']] : null,
+            'placement' => ['on_main' => $where['on_main'], 'on_agent_page' => $where['on_agent_page']],
+            'canonical_path' => $paths['public_path'] ?? '/events/'.$e->slug,
+            'agent_page_path' => $paths['agent_page_path'],
         ] + $schedule;
     }
 

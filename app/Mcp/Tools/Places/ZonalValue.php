@@ -4,8 +4,8 @@ namespace App\Mcp\Tools\Places;
 
 use App\Mcp\Apps\ZonalApp;
 use App\Mcp\Support\McpActor;
-use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\RecordLinks;
 use App\Mcp\Tools\FhTool;
 use App\Models\User;
 use App\Services\OpenAI\ZonalCommandService;
@@ -329,7 +329,8 @@ final class ZonalValue extends FhTool
                 'listings' => array_map(fn (array $it): array => [
                     'id' => $it['id'],
                     'name' => $it['name'],
-                    'link' => $it['slug'] !== null ? McpLinks::listing($it['slug']) : null,
+                    // A live listing's public page, unless the last lock would break the address (a number in it).
+                    'link' => RecordLinks::listingPublicPage($it['slug'], true),
                     'kind' => $it['kind'],
                     'barangay' => $it['barangay'],
                     'price' => $it['price'],

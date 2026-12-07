@@ -13,9 +13,9 @@ use App\Services\AiActions\Preview;
 use LogicException;
 
 /**
- * A company event saved hidden at once (EventPreparer::saveHidden): the one kind that is not confirmed, because nobody but
- * the person can see what it made. It is hidden, closed to registrations and theirs; making it public and opening
- * registration is a change they make on the website (or a prepared change they confirm there). The row is kept as
+ * A new company event saved at once (EventPreparer::saveNew): the one kind that is not confirmed, because the public cannot see
+ * what it made. It is not public yet, not taking sign-ups yet, and theirs; making it public and opening sign-ups is a
+ * change they make on the website (or a prepared change they confirm there). The row is kept as
  * done, so it shows on the list of what Claude did and its audit rows say so, and so the limit on how many a person
  * may save in a day is counted from rows, not from a cache.
  */
@@ -37,7 +37,7 @@ final class EventCreateAction implements ActionKind
     {
         $title = $action->record_id === null ? null : CompanyEvent::query()->whereKey($action->record_id)->value('title');
 
-        return 'Event saved hidden: '.($title ?? (string) ($action->payload['title'] ?? 'an event'));
+        return 'Event saved: '.($title ?? (string) ($action->payload['title'] ?? 'an event'));
     }
 
     /** The event's editor on the person's own events page, at its photos: what is left to do is there. */
@@ -58,7 +58,7 @@ final class EventCreateAction implements ActionKind
             $this->title($action),
             ['type' => 'event', 'label' => (string) ($action->payload['title'] ?? 'An event'), 'link' => null],
             [],
-            ['It is hidden from the public site and closed to registrations. Add its photo and publish it on the Events page.'],
+            ['It is not visible to the public yet and is not taking sign-ups yet. Add its photo and make it public on the Events page.'],
             'Open the event',
             'It is saved already: there is nothing to confirm.',
         );
@@ -76,6 +76,6 @@ final class EventCreateAction implements ActionKind
 
     public function execute(McpPendingAction $action, User $person): array
     {
-        throw new LogicException('An event saved hidden is made at once, and is never confirmed.');
+        throw new LogicException('A new event is saved at once, and is never confirmed.');
     }
 }
