@@ -213,6 +213,22 @@ abstract class GuideTool extends ReportTool
             'examples' => ['House and lot for sale in Cebu City, 6M up', '2-bedroom condos for rent in Lahug under 40k a month', 'Lots for sale in Talamban'],
         ];
 
+        // Everyone's: the developments we have units in (find_projects).
+        $sections[] = [
+            'title' => 'Developments',
+            'tools' => ['find_projects'],
+            'covers' => ['the developments (condominiums, subdivisions) we have live units in, by name, place, sale or rent, type, price and bedrooms, most units first, each with its price ranges, unit kinds, photo and page'],
+            'examples' => ['Condos for sale in Cebu City under 5M', 'What developments do we have in Lapu-Lapu?', 'Tell me about Mivesa Garden Residences'],
+        ];
+
+        // Everyone's: what our live listings in a place ask (market_prices).
+        $sections[] = [
+            'title' => 'Market prices',
+            'tools' => ['market_prices'],
+            'covers' => ['what our live listings in a province, city or barangay ask, for one type or all, for sale, for rent or foreclosed: the median, average, range and middle half, in total and per square metre'],
+            'examples' => ['Average price per sqm of condos for sale in Cebu City', 'Is 38M high for a house in Busay, Cebu City?', 'How much is rent for a condo in Makati?'],
+        ];
+
         // Everyone's too: the published magazines and what is in them (magazines).
         $sections[] = [
             'title' => 'Magazines',

@@ -61,7 +61,9 @@ use App\Mcp\Tools\Agent\MyToday;
 use App\Mcp\Tools\Drafts\MyListingDrafts;
 use App\Mcp\Tools\Drafts\SaveListingDraft;
 use App\Mcp\Tools\Content\Magazines;
+use App\Mcp\Tools\Places\AskingPrices;
 use App\Mcp\Tools\Places\FindListings;
+use App\Mcp\Tools\Places\FindProjects;
 use App\Mcp\Tools\Places\ZonalValue;
 use App\Mcp\Tools\TeamLeader\TeamGuide;
 use App\Mcp\Tools\TeamLeader\TeamInbox;
@@ -76,6 +78,8 @@ use App\Mcp\Tools\TeamLeader\TeamToday;
 use App\Mcp\Apps\EventCoverApp;
 use App\Mcp\Apps\ListingsApp;
 use App\Mcp\Apps\MagazinesApp;
+use App\Mcp\Apps\PricesApp;
+use App\Mcp\Apps\ProjectsApp;
 use App\Mcp\Apps\ZonalApp;
 use App\Mcp\Tools\Actions\EventCoverFromApp;
 use App\Mcp\Tools\Actions\EventCoverPhoto;
@@ -130,8 +134,10 @@ use ReflectionClass;
  * own form service (CompanyEventWriter) makes it. They cannot delete an event or see who signed up
  * (Tools/Actions, Services/AiActions/EventPreparer).
  *
- * And three for everyone, with no switch, on what is public: find_listings, our live listings by what is wanted
- * (Tools/Places/FindListings, ListingFinder without a buyer lead); zonal_value, the BIR zonal values from zonalvalue.ph (a
+ * And five for everyone, with no switch, on what is public: find_listings, our live listings by what is wanted
+ * (Tools/Places/FindListings, ListingFinder without a buyer lead); find_projects, the developments we have units in
+ * (Tools/Places/FindProjects, ProjectFinder); market_prices, what our live listings in a place ask (Tools/Places/
+ * AskingPrices, MarketPrices, the figures my_market_prices gives agents behind its switch); zonal_value, the BIR zonal values from zonalvalue.ph (a
  * city, a barangay, a street or building, a size and its taxes, a listing's own, a budget, bargains), the answers
  * ASA-GPT gives (Tools/Places/ZonalValue); and magazines, the published issues and the words on their pages
  * (Tools/Content/Magazines). Both only read.
@@ -183,6 +189,10 @@ class FilipinoHomesServer extends Server
         Magazines::class,
         // Our live public listings by what is wanted, for every role and any AI: no switch (a buyer lead's search stays in my_find_listings).
         FindListings::class,
+        // The developments (the website's Projects) we have live units in, for every role and any AI: no switch.
+        FindProjects::class,
+        // What our live listings in a place ask, for every role and any AI: no switch (my_market_prices, the same figures, stays the agents').
+        AskingPrices::class,
         // Company events for an admin: a new one saved hidden, or a change prepared for the person to confirm; behind the Changes switch (Capability::Actions).
         FhEventPrepare::class,
         // A one-time address for the cover photo of an event that is still hidden, for a photo attached in the chat (Claude's sandbox sends it).
@@ -264,6 +274,8 @@ class FilipinoHomesServer extends Server
         MagazinesApp::class,
         ZonalApp::class,
         ListingsApp::class,
+        ProjectsApp::class,
+        PricesApp::class,
     ];
 
     /** @var list<string>|null */

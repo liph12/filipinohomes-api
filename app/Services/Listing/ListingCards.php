@@ -29,7 +29,7 @@ final class ListingCards
         foreach ($rows as $row) {
             $name = trim(preg_replace('/\s+/u', ' ', $row->first_name.' '.$row->last_name) ?? '');
             $out[(int) $row->id] = [
-                'photo' => self::firstUrl($row->featured_photo),
+                'photo' => self::firstPhoto($row->featured_photo),
                 'agent' => $row->agent_id !== null && $name !== '' ? ['id' => (int) $row->agent_id, 'name' => $name, 'slug' => (Str::slug($name) !== '' ? Str::slug($name).'-' : '').$row->agent_id] : null,
             ];
         }
@@ -37,8 +37,8 @@ final class ListingCards
         return $out;
     }
 
-    /** The first https address of a photo column (a JSON list or one address). */
-    private static function firstUrl(mixed $value): ?string
+    /** The first https address of a photo column (a JSON list or one address), as a card shows it. */
+    public static function firstPhoto(mixed $value): ?string
     {
         if (is_string($value) && str_starts_with(ltrim($value), '[')) {
             $value = json_decode($value, true);
