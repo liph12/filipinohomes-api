@@ -209,8 +209,19 @@ abstract class GuideTool extends ReportTool
         $sections[] = [
             'title' => 'Magazines',
             'tools' => ['magazines'],
-            'covers' => ['the Filipino Homes magazines: by city, year or words, newest first, each with its link', 'which issue and page mentions a project, a developer or a place', 'an issue\'s pages with how each begins, and the words of a page to read or sum up'],
-            'examples' => ['What magazines do we have?', 'Do we have a magazine about Cebu?', 'Which issue talks about Costa Mira?', 'Send me the link to the September 2026 issue'],
+            'covers' => array_merge(
+                ['the Filipino Homes magazines: by city, year or words, newest first, each with its link', 'which issue and page mentions a project, a developer or a place', 'an issue\'s pages with how each begins, and the words of a page to read or sum up'],
+                [match ($role) {
+                    McpRole::Admin => 'the pages that feature an agent, any agent or by name, to share',
+                    McpRole::TeamLeader => 'the pages that feature you or your members, to share',
+                    McpRole::Agent => 'the pages that feature you, to share',
+                }, 'our live listings in the developments an issue names'],
+                $role === McpRole::Admin ? ['what needs fixing in the magazines: no city, pictures only, one PDF in two issues'] : [],
+            ),
+            'examples' => array_merge(
+                ['Was I featured in a magazine?', 'Which issue talks about Costa Mira?', 'Show our listings in the developments the September issue names', 'Send me the link to the September 2026 issue'],
+                $role === McpRole::Admin ? ['Check the magazines for problems'] : [],
+            ),
         ];
 
         $splits = array_map(fn (string $dim): string => BreakdownService::DIMENSIONS[$dim]['label'] ?? $dim, $policy->dimensions());

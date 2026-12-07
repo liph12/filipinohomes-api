@@ -38,6 +38,9 @@
             .page span { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
             .words { color: var(--muted); font-size: 12.5px; white-space: pre-wrap; }
             .empty { color: var(--muted); }
+            .phead { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin: 6px 0 6px; }
+            .phead .title { font-size: 14px; }
+            .phead .more { margin: 0 0 0 auto; }
             button.more { font: inherit; font-weight: 700; font-size: 12.5px; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; background: none; color: var(--accent); margin: -6px 0 14px; }
         </style>
         <script type="module">
@@ -167,6 +170,124 @@
             root().append(pages);
         }
 
+        function pageRow(thumb, title, line, snippet, label, link) {
+            const row = el('div', 'hit');
+            row.append(cover(thumb, title, 'thumb'));
+            const body = el('div', 'body');
+            body.append(el('div', 'title', title), el('div', 'meta', line));
+            if (snippet) body.append(el('div', 'snippet', snippet));
+            row.append(body);
+            if (link) {
+                const button = el('button', 'open', label);
+                button.type = 'button';
+                button.addEventListener('click', () => open(link));
+                row.append(button);
+            }
+            return row;
+        }
+
+        function peso(n) {
+            return n === null || n === undefined ? '' : '₱' + Number(n).toLocaleString('en-PH', { maximumFractionDigits: 0 });
+        }
+
+        // The developments the pages name, and our live listings in each.
+        function drawProjects(projects) {
+            if (!projects?.length) return;
+            const box = root();
+            box.append(el('h2', '', 'Our listings in these developments'));
+            for (const p of projects) {
+                const head = el('div', 'phead');
+                head.append(el('div', 'title', p.project), el('div', 'meta', [p.where, p.listings_total ? p.listings_total + ' live listing' + (p.listings_total === 1 ? '' : 's') : 'no live listing yet'].filter(Boolean).join(' · ')));
+                if (p.link) {
+                    const all = el('button', 'more', 'See the development');
+                    all.type = 'button';
+                    all.addEventListener('click', () => open(p.link));
+                    head.append(all);
+                }
+                box.append(head);
+                const list = el('div', 'hits');
+                for (const l of p.listings || []) {
+                    list.append(pageRow(l.photo, l.title?.text || 'Listing', [peso(l.price), l.category].filter(Boolean).join(' · '), '', 'Open', l.link));
+                }
+                box.append(list);
+            }
+        }
+
+        // "Was I in a magazine?": each agent with the pages that name them.
+        function drawFeatured(data) {
+            const box = root();
+            const agents = data.featured || [];
+            if (!agents.length) {
+                box.append(el('p', 'empty', (data.notes || [])[0] || 'Not named in the magazines yet.'));
+                return;
+            }
+            box.append(el('h2', '', 'Featured in the magazines'));
+            for (const a of agents) {
+                const head = el('div', 'phead');
+                const total = a.pages_total ?? a.pages.length;
+                head.append(el('div', 'title', a.name), el('div', 'meta', total + ' page' + (total === 1 ? '' : 's')));
+                const profile = el('button', 'more', 'Profile');
+                profile.type = 'button';
+                profile.addEventListener('click', () => open(a.profile));
+                head.append(profile);
+                box.append(head);
+                const list = el('div', 'hits');
+                a.pages.forEach((f, i) => {
+                    const row = pageRow(f.cover, f.title, 'Page ' + f.page + (f.kind === 'mention' ? ' · named in a list' : ' · featured'), f.snippet, 'Open page ' + f.page, f.link);
+                    // Two pages each at first, so a list of agents stays short.
+                    if (agents.length > 1 && i >= 2) row.hidden = true;
+                    list.append(row);
+                });
+                box.append(list);
+                const hiddenRows = list.querySelectorAll('.hit[hidden]').length;
+                if (hiddenRows) {
+                    const more = el('button', 'more', 'Show ' + hiddenRows + ' more');
+                    more.type = 'button';
+                    more.addEventListener('click', () => { list.querySelectorAll('.hit[hidden]').forEach((r) => { r.hidden = false; }); more.remove(); app?.autoResize?.(); });
+                    box.append(more);
+                }
+            }
+        }
+
+        // The admins' check: what needs fixing, each issue a way to it.
+        function drawHealth(data) {
+            const h = data.health;
+            const box = root();
+            const sections = [
+                ['No city', h.no_city, 'The website\'s “Filter by city” cannot find these.'],
+                ['Pictures only', h.pictures_only, 'Hardly any words, so searches will not find what is inside.'],
+                ['Not read yet', h.not_read, 'Their words are read within the hour.'],
+                ['Could not be read', h.could_not_be_read, ''],
+                ['No year', h.no_year, ''],
+                ['No cover', h.no_cover, ''],
+                ['No PDF', h.no_pdf, ''],
+            ];
+            let problems = 0;
+            for (const group of h.same_words || []) {
+                problems++;
+                box.append(el('h2', '', 'Same PDF in ' + group.length + ' issues'), el('p', 'meta', 'One of them probably has the wrong PDF.'));
+                const list = el('div', 'hits');
+                for (const m of group) list.append(pageRow(m.cover, m.title, '#' + m.id, '', 'Open', m.link));
+                box.append(list);
+            }
+            for (const [label, items, why] of sections) {
+                if (!items?.length) continue;
+                problems++;
+                box.append(el('h2', '', label + ' (' + items.length + ')'));
+                if (why) box.append(el('p', 'meta', why));
+                const list = el('div', 'hits');
+                for (const m of items) list.append(pageRow(m.cover, m.title, m.error ? m.error : '#' + m.id, '', 'Open', m.link));
+                box.append(list);
+            }
+            if (!problems) box.append(el('p', 'empty', 'All ' + h.issues + ' issues look fine.'));
+            if (data.dashboard) {
+                const fix = el('button', 'open', 'Open the Magazines page');
+                fix.type = 'button';
+                fix.addEventListener('click', () => open(data.dashboard));
+                box.append(fix);
+            }
+        }
+
         function draw(result) {
             const text = result?.content?.find?.((c) => c.type === 'text')?.text;
             if (!text) return;
@@ -177,7 +298,11 @@
             }
             let data;
             try { data = JSON.parse(text); } catch (e) { return; }
-            if (data.magazine) drawIssue(data); else drawList(data);
+            if (data.health) drawHealth(data);
+            else if (data.featured) drawFeatured(data);
+            else if (data.magazine) drawIssue(data);
+            else drawList(data);
+            drawProjects(data.projects);
             app?.autoResize?.();
         }
 

@@ -3,9 +3,12 @@
 namespace App\Mcp\Tools\Content;
 
 use App\Mcp\Apps\MagazinesApp;
+use App\Mcp\Support\ClientText;
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
+use App\Mcp\Support\McpTeams;
+use App\Mcp\Support\Refusal;
 use App\Mcp\Tools\FhTool;
 use App\Models\User;
 use App\Services\Magazines\MagazineLibrary;
@@ -25,11 +28,14 @@ use Laravel\Mcp\Server\Attributes\Title;
  */
 #[Name('magazines')]
 #[Title('Filipino Homes magazines')]
-#[Description('The Filipino Homes real estate and tourism magazines published on the website: list them (newest first), by city or province and year, or find the ones whose title, description, city or pages mention some words ("Costa Mira", "tuna", "Ayala Land"), with the pages that do, a snippet of each, and the link that opens the reader at that page. magazine_id gives one issue with its pages and how each begins (its contents); with page, that page\'s words, to read or sum up an article. Every issue and page has its link on filipinohomes.com, to share. Read-only.')]
+#[Description('The Filipino Homes real estate and tourism magazines published on the website: list them (newest first), by city or province and year, or find the ones whose title, description, city or pages mention some words ("Costa Mira", "tuna", "Ayala Land"), with the pages that do, a snippet of each, and the link that opens the reader at that page. magazine_id gives one issue with its pages and how each begins (its contents); with page, that page\'s words, to read or sum up an article. featured: the pages that name the person (an agent; a team leader also their members; an admin any agent, by name with text), to share. listings, with magazine_id or text: the developments those pages name and our live listings in them. health (admins): what needs fixing in the magazines. Every issue and page has its link on filipinohomes.com, to share. Read-only.')]
 #[RendersApp(MagazinesApp::class)]
 final class Magazines extends FhTool
 {
     private const LIMIT = 10;
+
+    /** The pages listed for each featured agent (the rest are counted: pages_total). */
+    private const FEATURE_PAGES = 5;
 
     private const LIMIT_MAX = 50;
 
@@ -50,6 +56,10 @@ final class Magazines extends FhTool
             'year' => $schema->integer()->min(2000)->max(2100)->description('Only the issues of this year.'),
             'magazine_id' => $schema->integer()->min(1)->description('One issue: its details and its pages with how each begins.'),
             'page' => $schema->integer()->min(1)->max(2000)->description('With magazine_id: the words on this page of the issue (its PDF page).'),
+            'featured' => $schema->boolean()->description('The magazine pages that name you (an agent), you and your members (a team leader), or any agent (an admin; give text to look for one by name), each with its link and a snippet, for "Was I in a magazine?". To share, write the person a short post with the page link.'),
+            'mine' => $schema->boolean()->description('With featured: only the pages that name you, the person asking (your agent profile, or your account\'s own name). Use it for "Was I featured?", an admin\'s too; without it an admin gets every agent and a team leader their members as well.'),
+            'listings' => $schema->boolean()->description('With magazine_id (an issue) or text (the pages that mention it): the developments those pages name, and how many live listings we have in each with the newest few, each with its link.'),
+            'health' => $schema->boolean()->description('Admins only: what needs fixing in the magazines (no city, year, cover or PDF; not read; pictures only; one PDF used for two issues).'),
             'limit' => $schema->integer()->min(1)->max(self::LIMIT_MAX)->default(self::LIMIT)->description('How many issues, newest first (default '.self::LIMIT.').'),
         ];
     }
@@ -62,6 +72,10 @@ final class Magazines extends FhTool
             'year' => ['nullable', 'integer', 'min:2000', 'max:2100'],
             'magazine_id' => ['nullable', 'integer', 'min:1'],
             'page' => ['nullable', 'integer', 'min:1', 'max:2000'],
+            'featured' => ['nullable', 'boolean'],
+            'mine' => ['nullable', 'boolean'],
+            'listings' => ['nullable', 'boolean'],
+            'health' => ['nullable', 'boolean'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:'.self::LIMIT_MAX],
         ];
     }
@@ -69,6 +83,33 @@ final class Magazines extends FhTool
     protected function answer(array $input, McpActor $actor): array
     {
         $library = app(MagazineLibrary::class);
+
+        if ((bool) ($input['health'] ?? false)) {
+            if ($actor->role !== McpRole::Admin) {
+                throw new Refusal('The magazine check is for admins.');
+            }
+
+            return $this->health($library);
+        }
+        if ((bool) ($input['featured'] ?? false)) {
+            return $this->featured($library, $actor, $input['text'] ?? null, (int) ($input['limit'] ?? self::LIMIT), (bool) ($input['mine'] ?? false));
+        }
+        if ((bool) ($input['listings'] ?? false)) {
+            if (! isset($input['magazine_id']) && ! isset($input['text'])) {
+                throw new InvalidArgumentException('Listings need an issue (magazine_id) or words (text) whose pages name the developments.');
+            }
+            $answer = isset($input['magazine_id'])
+                ? $this->issue($library, (int) $input['magazine_id'], null)
+                : $this->answer(['text' => $input['text']] + array_intersect_key($input, ['city' => 1, 'year' => 1, 'limit' => 1]), $actor);
+            $projects = $library->projectListings(isset($input['magazine_id']) ? ['magazine_id' => (int) $input['magazine_id']] : ['text' => (string) $input['text']]);
+
+            return $answer + [
+                'projects' => array_map(fn (array $p) => self::project($p), $projects),
+                'projects_note' => $projects === []
+                    ? 'These pages name none of the developments we list.'
+                    : 'The developments these pages name, with where each is, how many live listings we have in each and the newest few. A page can name a namesake elsewhere: check that the development\'s place fits the article. A listing\'s title is what its agent wrote.',
+            ];
+        }
 
         if (isset($input['magazine_id'])) {
             return $this->issue($library, (int) $input['magazine_id'], isset($input['page']) ? (int) $input['page'] : null);
@@ -139,6 +180,102 @@ final class Magazines extends FhTool
             'magazine' => self::issueRow($m),
             'contents' => array_map(fn (array $c) => $c + ['link' => McpLinks::magazine($m['slug'], $c['page'])], $issue['contents']),
             'notes' => $issue['contents'] === [] ? ['The words of this issue are not read yet, so its pages cannot be listed.'] : ['Each page with how it begins; ask with page for its words.'],
+        ];
+    }
+
+    /** @return array<string, mixed> the pages that name the person, or their members, or any agent (an admin) */
+    private function featured(MagazineLibrary $library, McpActor $actor, ?string $name, int $limit, bool $mine): array
+    {
+        // Whose: an admin anyone's; a team leader their own and their members'; an agent their own.
+        $ids = null;
+        if ($actor->role !== McpRole::Admin) {
+            $ids = $actor->agentId !== null ? [$actor->agentId] : [];
+            if ($actor->role === McpRole::TeamLeader) {
+                foreach ($actor->teamIds as $team) {
+                    $ids = [...$ids, ...McpTeams::members($team)];
+                }
+            }
+            $ids = array_values(array_unique($ids));
+        }
+        // "Was I featured?": the asker alone, by their agent profile or their account's name (an admin's too).
+        $found = $mine ? $library->featuresOf($actor->user->id) : $library->features($ids, $actor->role === McpRole::Admin ? $name : null, $limit);
+
+        return [
+            'featured' => array_map(fn (array $a) => [
+                'agent_id' => $a['agent_id'],
+                'name' => $a['name'],
+                'yours' => $mine || ($a['agent_id'] !== null && $a['agent_id'] === $actor->agentId),
+                'profile' => $a['slug'] !== null ? McpLinks::agent($a['slug']) : null,
+                'pages_total' => count($a['features']),
+                'pages' => array_map(fn (array $f) => [
+                    'magazine_id' => $f['magazine_id'],
+                    'title' => $f['issue']['title'] ?? null,
+                    'cover' => $f['issue']['cover'] ?? null,
+                    'page' => $f['page'],
+                    'kind' => $f['kind'],
+                    'snippet' => $f['snippet'],
+                    'link' => McpLinks::magazine($f['issue']['slug'] ?? (string) $f['magazine_id'], $f['page']),
+                ], array_slice($a['features'], 0, self::FEATURE_PAGES)),
+            ], $found),
+            'notes' => array_values(array_filter([
+                $found === [] ? match (true) {
+                    $mine => 'You are not named in the magazines yet.',
+                    $actor->role === McpRole::Admin => 'No agent is named in the magazines'.($name !== null ? ' by that name' : '').'.',
+                    $actor->role === McpRole::TeamLeader => 'Neither you nor your members are named in the magazines yet.',
+                    default => 'You are not named in the magazines yet.',
+                } : null,
+                'kind: "feature" is a page about them (named twice or more, or a Real Estate Superstar page), "mention" their name once, as in a list. Features come first.',
+                'Found by name (first name, last name), so a namesake would count too: check the page before sharing.',
+                $found !== [] ? 'To share a feature, write a short post for Facebook or Messenger with the page link.' : null,
+            ])),
+        ];
+    }
+
+    /** @return array<string, mixed> what needs fixing in the magazines, each issue with its link and the dashboard's */
+    private function health(MagazineLibrary $library): array
+    {
+        $h = $library->health();
+        $rows = $h['rows'];
+        $issue = fn (int $id) => ['id' => $id, 'title' => $rows[$id]['title'] ?? (string) $id, 'cover' => $rows[$id]['cover'] ?? null, 'link' => McpLinks::magazine($rows[$id]['slug'] ?? (string) $id)];
+        $list = fn (array $ids) => array_map($issue, $ids);
+
+        return [
+            'health' => [
+                'issues' => $h['issues'],
+                'no_city' => $list($h['no_city']),
+                'no_year' => $list($h['no_year']),
+                'no_cover' => $list($h['no_cover']),
+                'no_pdf' => $list($h['no_pdf']),
+                'not_read' => $list($h['not_read']),
+                'could_not_be_read' => array_map(fn (array $e) => $issue($e['id']) + ['error' => $e['error']], $h['could_not_be_read']),
+                'pictures_only' => $list($h['pictures_only']),
+                'same_words' => array_map($list, $h['same_words']),
+            ],
+            'dashboard' => McpLinks::adminPage('/admin/company-ecosystem/magazines'),
+            'notes' => [
+                'no_city: the website\'s "Filter by city" cannot find them. pictures_only: hardly any words, so searches will not find what is in them. same_words: the same PDF was uploaded for these issues, so one of them probably has the wrong PDF.',
+                'Fix them on the dashboard\'s Magazines page; a new PDF is read again by itself.',
+            ],
+        ];
+    }
+
+    /** @return array<string, mixed> a development named in the pages, with our live listings in it */
+    private static function project(array $p): array
+    {
+        return [
+            'project' => $p['name'],
+            'where' => $p['where'],
+            'link' => $p['slug'] ? McpLinks::project((string) $p['slug']) : null,
+            'named_on' => $p['pages'],
+            'listings_total' => $p['listings_total'],
+            'listings' => array_map(fn (array $l) => [
+                'id' => $l['id'],
+                'title' => ClientText::fence($l['name'], 160, 'an agent'),
+                'price' => $l['price'],
+                'category' => $l['category'],
+                'photo' => $l['photo'],
+                'link' => McpLinks::listing($l['slug']),
+            ], $p['listings']),
         ];
     }
 

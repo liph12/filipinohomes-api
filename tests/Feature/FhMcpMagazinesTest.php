@@ -61,6 +61,14 @@ final class FhMcpMagazinesTest extends TestCase
             $table->timestamps();
         });
         (require database_path('migrations/2026_12_05_000001_create_magazine_text_tables.php'))->up();
+        // What the agents table has beyond the fixture: a middle name, for matching a name in a magazine.
+        Schema::table('agents', fn (Blueprint $table) => $table->string('middle_name')->nullable());
+        // And what the live-listings query reads (PublicListings): soft deletes on the properties' attributes.
+        foreach (['property_attributes', 'properties'] as $table) {
+            if (! Schema::hasColumn($table, 'deleted_at')) {
+                Schema::table($table, fn (Blueprint $t) => $t->softDeletes());
+            }
+        }
 
         $this->id = $this->seedExecutiveScenario();
         $this->id['admin'] = $this->makeUser(self::ADMIN, ['name' => 'The Boss', 'email' => 'boss@example.com']);
@@ -213,6 +221,132 @@ final class FhMcpMagazinesTest extends TestCase
 
         $this->assertSame([[$id['davao'], 7], [$id['davao'], 9]], array_map(fn (array $p) => [$p['magazine_id'], $p['page']], $pages), '"tunas" counts, "Fortunately" does not.');
         $this->assertSame(1, $pages[1]['mentions']);
+    }
+
+    /** a1 leads team Alpha (a1, a2); a3 is a plain agent; a6 is named like someone else. Returns the issue's id. */
+    private function features(): int
+    {
+        foreach (['a1' => ['Victor', 'V', 'Apa'], 'a2' => ['Cheralyn', null, 'Alimurung'], 'a3' => ['Belinda', null, 'Estonia'], 'a6' => ['Jay Neil', null, 'Roiles']] as $agent => [$first, $middle, $last]) {
+            DB::table('agents')->where('id', $this->id[$agent])->update(['first_name' => $first, 'middle_name' => $middle, 'last_name' => $last]);
+        }
+
+        return $this->magazine('Real Estate Superstars', 'Tagbilaran City', 'Bohol', 2026, [
+            11 => 'REAL ESTATE SUPERSTAR Rising Through Real Estate. Driven by a mother\'s devotion, Belinda Estonia entered real estate. Today Belinda Estonia leads a team in Bohol.',
+            12 => 'Thank you to our agents: Belinda Estonia, Victor V. Apa, Jay Kent Roiles and Cheralyn Alimurung.',
+            16 => 'FEATURED DEVELOPER Costa Mira Panglao by Cebu Landmasters rises near the airport.',
+        ]);
+    }
+
+    public function test_was_i_featured_an_agent_their_own_pages_a_team_leader_their_members_an_admin_anyone(): void
+    {
+        $issue = $this->features();
+
+        $mine = $this->tool('magazines', ['featured' => true], $this->agentKey)['data'];
+        $this->assertSame(['Belinda Estonia'], array_column($mine['featured'], 'name'));
+        $belinda = $mine['featured'][0];
+        $this->assertTrue($belinda['yours']);
+        $this->assertStringEndsWith('/agents/belinda-estonia-'.$this->id['a3'], $belinda['profile']);
+        $this->assertSame([[11, 'feature'], [12, 'mention']], array_map(fn (array $p) => [$p['page'], $p['kind']], $belinda['pages']), 'The page about her first, then her name in a list.');
+        $this->assertStringEndsWith('/magazine/real-estate-superstars?page=11', $belinda['pages'][0]['link']);
+        $this->assertSame('Real Estate Superstars', $belinda['pages'][0]['title']);
+
+        // A team leader: themselves and their members (Victor V. Apa is Victor Apa); not another team's.
+        $leader = $this->tool('magazines', ['featured' => true], $this->keyFor($this->id['u1']))['data'];
+        $this->assertSame(['Cheralyn Alimurung', 'Victor Apa'], array_column($leader['featured'], 'name'));
+
+        // An admin: anyone, the most features first; "Jay Kent Roiles" is not Jay Neil Roiles.
+        $all = $this->tool('magazines', ['featured' => true], $this->adminKey)['data'];
+        $this->assertSame(['Belinda Estonia', 'Cheralyn Alimurung', 'Victor Apa'], array_column($all['featured'], 'name'));
+        $this->assertSame(['Victor Apa'], array_column($this->tool('magazines', ['featured' => true, 'text' => 'victor'], $this->adminKey)['data']['featured'], 'name'));
+
+        $none = $this->tool('magazines', ['featured' => true], $this->keyFor($this->id['u6']))['data'];
+        $this->assertSame([], $none['featured']);
+        $this->assertStringContainsString('You are not named in the magazines yet', $none['notes'][0]);
+        $this->assertGreaterThan(0, $issue);
+    }
+
+    public function test_was_i_featured_for_anyone_an_admin_by_their_agent_profile_or_their_own_name(): void
+    {
+        $this->features();
+        $this->magazine('Publisher', 'Tagbilaran City', 'Bohol', 2025, [
+            1 => 'PUBLISHER\'S MESSAGE Welcome home. Filipino Homes CEO Anthony Leuterio says the market is strong. Anthony Gerard O. Leuterio, Publisher',
+        ]);
+
+        // An admin with no agent profile: their account's own name.
+        DB::table('users')->where('id', $this->id['admin'])->update(['name' => 'Anthony Leuterio']);
+        $mine = $this->tool('magazines', ['featured' => true, 'mine' => true], $this->adminKey)['data']['featured'];
+        $this->assertSame(['Anthony Leuterio'], array_column($mine, 'name'));
+        $this->assertTrue($mine[0]['yours']);
+        $this->assertNull($mine[0]['profile']);
+        $this->assertSame('feature', $mine[0]['pages'][0]['kind'], 'Named twice on the page.');
+
+        // An admin who has an agent profile, an inactive one: that profile's name, middle names and all.
+        $founder = $this->makeUser(self::ADMIN, ['name' => 'AGL']);
+        $agent = DB::table('agents')->insertGetId(['user_id' => $founder, 'first_name' => 'Anthony Gerard', 'last_name' => 'Leuterio', 'status' => 'inactive']);
+        $his = $this->tool('magazines', ['featured' => true, 'mine' => true], $this->keyFor($founder))['data']['featured'];
+        $this->assertSame([$agent], array_column($his, 'agent_id'));
+        $this->assertStringEndsWith('/agents/anthony-gerard-leuterio-'.$agent, $his[0]['profile']);
+
+        // Without mine an admin gets everyone (active agents); with it, an agent gets themselves only.
+        $this->assertNotContains($agent, array_column($this->tool('magazines', ['featured' => true], $this->adminKey)['data']['featured'], 'agent_id'));
+        $this->assertSame(['Victor Apa'], array_column($this->tool('magazines', ['featured' => true, 'mine' => true], $this->keyFor($this->id['u1']))['data']['featured'], 'name'), 'A team leader asking about themselves: not their members.');
+        $this->assertSame('You are not named in the magazines yet.', $this->tool('magazines', ['featured' => true, 'mine' => true], $this->keyFor($this->id['u6']))['data']['notes'][0]);
+    }
+
+    public function test_listings_in_the_developments_an_issue_names(): void
+    {
+        $issue = $this->features();
+        $province = DB::table('provinces')->insertGetId(['name' => 'Bohol Province']);
+        $city = DB::table('cities')->insertGetId(['name' => 'Panglao', 'province_id' => $province]);
+        $costa = DB::table('projects')->insertGetId(['name' => 'Costa Mira Panglao', 'slug' => 'costa-mira-panglao', 'city_id' => $city, 'prov_id' => $province]);
+        $grand = DB::table('projects')->insertGetId(['name' => 'Grand Residences', 'slug' => 'grand-residences']);
+        $live = $this->makeListing($this->id['a1'], ['project' => $costa, 'name' => 'Costa Mira 1BR, sea view', 'price' => 3_500_000]);
+        $this->makeListing($this->id['a1'], ['project' => $costa, 'visibility' => 'private']);
+        $this->makeListing($this->id['a5'], ['project' => $costa]); // an inactive agent's
+        $this->makeListing($this->id['a2'], ['project' => $grand]);
+
+        $d = $this->tool('magazines', ['magazine_id' => $issue, 'listings' => true], $this->agentKey)['data'];
+
+        $this->assertSame('Real Estate Superstars', $d['magazine']['title']);
+        $this->assertCount(1, $d['projects'], 'Grand Residences is named on no page.');
+        $p = $d['projects'][0];
+        $this->assertSame(['Costa Mira Panglao', 'Panglao, Bohol Province', 1], [$p['project'], $p['where'], $p['listings_total']], 'The live one only.');
+        $this->assertStringEndsWith('/projects/costa-mira-panglao', $p['link']);
+        $this->assertSame([['magazine_id' => $issue, 'page' => 16]], $p['named_on']);
+        $this->assertSame($live, $p['listings'][0]['id']);
+        $this->assertSame('Costa Mira 1BR, sea view', $p['listings'][0]['title']['text'], 'Boxed: an agent wrote it.');
+        $this->assertSame(3500000, $p['listings'][0]['price']);
+
+        $byWords = $this->tool('magazines', ['text' => 'Costa Mira', 'listings' => true], $this->agentKey)['data'];
+        $this->assertSame(['Costa Mira Panglao'], array_column($byWords['projects'], 'project'));
+        $this->assertTrue($this->tool('magazines', ['listings' => true], $this->agentKey)['is_error']);
+    }
+
+    public function test_the_magazine_check_is_for_admins(): void
+    {
+        $id = $this->issues();
+        DB::table('magazine_texts')->update(['chars' => 9000]);
+        DB::table('magazine_texts')->where('magazine_id', $id['davao'])->update(['chars' => 120]);
+        $copy = Magazine::query()->create(['title' => 'Bohol Again', 'publish_year' => 2026, 'cover_photo' => ['https://cdn.test/again.webp'], 'pdf_file' => ['https://cdn.test/again.pdf']])->id;
+        foreach (DB::table('magazine_pages')->where('magazine_id', $id['bohol'])->get(['page', 'text']) as $p) {
+            DB::table('magazine_pages')->insert(['magazine_id' => $copy, 'page' => $p->page, 'text' => $p->text]);
+        }
+        DB::table('magazine_texts')->insert(['magazine_id' => $copy, 'pdf_url' => 'https://cdn.test/again.pdf', 'pages' => 3, 'chars' => 9000, 'read_at' => now()]);
+
+        $d = $this->tool('magazines', ['health' => true], $this->adminKey)['data'];
+
+        $h = $d['health'];
+        $this->assertSame(4, $h['issues']);
+        $this->assertSame([$copy], array_column($h['no_city'], 'id'));
+        $this->assertSame([[$id['bohol'], $copy]], array_map(fn (array $g) => array_column($g, 'id'), $h['same_words']), 'One PDF for two issues.');
+        $this->assertSame([$id['davao']], array_column($h['pictures_only'], 'id'));
+        $this->assertSame([$id['gensan']], array_column($h['not_read'], 'id'));
+        $this->assertStringEndsWith('/admin/company-ecosystem/magazines', $d['dashboard']);
+
+        $agent = $this->tool('magazines', ['health' => true], $this->agentKey);
+        $this->assertTrue($agent['is_error']);
+        $this->assertStringContainsString('for admins', $agent['text']);
+        $this->assertSame('refused', DB::table('mcp_calls')->orderByDesc('id')->value('outcome'));
     }
 
     public function test_calling_it_writes_nothing_but_the_record_of_the_call(): void
