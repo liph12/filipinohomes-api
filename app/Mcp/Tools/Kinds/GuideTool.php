@@ -205,6 +205,14 @@ abstract class GuideTool extends ReportTool
             'examples' => ['What is the zonal value in Lahug, Cebu City?', 'Zonal value of a 300 sqm lot on Gorordo Avenue, Cebu City, selling for 12 million', 'Zonal value at this pin: 10.3304, 123.9066', 'Zonal value of Avida Towers Riala', 'Zonal values vs asking prices in Banilad, Cebu City'],
         ];
 
+        // Everyone's: our live listings by what is wanted (find_listings).
+        $sections[] = [
+            'title' => 'Listings for sale or rent',
+            'tools' => ['find_listings'],
+            'covers' => ['our live listings (public, active agent, not sold or rented) by place, type, sale or rent, price range, bedrooms and development, newest first, each with its link to forward'],
+            'examples' => ['House and lot for sale in Cebu City, 6M up', '2-bedroom condos for rent in Lahug under 40k a month', 'Lots for sale in Talamban'],
+        ];
+
         // Everyone's too: the published magazines and what is in them (magazines).
         $sections[] = [
             'title' => 'Magazines',

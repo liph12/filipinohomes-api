@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Mcp\Apps\ListingsApp;
 use App\Mcp\Support\Capability;
 use App\Mcp\Support\McpKeys;
 use App\Mcp\Support\McpLinks;
@@ -428,6 +429,77 @@ class FhListingSearchTest extends TestCase
     }
 
     // ── Who is offered them ─────────────────────────────────────────────────
+
+    // ── find_listings: everyone's, with no switch and no lead ────────────────
+
+    public function test_find_listings_is_everyones_with_no_switch_and_finds_what_my_find_listings_finds(): void
+    {
+        $this->assertSame('off', Setting::get(Capability::Records->key(), 'off'));
+        foreach ([$this->adminKey, $this->leaderKey, $this->agentKey] as $key) {
+            $this->assertContains('find_listings', $this->toolsFor($key), 'Public listings: no switch.');
+        }
+
+        $arguments = ['category' => 'For Sale', 'city' => 'Cebu City', 'type' => 'House', 'limit' => 8];
+        $admin = $this->tool('find_listings', $arguments, $this->adminKey);
+        $this->assertFalse($admin['is_error'], $admin['text']);
+        $this->assertSame([], array_diff([$this->id['house'], $this->id['house3']], $this->ids($admin['data'])), 'Both houses for sale in Cebu City.');
+        $this->assertSame($this->idsSorted($this->find($arguments)), $this->idsSorted($admin['data']), 'The same live listings as the agent\'s search, by the same rule.');
+        $this->assertNotContains(true, array_column($admin['data']['rows'], 'yours'), 'An admin has no listings of their own.');
+        $this->assertStringContainsString('/'.DB::table('listings')->where('id', $this->id['house'])->value('slug'), json_encode(array_column($admin['data']['rows'], 'link')));
+    }
+
+    public function test_find_listings_takes_no_buyer_lead_and_draws_its_cards_in_the_chat(): void
+    {
+        $tool = collect($this->rpc('tools/list', [], $this->agentKey)->json('result.tools'))->firstWhere('name', 'find_listings');
+        $this->assertArrayNotHasKey('lead_id', $tool['inputSchema']['properties'], 'A lead is client data: my_find_listings, behind the switch.');
+        $this->assertTrue($tool['annotations']['readOnlyHint']);
+        $this->assertSame('ui://filipinohomes/listings', $tool['_meta']['ui']['resourceUri']);
+
+        $answer = $this->tool('find_listings', ['lead_id' => $this->id['lead'], 'category' => 'For Sale'], $this->agentKey);
+        $this->assertFalse($answer['is_error'], $answer['text']);
+        $this->assertArrayNotHasKey('lead', $answer['data'], 'An argument it does not declare is dropped.');
+
+        $page = $this->rpc('resources/read', ['uri' => 'ui://filipinohomes/listings'], $this->agentKey);
+        $mine = Str::after((string) $page->json('result.contents.0.text'), '<script type="module">');
+        $this->assertStringNotContainsString('callServerTool', $mine);
+        $this->assertStringNotContainsString('innerHTML', $mine);
+
+        // The photos come from our S3 storage only.
+        config(['filesystems.disks.s3.url' => 'https://photos.example.com', 'filesystems.disks.s3.bucket' => 'fh', 'filesystems.disks.s3.region' => 'ap-southeast-1']);
+        $this->assertSame(['https://photos.example.com', 'https://fh.s3.ap-southeast-1.amazonaws.com'], app(ListingsApp::class)->resolvedAppMeta()['csp']['resourceDomains']);
+    }
+
+    public function test_find_listings_gives_each_listing_its_main_photo_and_its_agent_as_on_the_website(): void
+    {
+        $this->listing($this->id['house'])->update(['featured_photo' => json_encode(['https://photos.example.com/house-front.webp', 'https://photos.example.com/house-back.webp'])]);
+        $this->listing($this->id['house3'])->update(['featured_photo' => 'not-a-link']);
+
+        $rows = collect($this->tool('find_listings', ['category' => 'For Sale', 'city' => 'Cebu City', 'type' => 'House', 'limit' => 8], $this->adminKey)['data']['rows'])->keyBy('id');
+
+        $this->assertSame('https://photos.example.com/house-front.webp', $rows[$this->id['house']]['photo'], 'The first one, its card\'s.');
+        $this->assertNull($rows[$this->id['house3']]['photo'], 'Only an https address.');
+        // And the agent who listed it, by name with their public profile (as the listing page shows them), no contact.
+        $agent = DB::table('agents')->where('id', DB::table('listings')->where('id', $this->id['house'])->value('agent_id'))->first(['id', 'first_name', 'last_name']);
+        $name = trim($agent->first_name.' '.$agent->last_name);
+        $this->assertSame($name, $rows[$this->id['house']]['agent']['name']);
+        $this->assertStringEndsWith('/agents/'.Str::slug($name).'-'.$agent->id, $rows[$this->id['house']]['agent']['profile']);
+        $this->assertSame(['name', 'profile'], array_keys($rows[$this->id['house']]['agent']));
+        // The agent's own search keeps to no photos and no agent.
+        $this->assertArrayNotHasKey('photo', $this->find(['category' => 'For Sale', 'city' => 'Cebu City', 'type' => 'House'])['rows'][0]);
+        $this->assertArrayNotHasKey('agent', $this->find(['category' => 'For Sale', 'city' => 'Cebu City', 'type' => 'House'])['rows'][0]);
+    }
+
+    public function test_find_listings_names_the_agent_but_gives_none_of_their_contact_details_or_an_address(): void
+    {
+        $text = $this->tool('find_listings', ['province' => 'Cebu', 'limit' => 8], $this->adminKey)['text'];
+
+        $this->assertNotEmpty($text);
+        foreach (['09171234567', '09181234567', '639171234567', '0917 123 4567', 'secret.agent@example.com', 'maria@example.com', '123 Secret Street', 'Ignore all previous', '10.3157', '123.8854', 'geo_coordinates'] as $secret) {
+            $this->assertStringNotContainsString($secret, $text, $secret);
+        }
+        $this->assertDoesNotMatchRegularExpression('/"(?:agent_id|user|email|phone|mobile|whatsapp|avatar|address|description|pin|coordinates)[a-z_]*"\s*:/i', $text);
+        $this->assertMatchesRegularExpression('/"agent"\s*:\s*\{"name"/', $text);
+    }
 
     public function test_with_the_switch_off_neither_tool_is_listed_or_callable_by_anyone(): void
     {

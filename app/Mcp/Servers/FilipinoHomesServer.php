@@ -61,6 +61,7 @@ use App\Mcp\Tools\Agent\MyToday;
 use App\Mcp\Tools\Drafts\MyListingDrafts;
 use App\Mcp\Tools\Drafts\SaveListingDraft;
 use App\Mcp\Tools\Content\Magazines;
+use App\Mcp\Tools\Places\FindListings;
 use App\Mcp\Tools\Places\ZonalValue;
 use App\Mcp\Tools\TeamLeader\TeamGuide;
 use App\Mcp\Tools\TeamLeader\TeamInbox;
@@ -73,6 +74,7 @@ use App\Mcp\Tools\TeamLeader\TeamMetricsCatalog;
 use App\Mcp\Tools\TeamLeader\TeamRoster;
 use App\Mcp\Tools\TeamLeader\TeamToday;
 use App\Mcp\Apps\EventCoverApp;
+use App\Mcp\Apps\ListingsApp;
 use App\Mcp\Apps\MagazinesApp;
 use App\Mcp\Apps\ZonalApp;
 use App\Mcp\Tools\Actions\EventCoverFromApp;
@@ -128,7 +130,8 @@ use ReflectionClass;
  * own form service (CompanyEventWriter) makes it. They cannot delete an event or see who signed up
  * (Tools/Actions, Services/AiActions/EventPreparer).
  *
- * And two for everyone, with no switch, on what is public: zonal_value, the BIR zonal values from zonalvalue.ph (a
+ * And three for everyone, with no switch, on what is public: find_listings, our live listings by what is wanted
+ * (Tools/Places/FindListings, ListingFinder without a buyer lead); zonal_value, the BIR zonal values from zonalvalue.ph (a
  * city, a barangay, a street or building, a size and its taxes, a listing's own, a budget, bargains), the answers
  * ASA-GPT gives (Tools/Places/ZonalValue); and magazines, the published issues and the words on their pages
  * (Tools/Content/Magazines). Both only read.
@@ -178,6 +181,8 @@ class FilipinoHomesServer extends Server
         ZonalValue::class,
         // The published magazines and the words on their pages, for every role and any AI: no switch.
         Magazines::class,
+        // Our live public listings by what is wanted, for every role and any AI: no switch (a buyer lead's search stays in my_find_listings).
+        FindListings::class,
         // Company events for an admin: a new one saved hidden, or a change prepared for the person to confirm; behind the Changes switch (Capability::Actions).
         FhEventPrepare::class,
         // A one-time address for the cover photo of an event that is still hidden, for a photo attached in the chat (Claude's sandbox sends it).
@@ -258,6 +263,7 @@ class FilipinoHomesServer extends Server
         EventCoverApp::class,
         MagazinesApp::class,
         ZonalApp::class,
+        ListingsApp::class,
     ];
 
     /** @var list<string>|null */

@@ -56,9 +56,9 @@ class FhMcpTest extends TestCase
 
     private const ENDPOINT = '/mcp/filipinohomes';
 
-    private const ADMIN_TOOLS = ['fh_ai_visibility', 'fh_clients', 'fh_events', 'fh_guide', 'fh_lookup', 'fh_metric', 'fh_metric_breakdown', 'fh_metric_records', 'fh_metrics_catalog', 'fh_traffic', 'magazines', 'zonal_value'];
+    private const ADMIN_TOOLS = ['fh_ai_visibility', 'fh_clients', 'fh_events', 'fh_guide', 'fh_lookup', 'fh_metric', 'fh_metric_breakdown', 'fh_metric_records', 'fh_metrics_catalog', 'fh_traffic', 'find_listings', 'magazines', 'zonal_value'];
 
-    private const AGENT_TOOLS = ['magazines', 'my_events', 'my_guide', 'my_lookup', 'my_metric', 'my_metric_breakdown', 'my_metric_records', 'my_metrics_catalog', 'zonal_value'];
+    private const AGENT_TOOLS = ['find_listings', 'magazines', 'my_events', 'my_guide', 'my_lookup', 'my_metric', 'my_metric_breakdown', 'my_metric_records', 'my_metrics_catalog', 'zonal_value'];
 
     private const TEAM_TOOLS = ['team_guide', 'team_metric', 'team_metric_breakdown', 'team_metric_records', 'team_metrics_catalog', 'team_roster'];
 
@@ -398,7 +398,7 @@ class FhMcpTest extends TestCase
             ->assertOk()
             ->assertJsonPath('result.serverInfo.name', 'Filipino Homes');
 
-        // It can see what exists (all twenty-four read-only ones, zonal_value and magazines once; the tools that prepare changes are off), to add the connector...
+        // It can see what exists (all twenty-five read-only ones, zonal_value, magazines and find_listings once; the tools that prepare changes are off), to add the connector...
         $everything = array_values(array_unique([...self::ADMIN_TOOLS, ...self::AGENT_TOOLS, ...self::TEAM_TOOLS]));
         sort($everything);
         $this->assertSame($everything, collect($this->rpc('tools/list')->assertOk()->json('result.tools'))->pluck('name')->sort()->values()->all());
@@ -759,6 +759,7 @@ class FhMcpTest extends TestCase
                 'Your events' => ['my_events'],
                 'BIR zonal values' => ['zonal_value'],
                 'Magazines' => ['magazines'],
+                'Listings for sale or rent' => ['find_listings'],
                 default => ['my_metric', 'my_metric_breakdown', 'my_metric_records'],
             }, $section['tools']);
         }
@@ -1062,7 +1063,7 @@ class FhMcpTest extends TestCase
     {
         $tools = (new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'];
 
-        $this->assertCount(61, $tools);
+        $this->assertCount(62, $tools);
 
         foreach ($tools as $class) {
             $this->assertTrue(is_subclass_of($class, McpTool::class), "{$class} does not run through McpTool, so it would skip the checks every tool gets");
