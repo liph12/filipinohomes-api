@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools\Places;
 
+use App\Mcp\Apps\ZonalApp;
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
@@ -15,6 +16,7 @@ use Illuminate\Validation\Rule;
 use InvalidArgumentException;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
+use Laravel\Mcp\Server\Attributes\RendersApp;
 use Laravel\Mcp\Server\Attributes\Title;
 use RuntimeException;
 
@@ -31,6 +33,7 @@ use RuntimeException;
 #[Name('zonal_value')]
 #[Title('BIR zonal value')]
 #[Description('The BIR zonal value (the government\'s value per square metre for tax purposes, from zonalvalue.ph) of a place in the Philippines: a city or municipality (every barangay, highest first), a barangay (its street, subdivision and condominium records by land class), or a street, subdivision or condominium building (searched across its city). Give area_sqm for the zonal value of a lot or unit of that size. transfer_by works out the taxes on the higher of price (or the value given) and the zonal value: "sale" for who pays what (seller: capital gains tax 6%; buyer: documentary stamp tax 1.5%, transfer tax up to 0.75% in a city or 0.5% in a province\'s town, registration and notarial fees), "inheritance" for the estate tax, "donation" for the donor\'s tax; without a place it works on the price alone. budget with area_sqm, or max_per_sqm, finds where in a city (or barangay) the zonal value fits. bargains lists Filipino Homes listings for sale priced closest to the zonal value. listing_id gives a listing\'s own zonal value. A province alone lists its cities. To compare places, call it once for each. Read-only.')]
+#[RendersApp(ZonalApp::class)]
 final class ZonalValue extends FhTool
 {
     /** The land classes a caller may narrow to (ZonalCommandService::rowIs() reads them). */
@@ -66,6 +69,9 @@ final class ZonalValue extends FhTool
             'land_class' => $schema->string()->enum(self::CLASSES)->description('Only this land class. A lot or a house and lot is residential (the house itself is not in the zonal value), a condo unit is residential condominium, an office unit commercial condominium. Leave out for every class.'),
             'area_sqm' => $schema->number()->min(1)->max(10000000)->description('The lot area (land, a house and lot) or the floor area (a condo or office unit) in square metres, for the zonal value of that size.'),
             'price' => $schema->number()->min(1)->max(100000000000)->description('A selling price in pesos, for the sale taxes and how it compares with the zonal value.'),
+            'latitude' => $schema->number()->min(4)->max(22)->description('A point\'s latitude, with longitude, for the zonal value where it is (a pin, or the numbers in a Google Maps link: ".../@10.3304,123.9066,..." or "?q=10.3304,123.9066"). A short maps.app.goo.gl link has none in it: ask for the coordinates or the long link.'),
+            'longitude' => $schema->number()->min(116)->max(127)->description('The point\'s longitude, with latitude.'),
+            'listing' => $schema->string()->min(3)->max(300)->description('A Filipino Homes listing by its link on the website ("https://filipinohomes.com/japanese-inspired-2-storey-homes-design") or the last part of it, for its own zonal value, as listing_id does.'),
             'listing_id' => $schema->integer()->min(1)->description('A Filipino Homes listing\'s id, for the zonal value of the listing itself: its place, land class, area and asking price are the listing\'s. The other arguments are then not used.'),
             'asking_prices' => $schema->boolean()->description('Also set what Filipino Homes listings for sale ask per sqm against the zonal value, for a city (its barangays with the most listings). A barangay answer has it whenever there are enough listings.'),
             'transfer_by' => $schema->string()->enum(self::TRANSFERS)->description('The taxes to work out: "sale" (who pays what), "inheritance" (estate tax, for a death from 2018 on) or "donation" (donor\'s tax). With area_sqm, or a price (the value given for an inheritance or a donation).'),
@@ -90,6 +96,9 @@ final class ZonalValue extends FhTool
             'land_class' => ['nullable', 'string', Rule::in(self::CLASSES)],
             'area_sqm' => ['nullable', 'numeric', 'min:1', 'max:10000000'],
             'price' => ['nullable', 'numeric', 'min:1', 'max:100000000000'],
+            'latitude' => ['nullable', 'numeric', 'min:4', 'max:22', 'required_with:longitude'],
+            'longitude' => ['nullable', 'numeric', 'min:116', 'max:127', 'required_with:latitude'],
+            'listing' => ['nullable', 'string', 'min:3', 'max:300'],
             'listing_id' => ['nullable', 'integer', 'min:1'],
             'asking_prices' => ['nullable', 'boolean'],
             'transfer_by' => ['nullable', 'string', Rule::in(self::TRANSFERS)],
@@ -110,6 +119,13 @@ final class ZonalValue extends FhTool
         $zonal = app(ZonalCommandService::class);
         $limit = (int) ($input['records'] ?? self::RECORDS);
 
+        if (isset($input['listing']) && ! isset($input['listing_id'])) {
+            $id = $zonal->listingIdBySlug(self::slugOf((string) $input['listing']));
+            if ($id === null) {
+                throw new InvalidArgumentException('No Filipino Homes listing has that link. Give its whole link from the website, or its id.');
+            }
+            $input['listing_id'] = $id;
+        }
         if (isset($input['listing_id'])) {
             return $this->listing($zonal, (int) $input['listing_id'], $limit);
         }
@@ -141,6 +157,23 @@ final class ZonalValue extends FhTool
             'conjugal' => (bool) ($input['conjugal'] ?? false),
             'family_home' => (bool) ($input['family_home'] ?? false),
         ];
+        // A point (a pin, a map link's coordinates): its barangay, and its street when Google's address has one.
+        $located = null;
+        if (isset($input['latitude'], $input['longitude'])) {
+            $at = $zonal->placeAtPoint((float) $input['latitude'], (float) $input['longitude']);
+            if ($at === null) {
+                throw new InvalidArgumentException('That point is not near any listing of ours and the server cannot look its address up, so its barangay is not known. Give the barangay or the street and the city.');
+            }
+            $asked = ['province' => $at['province'], 'city' => $at['city'], 'barangay' => $at['barangay'], 'street' => (string) ($at['street'] ?? '')] + $asked;
+            $located = [
+                'latitude' => (float) $input['latitude'],
+                'longitude' => (float) $input['longitude'],
+                'found' => array_filter(['barangay' => $at['barangay'], 'city' => $at['city'], 'street' => $at['street']]),
+                'how' => $at['how'] === 'map'
+                    ? 'From the address Google gives for the point.'
+                    : 'From the barangay of our listings nearest the point (within 1.5 km), not its exact address: check the barangay with the person, and ask for the street for its exact rate.',
+            ];
+        }
         // A street is looked for in the barangay named with it first, then across the city.
         $asked['in_barangay'] = $asked['barangay'] !== '';
 
@@ -168,6 +201,12 @@ final class ZonalValue extends FhTool
         }
 
         $answer = $this->place($found['insight']['data'], $limit);
+        if ($located !== null) {
+            $answer = ['located' => $located] + $answer;
+        }
+        if ($asked['city'] === '' && $asked['street'] !== '' && $located === null) {
+            $answer['notes'][] = sprintf('No city was given: %s is where our developments list has %s.', $answer['city'], $asked['street']);
+        }
         if ($answer['scope'] === 'city' && $asked['area_sqm'] > 0) {
             $answer['notes'][] = 'A zonal value for a size needs the barangay, or the street or building: a city\'s values run too wide. Ask again with one.';
         }
@@ -405,6 +444,11 @@ final class ZonalValue extends FhTool
             },
             'rate_per_sqm' => $rate,
             'rates_per_sqm' => ['min' => $e['min'], 'median' => $e['median'], 'max' => $e['max'], 'records' => $e['count']],
+            // What the chat box's calculator works from (PropertyTaxes' rates, the same as the website's panel).
+            'purpose' => $e['purpose'] ?? 'sale',
+            'conjugal' => (bool) ($e['conjugal'] ?? false),
+            'family_home' => (bool) ($e['family_home'] ?? false),
+            'tax_rates' => $e['rates'],
         ];
         if ($e['candidates'] !== []) {
             $out['records'] = self::records($e['candidates']);
@@ -588,6 +632,15 @@ final class ZonalValue extends FhTool
     private static function source(?string $page): array
     {
         return ['source' => ZonalValueService::SOURCE, 'page' => $page ?? ZonalValueService::SOURCE_URL, 'disclaimer' => ZonalValueService::DISCLAIMER];
+    }
+
+    /** A listing's slug from its link ("https://filipinohomes.com/some-listing?x=1" → "some-listing") or the slug itself. */
+    private static function slugOf(string $link): string
+    {
+        $path = (string) (parse_url(trim($link), PHP_URL_PATH) ?? trim($link));
+        $parts = array_values(array_filter(explode('/', $path), fn (string $p) => $p !== ''));
+
+        return strtolower((string) end($parts));
     }
 
     /** The panel's note without its bold marks. */

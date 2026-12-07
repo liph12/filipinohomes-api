@@ -349,8 +349,76 @@ class ZonalCommandService extends CacheService
 
             return $place === null ? null : $place + ['wanted' => $wanted];
         }
+        // A building or subdivision named with no city ("Avida Towers Riala"): the partner API needs a province, and
+        // our own developments know where theirs are.
+        if (($asked['street'] ?? '') !== '' && $asked['city'] === '') {
+            $at = $this->projectPlace($asked['street'], $asked['province']);
+            $place = $at !== null ? $this->zonal->resolve($at['province'], $at['city'], $at['barangay'] !== '' ? $at['barangay'] : null) : null;
+            if ($place !== null) {
+                return $place + ['wanted' => '', 'via_project' => $at['name']];
+            }
+        }
 
         return null;
+    }
+
+    /** Words in a building's name that say nothing about which one ("the Mivesa condo"). */
+    private const PROJECT_STOP = ['the', 'of', 'at', 'in', 'condo', 'condominium', 'building', 'bldg', 'subdivision', 'subd', 'project', 'development', 'unit', 'units', 'zonal', 'value'];
+
+    /**
+     * Where one of our developments is, found by its name's words (all of them, as typed): its province, city and
+     * barangay. Null when none fits, or when those that fit are in more than one city (then the person is asked).
+     *
+     * @return array{name: string, province: string, city: string, barangay: string}|null
+     */
+    private function projectPlace(string $name, string $province = ''): ?array
+    {
+        $words = array_values(array_filter(preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($name), -1, PREG_SPLIT_NO_EMPTY) ?: [], fn (string $w) => mb_strlen($w) >= 3 && ! in_array($w, self::PROJECT_STOP, true)));
+        if ($words === []) {
+            return null;
+        }
+        try {
+            $q = DB::table('projects')
+                ->join('cities', 'cities.id', '=', 'projects.city_id')
+                ->leftJoin('provinces', 'provinces.id', '=', 'cities.province_id')
+                ->leftJoin('barangays', 'barangays.id', '=', 'projects.brgy_id')
+                ->whereNull('projects.deleted_at');
+            foreach (array_slice($words, 0, 5) as $w) {
+                $q->where('projects.name', 'like', '%'.addcslashes($w, '%_\\').'%');
+            }
+            if ($province !== '') {
+                $q->where('provinces.name', 'like', '%'.addcslashes($province, '%_\\').'%');
+            }
+            $rows = $q->limit(20)->get(['projects.name', 'cities.name as city', 'provinces.name as province', 'barangays.name as barangay']);
+        } catch (\Throwable) {
+            return null;
+        }
+        $cities = $rows->map(fn (object $r) => $r->province.'|'.$r->city)->unique();
+        if ($rows->isEmpty() || $cities->count() > 1) {
+            return null;
+        }
+        $r = $rows->first();
+
+        return ['name' => (string) $r->name, 'province' => (string) $r->province, 'city' => (string) $r->city, 'barangay' => (string) ($r->barangay ?? '')];
+    }
+
+    /**
+     * A point's place, for the MCP server's zonal_value (a pin, or a Google Maps link's coordinates): Google's address
+     * when the server has a key for it, else the barangay most of our nearest listing pins are in.
+     *
+     * @return array{province: string, city: string, barangay: string, street: ?string, how: 'map'|'listings'}|null
+     */
+    public function placeAtPoint(float $lat, float $lng): ?array
+    {
+        return $this->placeAt($lat, $lng);
+    }
+
+    /** A live listing's id from its address on the website (its slug), for "zonal value of this listing" by link. */
+    public function listingIdBySlug(string $slug): ?int
+    {
+        $id = DB::table('listings')->where('slug', $slug)->whereNull('deleted_at')->value('id');
+
+        return $id === null ? null : (int) $id;
     }
 
     /** "Taguig" and "TAGUIG CITY" are the same name; "Bonifacio Global City" and "TAGUIG CITY" are not. */

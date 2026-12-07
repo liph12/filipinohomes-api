@@ -202,7 +202,7 @@ abstract class GuideTool extends ReportTool
             'title' => 'BIR zonal values',
             'tools' => ['zonal_value'],
             'covers' => ['the BIR zonal value per sqm of a city (every barangay), a barangay (every street, subdivision and condominium record, by land class), or a street or building', 'what a lot or unit of a given size is worth at it, and the sale taxes on a price', 'a listing\'s own zonal value', 'what listings for sale ask against the zonal value'],
-            'examples' => ['What is the zonal value in Lahug, Cebu City?', 'Zonal value of a 300 sqm lot on Gorordo Avenue, Cebu City, selling for 12 million', 'Zonal values vs asking prices in Banilad, Cebu City'],
+            'examples' => ['What is the zonal value in Lahug, Cebu City?', 'Zonal value of a 300 sqm lot on Gorordo Avenue, Cebu City, selling for 12 million', 'Zonal value at this pin: 10.3304, 123.9066', 'Zonal value of Avida Towers Riala', 'Zonal values vs asking prices in Banilad, Cebu City'],
         ];
 
         // Everyone's too: the published magazines and what is in them (magazines).

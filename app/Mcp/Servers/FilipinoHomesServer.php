@@ -74,6 +74,7 @@ use App\Mcp\Tools\TeamLeader\TeamRoster;
 use App\Mcp\Tools\TeamLeader\TeamToday;
 use App\Mcp\Apps\EventCoverApp;
 use App\Mcp\Apps\MagazinesApp;
+use App\Mcp\Apps\ZonalApp;
 use App\Mcp\Tools\Actions\EventCoverFromApp;
 use App\Mcp\Tools\Actions\EventCoverPhoto;
 use App\Mcp\Tools\Actions\EventCoverUploadLink;
@@ -256,6 +257,7 @@ class FilipinoHomesServer extends Server
     protected array $resources = [
         EventCoverApp::class,
         MagazinesApp::class,
+        ZonalApp::class,
     ];
 
     /** @var list<string>|null */

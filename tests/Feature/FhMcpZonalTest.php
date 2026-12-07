@@ -2,16 +2,21 @@
 
 namespace Tests\Feature;
 
+use App\Mcp\Apps\ZonalApp;
+use App\Services\Listing\PriceGuideService;
 use App\Services\OpenAI\PriceCommandService;
 use App\Services\OpenAI\ZonalCommandService;
 use App\Services\Zonal\PropertyTaxes;
 use App\Services\Zonal\ZonalValueService;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Mockery\MockInterface;
 use Tests\Concerns\CallsOwnMcpTools;
 use Tests\Concerns\CreatesExecutiveReportTables;
@@ -80,6 +85,7 @@ final class FhMcpZonalTest extends TestCase
                 self::row('LAHUG', 'ALL OTHER LOTS', 'RR', 24000),
             ],
             '|GORORDO' => [self::row('LAHUG', 'GORORDO AVE', 'RR', 40000, 'JY SQUARE')],
+            '|AVIDA RIALA' => [self::row('APAS', 'AVIDA RIALA', 'RC', 173000, 'IT PARK')],
         ];
         Http::fake(function (HttpRequest $r) use ($rows) {
             $url = $r->url();
@@ -284,6 +290,84 @@ final class FhMcpZonalTest extends TestCase
         $needs = $this->tool('zonal_value', ['city' => 'Cebu City', 'budget' => 6000000], $this->agentKey);
         $this->assertTrue($needs['is_error']);
         $this->assertStringContainsString('area_sqm', $needs['text']);
+    }
+
+    public function test_a_point_is_valued_where_it_is_with_how_it_was_found(): void
+    {
+        // The point's place: Google's address when the server has a key, else our nearest listing pins (ZonalCommandService).
+        $zonal = \Mockery::mock(ZonalCommandService::class, [app(ZonalValueService::class), app(PriceCommandService::class), app(PriceGuideService::class)])->makePartial();
+        $zonal->shouldReceive('placeAtPoint')->with(10.3304, 123.9066)->andReturn(['province' => 'Cebu', 'city' => 'Cebu City', 'barangay' => 'Lahug', 'street' => null, 'how' => 'listings']);
+        $zonal->shouldReceive('placeAtPoint')->with(5.0, 120.0)->andReturn(null);
+        $this->app->instance(ZonalCommandService::class, $zonal);
+
+        $d = $this->tool('zonal_value', ['latitude' => 10.3304, 'longitude' => 123.9066, 'area_sqm' => 300, 'land_class' => 'residential'], $this->agentKey)['data'];
+
+        $this->assertSame(['barangay', 'Lahug, Cebu City'], [$d['scope'], $d['place']]);
+        $this->assertSame(['barangay' => 'Lahug', 'city' => 'Cebu City'], $d['located']['found']);
+        $this->assertStringContainsString('nearest the point', $d['located']['how'], 'Said how it was found, so the person checks the barangay.');
+        $this->assertEquals(['about' => 9000000, 'min' => 7200000, 'max' => 26100000], $d['estimate']['zonal_value']);
+
+        $this->assertStringContainsString('not near any listing of ours', $this->tool('zonal_value', ['latitude' => 5.0, 'longitude' => 120.0], $this->agentKey)['text']);
+        $this->assertTrue($this->tool('zonal_value', ['latitude' => 10.3], $this->agentKey)['is_error'], 'A latitude needs its longitude.');
+        $this->assertTrue($this->tool('zonal_value', ['latitude' => 40.7, 'longitude' => -74.0], $this->agentKey)['is_error'], 'Only the Philippines.');
+    }
+
+    public function test_a_building_named_with_no_city_is_found_through_our_developments(): void
+    {
+        if (! Schema::hasColumn('projects', 'brgy_id')) {
+            Schema::table('projects', fn (Blueprint $t) => $t->unsignedBigInteger('brgy_id')->nullable());
+        }
+        $province = DB::table('provinces')->insertGetId(['name' => 'Cebu']);
+        $cebu = DB::table('cities')->insertGetId(['name' => 'Cebu City', 'province_id' => $province]);
+        $cdo = DB::table('cities')->insertGetId(['name' => 'Cagayan de Oro City', 'province_id' => DB::table('provinces')->insertGetId(['name' => 'Misamis Oriental'])]);
+        DB::table('projects')->insert([['name' => 'Avida Towers Riala', 'slug' => 'riala', 'city_id' => $cebu], ['name' => 'Avida Towers Aspira', 'slug' => 'aspira', 'city_id' => $cdo]]);
+
+        $d = $this->tool('zonal_value', ['street' => 'Avida Towers Riala', 'area_sqm' => 36], $this->agentKey)['data'];
+
+        $this->assertSame(['street', 'Cebu City'], [$d['scope'], $d['city']]);
+        $this->assertEquals(173000, $d['estimate']['rate_per_sqm']);
+        $this->assertEquals(6228000, $d['estimate']['zonal_value']);
+        $this->assertStringContainsString('No city was given: Cebu City is where our developments list has Avida Towers Riala', implode(' ', $d['notes']));
+
+        // "Avida" fits developments in two cities: asked for the city, not guessed.
+        $this->assertTrue($this->tool('zonal_value', ['street' => 'Avida'], $this->agentKey)['is_error']);
+    }
+
+    public function test_a_listing_by_its_link(): void
+    {
+        $this->mock(ZonalCommandService::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('listingIdBySlug')->with('one-bedroom-condo-for-sale')->andReturn(615);
+            $mock->shouldReceive('listingIdBySlug')->with('gone')->andReturn(null);
+            $mock->shouldReceive('listingZonal')->with(615)->andReturn(['zonal' => ['province' => 'CEBU', 'city' => 'CEBU CITY', 'barangay' => 'LAHUG', 'barangay_stats' => ['count' => 4, 'min' => 24000, 'max' => 115000, 'median' => 58500], 'source_url' => 'https://zonalvalue.ph/zonal-value/cebu-city/lahug'], 'estimate' => null]);
+        });
+
+        $d = $this->tool('zonal_value', ['listing' => 'https://filipinohomes.com/one-bedroom-condo-for-sale?utm_source=fb'], $this->agentKey)['data'];
+        $this->assertSame(['listing', 'Lahug, Cebu City'], [$d['scope'], $d['place']]);
+
+        $gone = $this->tool('zonal_value', ['listing' => 'filipinohomes.com/gone'], $this->agentKey);
+        $this->assertTrue($gone['is_error']);
+        $this->assertStringContainsString('No Filipino Homes listing has that link', $gone['text']);
+    }
+
+    public function test_claude_shows_the_answer_as_a_box_like_the_websites_zonal_panel(): void
+    {
+        $tool = collect($this->rpc('tools/list', [], $this->agentKey)->json('result.tools'))->firstWhere('name', 'zonal_value');
+        $this->assertSame('ui://filipinohomes/zonal', $tool['_meta']['ui']['resourceUri']);
+
+        $page = $this->rpc('resources/read', ['uri' => 'ui://filipinohomes/zonal'], $this->agentKey);
+        $this->assertSame('text/html;profile=mcp-app', $page->json('result.contents.0.mimeType'));
+        $mine = Str::after((string) $page->json('result.contents.0.text'), '<script type="module">');
+        $this->assertStringContainsString("callServerTool('zonal_value'", $mine, 'A tapped barangay or city opens in the box, through zonal_value.');
+        $this->assertSame(1, substr_count($mine, 'callServerTool('), 'It calls nothing else.');
+        $this->assertStringNotContainsString('innerHTML', $mine, 'Every value goes in as text.');
+        $meta = app(ZonalApp::class)->resolvedAppMeta();
+        $this->assertArrayNotHasKey('domain', $meta);
+        $this->assertArrayNotHasKey('csp', $meta, 'It loads and fetches nothing.');
+
+        // The calculator's inputs ride on the estimate.
+        $e = $this->tool('zonal_value', ['street' => 'Gorordo Avenue', 'city' => 'Cebu City', 'area_sqm' => 300], $this->agentKey)['data']['estimate'];
+        $this->assertSame(['sale', false, false], [$e['purpose'], $e['conjugal'], $e['family_home']]);
+        $this->assertEquals(0.75, $e['tax_rates']['transfer']);
     }
 
     public function test_mistakes_are_told_plainly_and_on_record(): void
