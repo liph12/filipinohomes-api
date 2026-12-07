@@ -116,7 +116,7 @@ class UserController extends Controller
                 // BCC minus the shared mailbox itself — an admin whose email is
                 // info@ (or the current SMTP account) would add a duplicate copy.
                 $to = env('MAIL_FROM_ADDRESS', 'info@filipinohomes.com');
-                Mail::to($to)
+                Mail::to(SharedInbox::to($to))
                     ->bcc(SharedInbox::bccWithout($adminEmails, $to))
                     ->send(new InquiryMailer(
                         clientName:    $validated['name'],
@@ -237,7 +237,7 @@ class UserController extends Controller
                 // BCC minus the shared mailbox itself — an admin whose email is
                 // info@ (or the current SMTP account) would add a duplicate copy.
                 $to = env('MAIL_FROM_ADDRESS', 'info@filipinohomes.com');
-                Mail::to($to)
+                Mail::to(SharedInbox::to($to))
                     ->bcc(SharedInbox::bccWithout($adminEmails, $to))
                     ->send(new ContactUsMailer(
                         clientName:    $validated['name'],

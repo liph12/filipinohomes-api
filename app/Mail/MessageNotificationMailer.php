@@ -321,7 +321,7 @@ class MessageNotificationMailer extends Mailable
             ];
             // Never BCC the shared mailbox itself — an admin whose email is
             // info@ would add a duplicate copy to the To one.
-            Mail::to($sharedInbox)->bcc(SharedInbox::bccWithout($adminEmails, $sharedInbox))->send(new self(
+            Mail::to(SharedInbox::to($sharedInbox))->bcc(SharedInbox::bccWithout($adminEmails, $sharedInbox))->send(new self(
                 sender: $sender,
                 receiver: $adminPersona,
                 message: $message,
@@ -360,7 +360,7 @@ class MessageNotificationMailer extends Mailable
             $leaderMuted = (bool) ($leader->admin_emails_muted ?? false);
 
             if ($leader && $leaderEmail !== '' && ! $isSender && ! $alreadyEmailed && ! $leaderPrefersPush && ! $leaderMuted) {
-                Mail::to($sharedInbox)->bcc(SharedInbox::bccWithout([$leaderEmail], $sharedInbox))->send(new self(
+                Mail::to(SharedInbox::to($sharedInbox))->bcc(SharedInbox::bccWithout([$leaderEmail], $sharedInbox))->send(new self(
                     sender: $sender,
                     receiver: $leader,
                     message: $message,
@@ -409,7 +409,7 @@ class MessageNotificationMailer extends Mailable
             return;
         }
 
-        Mail::to($sharedInbox)->bcc(SharedInbox::bccWithout([$agentEmail], $sharedInbox))->send(new self(
+        Mail::to(SharedInbox::to($sharedInbox))->bcc(SharedInbox::bccWithout([$agentEmail], $sharedInbox))->send(new self(
             sender: $sender,
             receiver: $agent,
             message: $message,
@@ -465,7 +465,7 @@ class MessageNotificationMailer extends Mailable
         // on. Reflect that in the email so the agent knows the lead's origin.
         $perspective = $source === 'agent_page' ? 'agent_page' : 'agent_profile';
 
-        Mail::to($sharedInbox)->bcc(SharedInbox::bccWithout([$agentEmail], $sharedInbox))->send(new self(
+        Mail::to(SharedInbox::to($sharedInbox))->bcc(SharedInbox::bccWithout([$agentEmail], $sharedInbox))->send(new self(
             sender: $sender,
             receiver: $agent,
             message: $message,

@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Mail\WebsiteAnalyticsReportMailer;
 use App\Services\Reports\WebsiteAnalyticsReportService;
+use App\Support\SharedInbox;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -58,8 +59,8 @@ class SendWebsiteAnalyticsReport extends Command
                 $this->info("Test report sent to {$testEmail}.");
             } else {
                 $to = env('MAIL_FROM_ADDRESS', 'info@filipinohomes.com');
-                Mail::to($to)
-                    ->bcc(\App\Support\SharedInbox::bccWithout($settings['recipients'], $to))
+                Mail::to(SharedInbox::to($to))
+                    ->bcc(SharedInbox::bccWithout($settings['recipients'], $to))
                     ->send(new WebsiteAnalyticsReportMailer($report));
                 $this->info('Report sent to '.count($settings['recipients']).' recipient(s) via BCC.');
             }

@@ -26,10 +26,17 @@ use Webklex\PHPIMAP\IMAP;
 use Webklex\PHPIMAP\Message;
 
 /**
- * The info@filipinohomes.com mailbox, read over IMAP and sent through its own
- * SMTP transport (the "mailbox" mailer). Nothing is stored in our database:
+ * A company mailbox (info@filipinohomes.com, or another one from
+ * config('mailbox.accounts') such as inquiry@), read over IMAP and sent through
+ * its own SMTP transport. Nothing is stored in our database:
  * Hostinger is the source of truth, so webmail, phones and this dashboard all
  * see the same mail. Messages are addressed by IMAP UID within a folder.
+ *
+ * One instance is one mailbox. A plain instance is info@, which is what the
+ * app's own sends rely on (the Contact Inbox reply goes out from info@ and is
+ * filed in its Sent folder). forAccount() gives the same service for another
+ * mailbox; the dashboard picks one per request. Folders, UIDs, the database
+ * copy, caches and the S3 archive are all kept apart per mailbox.
  *
  * Folders are exposed by a stable key (inbox, starred, sent, drafts, spam,
  * trash, archive) rather than the server's path, because servers name them
@@ -93,19 +100,132 @@ class MailboxService
         return array_merge(['website'], array_keys(self::CATEGORIES));
     }
 
+    /** The key of info@, the mailbox a plain instance is. */
+    public const INFO = 'info';
+
     private ?Client $client = null;
 
     /** Per-request memo of folder STATUS (path => messages/uidnext/uidvalidity). */
     private array $folderStates = [];
 
+    /** Which mailbox this instance is: "info", or a key of config('mailbox.accounts'). */
+    private string $accountKey = self::INFO;
+
+    /** @return list<string> info first, then the others in config order */
+    public static function accountKeys(): array
+    {
+        return array_values(array_unique([self::INFO, ...array_keys((array) config('mailbox.accounts', []))]));
+    }
+
+    /**
+     * The mailbox the dashboard opens on: the configured default when it has a
+     * password, otherwise the first that has one, otherwise info@ (which then
+     * answers "not configured").
+     */
+    public static function defaultAccountKey(): string
+    {
+        $keys = self::accountKeys();
+        $default = (string) config('mailbox.default', self::INFO);
+        $base = new self;
+
+        foreach ([$default, ...$keys] as $key) {
+            if (in_array($key, $keys, true) && $base->forAccount($key)->isConfigured()) {
+                return $key;
+            }
+        }
+
+        return self::INFO;
+    }
+
+    /**
+     * Every mailbox, for the dashboard's switcher: the one it is set to open on
+     * first, then the rest.
+     *
+     * @return list<array{key:string, address:string, configured:bool}>
+     */
+    public static function accountList(): array
+    {
+        $base = new self;
+        $keys = self::accountKeys();
+        $first = (string) config('mailbox.default', self::INFO);
+        usort($keys, fn (string $a, string $b) => ($b === $first) <=> ($a === $first));
+
+        return array_map(function (string $key) use ($base) {
+            $box = $base->forAccount($key);
+
+            return ['key' => $key, 'address' => $box->address(), 'configured' => $box->isConfigured()];
+        }, $keys);
+    }
+
+    /** The same service for another mailbox (its own connection, caches and database rows). */
+    public function forAccount(string $key): static
+    {
+        abort_unless(in_array($key, self::accountKeys(), true), 422, 'Unknown mailbox.');
+
+        if ($key === $this->accountKey) {
+            return $this;
+        }
+
+        $box = new static;
+        $box->accountKey = $key;
+
+        return $box;
+    }
+
+    public function accountKey(): string
+    {
+        return $this->accountKey;
+    }
+
+    /**
+     * This mailbox's login and mailer. info@ is read from the top-level
+     * mailbox.username / mailbox.password, as it always was.
+     *
+     * @return array{username: ?string, password: ?string, password_env: string, mailer: string}
+     */
+    private function credentials(): array
+    {
+        if ($this->accountKey === self::INFO) {
+            return [
+                'username' => config('mailbox.username'),
+                'password' => config('mailbox.password'),
+                'password_env' => 'MAILBOX_PASSWORD',
+                'mailer' => 'mailbox',
+            ];
+        }
+
+        $account = (array) config('mailbox.accounts.'.$this->accountKey, []);
+
+        return [
+            'username' => $account['username'] ?? null,
+            'password' => $account['password'] ?? null,
+            'password_env' => (string) ($account['password_env'] ?? 'the mailbox password'),
+            'mailer' => (string) ($account['mailer'] ?? 'mailbox'),
+        ];
+    }
+
     public function isConfigured(): bool
     {
-        return filled(config('mailbox.username')) && filled(config('mailbox.password'));
+        $c = $this->credentials();
+
+        return filled($c['username']) && filled($c['password']);
     }
 
     public function address(): string
     {
-        return (string) config('mailbox.username');
+        return (string) $this->credentials()['username'];
+    }
+
+    /** The .env name of this mailbox's password, for a message that says what to set. */
+    public function passwordEnv(): string
+    {
+        return $this->credentials()['password_env'];
+    }
+
+    /** The SMTP mailer this mailbox sends through (config/mail.php). */
+    public function mailer(): string
+    {
+        return $this->credentials()['mailer'];
     }
 
     /**
@@ -1564,7 +1684,7 @@ class MailboxService
         $fromAddress = $this->address();
         $fromName = (string) config('mailbox.from_name', 'Filipino Homes');
 
-        $sent = Mail::mailer('mailbox')->send([], [], function (MailMessage $m) use ($data, $files, $html, $text, $fromAddress, $fromName, $original, $mode) {
+        $sent = Mail::mailer($this->mailer())->send([], [], function (MailMessage $m) use ($data, $files, $html, $text, $fromAddress, $fromName, $original, $mode) {
             $m->from($fromAddress, $fromName);
             $m->to($data['to']);
             if (! empty($data['cc'])) {
@@ -1650,7 +1770,7 @@ class MailboxService
         if ($this->client !== null) {
             return $this->client;
         }
-        abort_unless($this->isConfigured(), 503, 'Mailbox is not configured. Set MAILBOX_PASSWORD in the API .env.');
+        abort_unless($this->isConfigured(), 503, 'Mailbox is not configured. Set '.$this->passwordEnv().' in the API .env.');
 
         $manager = new ClientManager([
             'options' => [
@@ -1667,8 +1787,8 @@ class MailboxService
             'port' => config('mailbox.imap.port'),
             'encryption' => config('mailbox.imap.encryption'),
             'validate_cert' => true,
-            'username' => config('mailbox.username'),
-            'password' => config('mailbox.password'),
+            'username' => $this->credentials()['username'],
+            'password' => $this->credentials()['password'],
             'protocol' => 'imap',
             'timeout' => config('mailbox.imap.timeout'),
         ]);

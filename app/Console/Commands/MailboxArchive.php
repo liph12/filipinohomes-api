@@ -17,17 +17,38 @@ class MailboxArchive extends Command
         {--dry-run : Only report what would be archived (nothing uploaded, changed or deleted)}
         {--sample=20 : Dry run: download this many emails to check they parse and measure compression}
         {--limit= : Archive at most this many emails this run (plus their duplicate copies)}
-        {--restore-index : Add rows for archived emails found in S3 but missing from this database}';
+        {--restore-index : Add rows for archived emails found in S3 but missing from this database}
+        {--account=* : Only these mailboxes (info, inquiry). Default: every one that has a password}';
 
-    protected $description = 'Archive old website emails in the shared mailbox to S3 and free the mail server.';
+    protected $description = 'Archive old website emails in the company mailboxes to S3 and free the mail server.';
 
-    public function handle(MailboxService $mailbox): int
+    public function handle(MailboxService $service): int
     {
-        if (! $mailbox->isConfigured()) {
-            $this->info('Mailbox not configured (MAILBOX_PASSWORD) — skipping.');
+        $keys = $this->option('account') ?: MailboxService::accountKeys();
+        if ($unknown = array_diff($keys, MailboxService::accountKeys())) {
+            $this->error('Unknown mailbox: '.implode(', ', $unknown).'. Known: '.implode(', ', MailboxService::accountKeys()).'.');
 
-            return self::SUCCESS;
+            return self::FAILURE;
         }
+
+        // Each mailbox is archived on its own (its own emails, its own S3 folder); the worst result is the command's.
+        $result = self::SUCCESS;
+        foreach ($keys as $key) {
+            $mailbox = $service->forAccount($key);
+            if (! $mailbox->isConfigured()) {
+                $this->info("{$key}: not configured ({$mailbox->passwordEnv()}) — skipping.");
+
+                continue;
+            }
+            $this->line("<comment>{$mailbox->address()}</comment>");
+            $result = max($result, $this->archiveOne($mailbox));
+        }
+
+        return $result;
+    }
+
+    private function archiveOne(MailboxService $mailbox): int
+    {
 
         if ($this->option('restore-index')) {
             $added = $mailbox->restoreArchiveIndex(fn (string $l) => $this->line($l));

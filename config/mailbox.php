@@ -18,8 +18,26 @@
 
 return [
 
+    // info@ — the mailbox the app's own replies are sent from and filed in.
     'username' => env('MAILBOX_USERNAME', 'info@filipinohomes.com'),
     'password' => env('MAILBOX_PASSWORD'),
+
+    // The other mailboxes the dashboard can switch to (info@ above is always one
+    // of them, under the key "info"). Same mail server as info@; each has its own
+    // login and its own SMTP mailer (config/mail.php), so a reply written while
+    // viewing a mailbox is sent from that mailbox.
+    'accounts' => [
+        'inquiry' => [
+            'username' => env('MAILBOX_INQUIRY_USERNAME', 'inquiry@filipinohomes.com'),
+            'password' => env('MAILBOX_INQUIRY_PASSWORD'),
+            'password_env' => 'MAILBOX_INQUIRY_PASSWORD',
+            'mailer' => 'mailbox_inquiry',
+        ],
+    ],
+
+    // The mailbox the dashboard opens on. One with no password set is skipped,
+    // so the page falls back to info@ until MAILBOX_INQUIRY_PASSWORD is there.
+    'default' => env('MAILBOX_DEFAULT', 'inquiry'),
 
     'from_name' => env('MAILBOX_FROM_NAME', 'Filipino Homes'),
 

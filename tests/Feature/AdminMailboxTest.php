@@ -36,7 +36,8 @@ class AdminMailboxTest extends TestCase
             ['id' => 4, 'name' => 'editor'],
             ['id' => 5, 'name' => 'secretary'],
         ]);
-        config(['mailbox.password' => null]);
+        // No mailbox has a password unless a test gives it one, whatever this machine's .env holds.
+        config(['mailbox.password' => null, 'mailbox.accounts.inquiry.password' => null, 'mailbox.default' => 'inquiry']);
     }
 
     private function user(string $role): User
@@ -189,6 +190,78 @@ class AdminMailboxTest extends TestCase
 
         // A UID that isn't an indexed website email is "not found".
         $this->postJson('/api/admin/mailbox/flag', ['folder' => 'inbox', 'uids' => [999], 'flag' => 'seen', 'value' => true])->assertNotFound();
+    }
+
+    // ── Two mailboxes: inquiry@ (what the page opens on) and info@ ──
+
+    public function test_the_page_opens_on_inquiry_once_it_has_a_password_and_can_switch_to_info(): void
+    {
+        Sanctum::actingAs($this->user('admin'));
+
+        // Nothing has a password: the page is told which mailboxes there are, and stays on info@.
+        $this->getJson('/api/admin/mailbox/folders')->assertOk()
+            ->assertJsonPath('configured', false)
+            ->assertJsonPath('account', 'info')
+            ->assertJsonPath('accounts', [
+                ['key' => 'inquiry', 'address' => 'inquiry@filipinohomes.com', 'configured' => false],
+                ['key' => 'info', 'address' => 'info@filipinohomes.com', 'configured' => false],
+            ]);
+        $this->getJson('/api/admin/mailbox/folders?account=inquiry')->assertOk()
+            ->assertJsonPath('configured', false)
+            ->assertJsonPath('address', 'inquiry@filipinohomes.com');
+
+        // Only info@ has one: still info@, with its two emails. (The listing reads the database copy, so no
+        // test here ever logs in to the real mail server.)
+        $this->seedIndex();
+        $this->assertSame('info', MailboxService::defaultAccountKey());
+        $this->getJson('/api/admin/mailbox/messages?folder=inbox&category=website')->assertOk()->assertJsonPath('total', 2);
+
+        // inquiry@ gets its password: it is the one the page opens on.
+        config(['mailbox.accounts.inquiry.password' => 'y']);
+        $inquiry = substr(md5('inquiry@filipinohomes.com|imap.hostinger.com'), 0, 10);
+        Cache::forever('mailbox:'.$inquiry.':synced_at', now()->toIso8601String());
+        Cache::forever('mailbox:'.$inquiry.':mailbox:folders:v1', ['inbox' => ['path' => 'INBOX', 'delimiter' => '.']]);
+        MailboxMessage::insert([[
+            'account' => $inquiry, 'folder' => 'inbox', 'folder_path' => 'INBOX', 'uidvalidity' => 1, 'uid' => 10,
+            'message_id' => '<q@x>', 'is_primary' => true, 'category' => 'listing', 'from_name' => 'FH Support Team',
+            'from_email' => 'info@filipinohomes.com', 'to' => '[]', 'subject' => '[Filipino Homes] New inquiry pending review — Condo',
+            'sent_at' => now(), 'seen' => false, 'flagged' => false, 'answered' => false, 'created_at' => now(), 'updated_at' => now(),
+        ]]);
+        $this->assertSame('inquiry', MailboxService::defaultAccountKey());
+
+        // Each mailbox lists its own emails only, though both have a UID 10.
+        $this->getJson('/api/admin/mailbox/messages?folder=inbox&category=website')
+            ->assertOk()->assertJsonPath('total', 1)->assertJsonPath('data.0.subject', '[Filipino Homes] New inquiry pending review — Condo');
+        $this->getJson('/api/admin/mailbox/messages?folder=inbox&category=website&account=inquiry')->assertOk()->assertJsonPath('total', 1);
+        $this->getJson('/api/admin/mailbox/messages?folder=inbox&category=website&account=info')->assertOk()->assertJsonPath('total', 2);
+        $counts = fn (string $account) => collect($this->getJson('/api/admin/mailbox/categories?account='.$account)->assertOk()->json('data'))->keyBy('key')['website']['total'];
+        $this->assertSame(1, $counts('inquiry'));
+        $this->assertSame(2, $counts('info'));
+
+        // A mailbox that does not exist is refused, never quietly answered from another.
+        $this->getJson('/api/admin/mailbox/messages?folder=inbox&account=boss')->assertUnprocessable();
+    }
+
+    public function test_the_app_keeps_sending_as_info_whatever_the_page_opens_on(): void
+    {
+        config(['mailbox.password' => 'x', 'mailbox.accounts.inquiry.password' => 'y']);
+
+        // A plain instance is info@: the Contact Inbox reply goes out from it and is filed in its Sent folder.
+        $plain = app(MailboxService::class);
+        $this->assertSame('info@filipinohomes.com', $plain->address());
+        $this->assertSame('mailbox', $plain->mailer());
+
+        // The other mailbox sends through its own login, never through info@'s.
+        $inquiry = $plain->forAccount('inquiry');
+        $this->assertSame('inquiry@filipinohomes.com', $inquiry->address());
+        $this->assertSame('mailbox_inquiry', $inquiry->mailer());
+        $this->assertSame('inquiry@filipinohomes.com', config('mail.mailers.mailbox_inquiry.username'));
+        $this->assertSame('smtp.hostinger.com', config('mail.mailers.mailbox_inquiry.host'));
+        $this->assertSame('info@filipinohomes.com', $plain->address()); // asking for another did not change this one
+
+        $this->assertSame('inquiry', MailboxService::defaultAccountKey());
+        config(['mailbox.default' => 'info']);
+        $this->assertSame('info', MailboxService::defaultAccountKey());
     }
 
     public function test_mailbox_mailer_ignores_mail_settings(): void

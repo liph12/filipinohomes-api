@@ -13,6 +13,10 @@ namespace App\Support;
  * more identical copy to that mailbox. That's how one Contact Us submission
  * landed in info@ 2–6 times. bccWithout() drops those addresses: the To copy
  * already reaches the mailbox.
+ *
+ * Other mailboxes can be given the same emails (mail.shared_inbox_copies, e.g.
+ * inquiry@filipinohomes.com): to() addresses the email to the shared inbox and
+ * to each of them. They only receive: From and the SMTP accounts stay as they are.
  */
 final class SharedInbox
 {
@@ -47,14 +51,45 @@ final class SharedInbox
     }
 
     /**
-     * BCC list minus the shared mailbox (and duplicates, case-insensitive).
+     * The mailboxes of their own that receive what the shared inbox receives
+     * (mail.shared_inbox_copies), lower-cased. An address that IS the shared
+     * mailbox is left out: it already gets the email.
+     *
+     * @return string[]
+     */
+    public static function copies(?string $to = null): array
+    {
+        $shared = self::addresses($to);
+
+        return array_values(array_unique(array_filter(array_map(
+            fn ($e) => strtolower(trim((string) $e)),
+            (array) config('mail.shared_inbox_copies', []),
+        ), fn ($e) => $e !== '' && str_contains($e, '@') && ! in_array($e, $shared, true))));
+    }
+
+    /**
+     * Who a fan-out email is addressed To: the shared inbox (or $to, where a
+     * caller names its own), then every mailbox that receives a copy.
+     *
+     * @return string[]
+     */
+    public static function to(?string $to = null): array
+    {
+        $to = trim((string) $to) !== '' ? trim((string) $to) : self::ADDRESS;
+
+        return [$to, ...self::copies($to)];
+    }
+
+    /**
+     * BCC list minus the shared mailbox and the mailboxes addressed next to it
+     * in To (and duplicates, case-insensitive): each already gets its copy.
      *
      * @param  iterable<string|null>  $emails
      * @return string[]
      */
     public static function bccWithout(iterable $emails, ?string $to = null): array
     {
-        $skip = self::addresses($to);
+        $skip = [...self::addresses($to), ...self::copies($to)];
         $out = [];
         foreach ($emails as $email) {
             $email = trim((string) $email);

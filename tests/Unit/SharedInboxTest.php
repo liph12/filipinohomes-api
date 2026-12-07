@@ -69,6 +69,40 @@ class SharedInboxTest extends TestCase
         $this->assertFalse(SharedInbox::is('boss@gmail.com'));
     }
 
+    public function test_a_mailbox_of_its_own_is_addressed_next_to_the_shared_inbox(): void
+    {
+        config([
+            'mail.default' => 'smtp',
+            'mail.from.address' => 'info@filipinohomes.com',
+            'mail.mailers.smtp.username' => 'info@filipinohomes.com',
+            'mail.shared_inbox_copies' => ['Inquiry@filipinohomes.com', ' inquiry@filipinohomes.com ', 'info@filipinohomes.com', 'not-an-address', ''],
+        ]);
+
+        // In To next to info@, once, and never info@ a second time.
+        $this->assertSame(['info@filipinohomes.com', 'inquiry@filipinohomes.com'], SharedInbox::to('info@filipinohomes.com'));
+        $this->assertSame(['info@filipinohomes.com', 'inquiry@filipinohomes.com'], SharedInbox::to());
+        // An admin whose email is that mailbox is not BCC'd as well: the To copy already reaches it.
+        $this->assertSame(
+            ['boss@gmail.com'],
+            SharedInbox::bccWithout(['inquiry@filipinohomes.com', 'boss@gmail.com', 'info@filipinohomes.com'], 'info@filipinohomes.com'),
+        );
+        // It receives, it is not the shared mailbox: nothing else treats it as info@.
+        $this->assertFalse(SharedInbox::is('inquiry@filipinohomes.com'));
+    }
+
+    public function test_with_no_copies_the_email_goes_to_the_shared_inbox_alone(): void
+    {
+        config(['mail.shared_inbox_copies' => []]);
+
+        $this->assertSame(['info@filipinohomes.com'], SharedInbox::to('info@filipinohomes.com'));
+        $this->assertSame(['inquiry@filipinohomes.com'], SharedInbox::bccWithout(['inquiry@filipinohomes.com'], 'info@filipinohomes.com'));
+    }
+
+    public function test_the_default_copy_is_the_inquiry_mailbox(): void
+    {
+        $this->assertSame(['inquiry@filipinohomes.com'], config('mail.shared_inbox_copies'));
+    }
+
     public function test_dedupes_case_insensitively_and_skips_blanks(): void
     {
         $this->assertSame(

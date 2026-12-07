@@ -63,6 +63,19 @@ return [
             'local_domain' => 'filipinohomes.com',
         ],
 
+        // The admin Mailbox's SMTP for inquiry@ (same server as info@, its own
+        // login): a reply written while viewing that mailbox is sent from it.
+        'mailbox_inquiry' => [
+            'transport' => 'smtp',
+            'scheme' => env('MAILBOX_SMTP_SCHEME', 'smtps'),
+            'host' => env('MAILBOX_SMTP_HOST', 'smtp.hostinger.com'),
+            'port' => env('MAILBOX_SMTP_PORT', 465),
+            'username' => env('MAILBOX_INQUIRY_USERNAME', 'inquiry@filipinohomes.com'),
+            'password' => env('MAILBOX_INQUIRY_PASSWORD'),
+            'timeout' => 30,
+            'local_domain' => 'filipinohomes.com',
+        ],
+
         'ses' => [
             'transport' => 'ses',
         ],
@@ -171,6 +184,16 @@ return [
     'shared_inbox_aliases' => array_values(array_filter(array_map(
         'trim',
         explode(',', (string) env('MAIL_SHARED_INBOX_ALIASES', '')),
+    ))),
+
+    // Mailboxes of their own that receive every email addressed to the shared
+    // inbox (listing inquiries, Get In Touch, Contact Us, the website analytics
+    // report): they are put in To: next to info@. Comma-separated; empty turns
+    // it off. Receiving only: From and the SMTP accounts are not touched.
+    // Not for a forwarder into info@ (that is MAIL_SHARED_INBOX_ALIASES above).
+    'shared_inbox_copies' => array_values(array_filter(array_map(
+        'trim',
+        explode(',', (string) env('MAIL_SHARED_INBOX_COPIES', 'inquiry@filipinohomes.com')),
     ))),
 
     'from' => [
