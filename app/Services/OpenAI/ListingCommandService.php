@@ -4,6 +4,7 @@ namespace App\Services\OpenAI;
 
 use App\Services\AI\Claude;
 use App\Services\AI\ClaudeReply;
+use App\Support\WrittenArea;
 use Illuminate\Support\Facades\Log;
 
 class ListingCommandService
@@ -588,6 +589,7 @@ class ListingCommandService
 
     public function analyzeTitle(string $title, array $context = []): ?array
     {
+        $context = $this->keepWrittenArea($title, $context);
         $contextBlock = $this->buildListingContextBlock($context);
 
         $prompt = <<<PROMPT
@@ -635,6 +637,14 @@ class ListingCommandService
         $inputScoring  = $this->scoreFromFeatures($inputFeatures, $context);
         $result['score']           = $inputScoring['score'];
         $result['score_breakdown'] = $inputScoring['score_breakdown'];
+
+        // Said first, so the person checking the title sees the two place names before choosing a suggestion.
+        if (!empty($context['saved_barangay'])) {
+            $note = 'The ' . ($context['area_source'] ?? 'title') . " says {$context['barangay']}, while the barangay saved on this listing is {$context['saved_barangay']}. "
+                . "The suggestions keep {$context['barangay']}. If {$context['saved_barangay']} is not right, correct the barangay in the listing's location.";
+            $result['location_note'] = $note;
+            $result['feedback'] = trim($note . ' ' . (is_string($result['feedback'] ?? null) ? $result['feedback'] : ''));
+        }
 
         return $this->processSuggestions($result, $context);
     }
@@ -716,6 +726,8 @@ class ListingCommandService
      */
     public function suggestTitles(array $context = []): ?array
     {
+        // No title yet: the project's name can still say which area this is.
+        $context = $this->keepWrittenArea('', $context);
         $contextBlock = $this->buildListingContextBlock($context);
 
         $prompt = <<<PROMPT
@@ -926,6 +938,7 @@ class ListingCommandService
 
     public function generateDescription(string $title, array $context = []): ?array
     {
+        $context = $this->keepWrittenArea($title, $context);
         $contextBlock = $this->buildListingContextBlock($context);
 
         $prompt = <<<PROMPT
@@ -969,6 +982,34 @@ class ListingCommandService
 
         $this->logUsage('generate_description', $response);
         return $this->extractToolResponse($response);
+    }
+
+    /**
+     * When the listing's own title (or, failing that, its project's name) names a different barangay of the same
+     * city than the one saved on it ("Banawa", saved under Guadalupe), the writers keep that name: it becomes
+     * the context's `barangay`, and the saved one moves to `saved_barangay`. Without this the writers swapped the
+     * agent's place name for the saved one, and the scorer rated the agent's own title lower for it.
+     * A context that already carries `saved_barangay` is left as it is. Never throws: a failed lookup only means
+     * the saved barangay is used, as before.
+     */
+    protected function keepWrittenArea(string $title, array $context): array
+    {
+        if (!empty($context['saved_barangay'])) {
+            return $context;
+        }
+        try {
+            $area = WrittenArea::named($title, $context);
+        } catch (\Throwable $e) {
+            return $context;
+        }
+        if ($area === null) {
+            return $context;
+        }
+        $context['saved_barangay'] = $area['saved'];
+        $context['barangay'] = $area['written'];
+        $context['area_source'] = $area['source'];
+
+        return $context;
     }
 
     /**
@@ -1033,6 +1074,11 @@ class ListingCommandService
             $lines[] = "Location: " . implode(", ", $loc);
         } elseif (!empty($context['address'])) {
             $lines[] = "Address: {$context['address']}";
+        }
+        // See keepWrittenArea(): the title names this area, not the saved barangay.
+        if (!empty($context['saved_barangay']) && !empty($context['barangay'])) {
+            $lines[] = "Area name: the listing's own " . ($context['area_source'] ?? 'title') . " calls this place \"{$context['barangay']}\" (its saved barangay is \"{$context['saved_barangay']}\"). "
+                . "Write \"{$context['barangay']}\" as the area everywhere. NEVER write \"{$context['saved_barangay']}\" as the location.";
         }
 
         if (!empty($context['amenities']) && is_array($context['amenities'])) {

@@ -126,6 +126,8 @@ class ListingImprovementController extends Controller
                     'current' => $currentTitle,
                     'score' => isset($result['score']) ? (int) $result['score'] : null,
                     'feedback' => is_string($result['feedback'] ?? null) ? $result['feedback'] : null,
+                    // The title names another area than the saved barangay (see ListingCommandService::keepWrittenArea).
+                    'location_note' => is_string($result['location_note'] ?? null) ? $result['location_note'] : null,
                     'suggestions' => $suggestions,
                 ];
             }
