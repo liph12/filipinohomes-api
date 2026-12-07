@@ -730,6 +730,11 @@ Route::middleware('strip.tags')->group(function () {
             // Email a Top-10 leaderboard certificate (PNG uploaded by admin) to
             // the agent. Admin-gated in the controller.
             Route::post('agents/{id}/send-certificate', [AgentController::class, 'sendCertificate']);
+            // The province / city / barangay (ours, by ID) and street a map pin is in: the project form fills its
+            // location from the pin. One OpenStreetMap lookup per new pin, so it is rate limited.
+            Route::get('/locations/at', \App\Http\Controllers\PinPlaceController::class)->middleware('throttle:30,1');
+            // Barangays by name, each with its city and province: the form's one barangay picker.
+            Route::get('/locations/barangays', \App\Http\Controllers\BarangaySearchController::class)->middleware('throttle:120,1');
             Route::get('/projects', [ProjectController::class, 'index']);
             Route::get('/project-list', [ProjectController::class, 'projects']);
             Route::get('/projects/by-province', [ProjectController::class, 'byProvince']);
