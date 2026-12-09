@@ -15,10 +15,12 @@ use App\Services\Inquiry\UnansweredInquiryService;
 use App\Services\McpFind\EventClock;
 use App\Services\Reports\Executive\ReportRange;
 use App\Support\Briefs;
+use App\Support\LeftCompany;
 use Closure;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 use Throwable;
 
@@ -139,7 +141,8 @@ final class TodayService
                 'reactivation_requests' => $this->section(
                     'Deactivated agents waiting for an admin to accept or decline their request to be switched back on.',
                     McpLinks::adminReactivationRequests(),
-                    fn (): array => ['count' => ReactivationRequest::query()->where('status', ReactivationRequest::PENDING)->count()],
+                    // Not the request of someone who has since left Filipino Homes.
+                    fn (): array => ['count' => LeftCompany::excludeAgents(ReactivationRequest::query()->where('status', ReactivationRequest::PENDING), 'agent_id')->count()],
                 ),
                 'audit_re_review' => $this->section(
                     'Listings sent back for another audit review.',
@@ -243,10 +246,23 @@ final class TodayService
 
     // ── The rest ────────────────────────────────────────────────────────────
 
-    /** @return array<string, mixed> */
+    /**
+     * The Unanswered Inquiries page's own queue and two of its filters, counted here rather than by its counts(), so that
+     * an inquiry for someone who has left Filipino Homes, or on a listing of theirs, is left out (as fh_inquiries does);
+     * the page itself still shows them.
+     *
+     * @return array<string, mixed>
+     */
     private function waitingForReply(): array
     {
-        $counts = $this->unanswered->counts();
+        $counts = [];
+
+        foreach (['all', 'office_number', 'inactive_agent'] as $filter) {
+            $query = $this->unanswered->queue($filter);
+            LeftCompany::excludeUsers($query, 'c.agent_user_id');
+            LeftCompany::excludeAgents($query, 'l.agent_id');
+            $counts[$filter] = (int) $query->count(DB::raw('DISTINCT c.id'));
+        }
 
         return [
             'count' => (int) $counts['all'],
@@ -261,7 +277,8 @@ final class TodayService
 
     /**
      * Briefs of the last LEAD_DAYS Manila days (today and the days before it), every one the Buyer & Seller Leads
-     * page lists: those on an admin's own link too. The grade is the page's, for buyers only; names and contact
+     * page lists: those on an admin's own link too, but not those sent through the link of someone who has left
+     * Filipino Homes (fh_leads leaves them out too). The grade is the page's, for buyers only; names and contact
      * details are not even read.
      *
      * @return array<string, mixed>
@@ -269,7 +286,10 @@ final class TodayService
     private function newLeads(): array
     {
         $range = ReportRange::between(Carbon::now(ReportRange::TZ)->subDays(self::LEAD_DAYS - 1)->toDateString(), ReportRange::today());
-        $within = fn () => ClientBrief::query()->where('created_at', '>=', $range->fromUtc())->where('created_at', '<', $range->toUtc());
+        $within = fn () => LeftCompany::excludeUsers(
+            LeftCompany::excludeAgents(ClientBrief::query()->where('created_at', '>=', $range->fromUtc())->where('created_at', '<', $range->toUtc()), 'client_briefs.agent_id'),
+            'client_briefs.user_id',
+        );
 
         // The database counts them; only the buyers are read, and a few hundred at a time (the grade needs each one's
         // answers, and a public form that anyone may fill in can have made a great many).
@@ -325,7 +345,8 @@ final class TodayService
 
     /**
      * The live events that start in the next EVENT_DAYS days, today (Manila) included, soonest first, with the
-     * first few named. A hidden one (not shown on the website) is still the admin's to run, so it counts.
+     * first few named. A hidden one (not shown on the website) is still the admin's to run, so it counts. Not an event
+     * hosted by someone who has left Filipino Homes.
      *
      * @return array<string, mixed>
      */
@@ -333,7 +354,7 @@ final class TodayService
     {
         $from = Carbon::now(ReportRange::TZ)->startOfDay();
         $placement = app(AgentEventPlacement::class);
-        $events = CompanyEvent::query()->live()->withHost()
+        $events = LeftCompany::excludeAgents(CompanyEvent::query()->live()->withHost(), 'company_events.agent_id')
             ->where('starts_at', '>=', $from->copy()->utc())
             ->where('starts_at', '<', $from->copy()->addDays(self::EVENT_DAYS)->utc())
             ->orderBy('starts_at')->orderBy('id')

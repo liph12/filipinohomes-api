@@ -34,8 +34,10 @@ final class MetricRegistry
      *
      *   v2  "answered" no longer counts the assistant's automatic messages; the 24-hour waiting figure; the audit
      *       queue; briefs by kind and an admin link's briefs; the compare note.
+     *   v3  people who have left FH (LeftCompany) are in no number: their listings, inquiries, leads, agent rows,
+     *       accounts and team places are left out.
      */
-    public const CACHE_VERSION = 'v2';
+    public const CACHE_VERSION = 'v3';
 
     /** The first day each source has data — earlier ranges are flagged partial. */
     public const DATA_SINCE = [

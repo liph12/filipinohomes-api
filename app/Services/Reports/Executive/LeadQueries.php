@@ -2,6 +2,7 @@
 
 namespace App\Services\Reports\Executive;
 
+use App\Support\LeftCompany;
 use App\Support\OfficeRegionMap;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -41,6 +42,12 @@ use Illuminate\Support\Facades\DB;
  * A user can own two agent rows (agents.user_id isn't unique), so a direct
  * message is credited through one derived table: each user's lowest live
  * agent id — never a direct join, which would count the lead twice.
+ *
+ * People who have left FH (LeftCompany) have no leads here: a listing
+ * inquiry on their listing drops out with the listing (ReportQueries), a
+ * direct message is credited only to an agent row that is still with FH, and
+ * their briefs and Buyer Form registrations are left out. An admin link's
+ * brief (no agent) stays.
  */
 final class LeadQueries
 {
@@ -177,7 +184,7 @@ final class LeadQueries
             ->join('roles as dmr', function ($join) {
                 $join->on('dmr.id', '=', 'dmu.role_id')->where('dmr.name', 'client');
             })
-            ->joinSub($this->agentOfUser(), 'dau', 'dau.user_id', '=', 'dmc.type_id')
+            ->joinSub(self::agentOfUser(), 'dau', 'dau.user_id', '=', 'dmc.type_id')
             ->join('agents as da', 'da.id', '=', 'dau.agent_id')
             ->leftJoinSub($replies, 'dmr2', 'dmr2.chat_id', '=', 'dmc.id')
             ->where('dmc.type', 'agent')
@@ -204,7 +211,7 @@ final class LeadQueries
      */
     public function briefs(ReportRange $range, ?string $kind = null): Builder
     {
-        return DB::table('client_briefs as cb')
+        return LeftCompany::excludeAgents(DB::table('client_briefs as cb'), 'cb.agent_id')
             ->leftJoin('agents as ba', 'ba.id', '=', 'cb.agent_id')
             ->where('cb.created_at', '>=', $range->fromUtc())
             ->where('cb.created_at', '<', $range->toUtc())
@@ -224,7 +231,7 @@ final class LeadQueries
     /** Clients who registered through an agent's Buyer Form in the range. */
     public function openHouse(ReportRange $range): Builder
     {
-        return DB::table('buyer_form_registrations as bfr')
+        return LeftCompany::excludeAgents(DB::table('buyer_form_registrations as bfr'), 'bf.agent_id')
             ->join('buyer_forms as bf', 'bf.id', '=', 'bfr.buyer_form_id')
             ->join('agents as oa', 'oa.id', '=', 'bf.agent_id')
             ->join('users as bru', 'bru.id', '=', 'bfr.user_id')
@@ -322,10 +329,14 @@ final class LeadQueries
         return $query;
     }
 
-    /** Each user's lowest live agent id — the one agent a direct message is credited to. */
-    private function agentOfUser(): Builder
+    /**
+     * Each user's lowest live agent id that is still with FH — the one agent a direct message is credited to.
+     * RowHydrator::directDetails() names the same agent. A user whose only agent rows have left gets none, so
+     * their direct messages are no lead.
+     */
+    public static function agentOfUser(): Builder
     {
-        return DB::table('agents')
+        return LeftCompany::excludeAgents(DB::table('agents'), 'agents.id')
             ->whereNull('deleted_at')
             ->whereNotNull('user_id')
             ->groupBy('user_id')

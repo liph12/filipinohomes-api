@@ -3,6 +3,7 @@
 namespace App\Services\Reports\Executive;
 
 use App\Models\User;
+use App\Support\LeftCompany;
 use App\Support\OfficeRegionMap;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -52,10 +53,10 @@ final class PeopleQueries
 
     // ── Users ───────────────────────────────────────────────────────────────
 
-    /** All users joined to their role (`u`, `r`). */
+    /** All users joined to their role (`u`, `r`), leaving out people who have left FH (LeftCompany). */
     public function users(): Builder
     {
-        return DB::table('users as u')->join('roles as r', 'r.id', '=', 'u.role_id');
+        return LeftCompany::excludeUsers(DB::table('users as u')->join('roles as r', 'r.id', '=', 'u.role_id'), 'u.id');
     }
 
     /** Users who have really used FH (see the class note). */
@@ -97,15 +98,19 @@ final class PeopleQueries
 
     // ── Agents ──────────────────────────────────────────────────────────────
 
-    /** Agent rows of agent-role users, not deleted (`agents`, `u`, `r`). */
+    /**
+     * Agent rows of agent-role users, not deleted (`agents`, `u`, `r`), and not of
+     * someone who has left FH (resigned or terminated — LeftCompany). Inactive and
+     * deactivated agents stay: they may come back.
+     */
     public function agents(): Builder
     {
-        return DB::table('agents')
+        return LeftCompany::excludeAgents(DB::table('agents')
             ->join('users as u', 'u.id', '=', 'agents.user_id')
             ->join('roles as r', function ($join) {
                 $join->on('r.id', '=', 'u.role_id')->where('r.name', 'agent');
             })
-            ->whereNull('agents.deleted_at');
+            ->whereNull('agents.deleted_at'), 'agents.id');
     }
 
     /** Agents whose status is active — the headcount. */

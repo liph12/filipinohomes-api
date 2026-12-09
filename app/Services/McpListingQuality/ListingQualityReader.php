@@ -15,6 +15,7 @@ use App\Services\McpListings\MyListingsReader;
 use App\Services\McpListingSearch\PublicListings;
 use App\Services\Reports\Executive\ReportRange;
 use App\Services\Reports\Executive\TeamDirectory;
+use App\Support\LeftCompany;
 use App\Support\OfficeRegionMap;
 use App\Support\PhilippinePin;
 use Illuminate\Database\Query\Builder;
@@ -325,8 +326,9 @@ final class ListingQualityReader extends ListingInsightsService
         }
 
         if ($agentId !== null) {
-            if (! DB::table('agents')->where('id', $agentId)->whereNull('deleted_at')->exists()) {
-                throw new InvalidArgumentException('There is no agent with that id. fh_find finds an agent by name; a deleted agent is not shown.');
+            // Someone who has left FH is as gone as a removed profile (LeftCompany).
+            if (! DB::table('agents')->where('id', $agentId)->whereNull('deleted_at')->exists() || LeftCompany::isLeftAgentId($agentId)) {
+                throw new InvalidArgumentException('There is no agent with that id. fh_find finds an agent by name; a deleted agent, or one who has left, is not shown.');
             }
 
             $ids = $ids === null || in_array($agentId, $ids, true) ? [$agentId] : [];
@@ -878,11 +880,12 @@ final class ListingQualityReader extends ListingInsightsService
 
     /**
      * The scope's listings that are not deleted, with the property, its category, its attributes, subtype and type, and
-     * its agent: the agent scope first (the listings' agent index leads when there is one).
+     * its agent: the agent scope first (the listings' agent index leads when there is one). A listing whose agent has left FH
+     * (LeftCompany) is in no count, list or agent ranking.
      */
     private function base(QualityScope $scope): Builder
     {
-        $query = DB::table('listings')
+        $query = LeftCompany::excludeAgents(DB::table('listings'), 'listings.agent_id')
             ->join('properties', 'properties.id', '=', 'listings.property_id')
             ->join('categories', 'categories.id', '=', 'listings.category_id')
             ->join('agents as a', 'a.id', '=', 'listings.agent_id')

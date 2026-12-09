@@ -5,6 +5,7 @@ namespace App\Services\Reports\Executive;
 use App\Mcp\Support\RecordLinks;
 use App\Models\Property;
 use App\Support\AvatarUrl;
+use App\Support\LeftCompany;
 use App\Support\OfficeRegionMap;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +23,10 @@ use Illuminate\Support\Str;
  * one rule: RecordLinks::onWebsite), and a brief's lead row names the brief,
  * so whoever links a row knows which page opens it.
  * Lookups are by primary key, for the page's ids only.
+ *
+ * Never names someone who has left FH (LeftCompany): the bases leave their
+ * records out already, and the person, agent, leader and lead-agent lookups
+ * here skip them too, so a stray id shows no name.
  */
 final class RowHydrator
 {
@@ -270,7 +275,7 @@ final class RowHydrator
             return [];
         }
 
-        $details = DB::table('users as u')
+        $details = LeftCompany::excludeUsers(DB::table('users as u'), 'u.id')
             ->leftJoin('roles as r', 'r.id', '=', 'u.role_id')
             ->whereIn('u.id', $ids)
             ->get(['u.id', 'u.name', 'u.avatar', 'u.created_at', 'u.last_online_at', 'r.name as role'])
@@ -300,7 +305,7 @@ final class RowHydrator
             return [];
         }
 
-        $details = DB::table('agents')
+        $details = LeftCompany::excludeAgents(DB::table('agents'), 'agents.id')
             ->leftJoin('users as u', 'u.id', '=', 'agents.user_id')
             ->whereIn('agents.id', $ids)
             ->get([
@@ -342,7 +347,7 @@ final class RowHydrator
                 $leaderIds[$agentId] = $teamId;
             }
         }
-        $leaderNames = $leaderIds === [] ? collect() : DB::table('agents')
+        $leaderNames = $leaderIds === [] ? collect() : LeftCompany::excludeAgents(DB::table('agents'), 'agents.id')
             ->leftJoin('users as u', 'u.id', '=', 'agents.user_id')
             ->whereIn('agents.id', array_keys($leaderIds))
             ->get(['agents.id', 'agents.first_name', 'agents.last_name', 'u.name as user_name'])
@@ -371,18 +376,16 @@ final class RowHydrator
 
     // ── Lead details (one primary-key lookup per source) ───────────────────
 
-    /** Direct-message chats with their client and the agent they're credited to (the user's lowest live agent row). */
+    /** Direct-message chats with their client and the agent they're credited to (LeadQueries::agentOfUser()). */
     private function directDetails(array $chatIds)
     {
         if ($chatIds === []) {
             return collect();
         }
-        $agentOfUser = DB::table('agents')->whereNull('deleted_at')->whereNotNull('user_id')
-            ->groupBy('user_id')->select('user_id', DB::raw('MIN(id) as agent_id'));
 
         return DB::table('chats as c')
             ->join('users as cu', 'cu.id', '=', 'c.user_id')
-            ->leftJoinSub($agentOfUser, 'au', 'au.user_id', '=', 'c.type_id')
+            ->leftJoinSub(LeadQueries::agentOfUser(), 'au', 'au.user_id', '=', 'c.type_id')
             ->leftJoin('agents as a', 'a.id', '=', 'au.agent_id')
             ->leftJoin('users as auser', 'auser.id', '=', 'a.user_id')
             ->whereIn('c.id', $chatIds)
@@ -400,7 +403,7 @@ final class RowHydrator
         }
 
         return DB::table('client_briefs as cb')
-            ->leftJoin('agents as a', 'a.id', '=', 'cb.agent_id')
+            ->leftJoin('agents as a', fn ($join) => $join->on('a.id', '=', 'cb.agent_id')->whereNotIn('a.id', LeftCompany::agentIds()))
             ->leftJoin('users as auser', 'auser.id', '=', 'a.user_id')
             ->whereIn('cb.id', $ids)
             ->get([
@@ -419,7 +422,7 @@ final class RowHydrator
         return DB::table('buyer_form_registrations as r')
             ->join('buyer_forms as f', 'f.id', '=', 'r.buyer_form_id')
             ->leftJoin('users as ru', 'ru.id', '=', 'r.user_id')
-            ->leftJoin('agents as a', 'a.id', '=', 'f.agent_id')
+            ->leftJoin('agents as a', fn ($join) => $join->on('a.id', '=', 'f.agent_id')->whereNotIn('a.id', LeftCompany::agentIds()))
             ->leftJoin('users as auser', 'auser.id', '=', 'a.user_id')
             ->whereIn('r.id', $ids)
             ->get([

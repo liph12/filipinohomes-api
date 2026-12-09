@@ -9,6 +9,7 @@ use App\Services\Reports\Executive\ReportContext;
 use App\Services\Reports\Executive\ReportQueries;
 use App\Services\Reports\Executive\ReportRange;
 use App\Services\Reports\Executive\TeamDirectory;
+use App\Support\LeftCompany;
 use App\Support\OfficeRegionMap;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -290,10 +291,15 @@ final class BreakdownService
         return $this->each($keys, fn ($k) => (string) (($names[(int) $k] ?? null) ?: "{$fallback} #{$k}"));
     }
 
-    /** @param  list<int>  $ids */
+    /**
+     * Agent names. The metric's rows leave out people who have left FH already; one who has left is never named
+     * here either (LeftCompany), whatever id reaches this.
+     *
+     * @param  list<int>  $ids
+     */
     private function agentLabels(array $ids, array $keys): array
     {
-        $rows = $ids === [] ? collect() : DB::table('agents')
+        $rows = $ids === [] ? collect() : LeftCompany::excludeAgents(DB::table('agents'), 'agents.id')
             ->leftJoin('users as u', 'u.id', '=', 'agents.user_id')
             ->whereIn('agents.id', $ids)
             ->get(['agents.id', 'agents.first_name', 'agents.last_name', 'u.name'])

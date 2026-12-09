@@ -12,6 +12,7 @@ use App\Services\Reports\Executive\ReportQueries;
 use App\Services\Reports\Executive\ReportRange;
 use App\Services\Reports\Executive\RowHydrator;
 use App\Services\Reports\Executive\TeamDirectory;
+use App\Support\LeftCompany;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -30,6 +31,8 @@ use InvalidArgumentException;
  *    cannot leak through it.
  *  - It does not write, and it does not pick one of many: at most LIMIT results, the closest first, and `more`
  *    when there were others, so a text that fits a hundred records says so and the person narrows it.
+ *  - It never finds someone who has left Filipino Homes (LeftCompany: resigned, terminated or a removed agent
+ *    profile), a listing of theirs, their place in a team or an event they hosted.
  *  - A link is built only by McpLinks, which is the one place that knows where the website keeps a page, and
  *    which page a record's `link` opens is RecordLinks' to say, as for every other tool.
  *
@@ -122,8 +125,9 @@ final class FindService
     // ── Agents ──────────────────────────────────────────────────────────────
 
     /**
-     * Agents whose first name, last name or account name has every word of the text, whatever their status (a
-     * deactivated or terminated agent is the one an admin most often has to find). Not agents that were deleted.
+     * Agents whose first name, last name or account name has every word of the text, active or not (an inactive or
+     * deactivated agent is the one an admin most often has to find). Not agents that were deleted, and not people who
+     * have left Filipino Homes.
      *
      * @return list<array<string, mixed>>
      */
@@ -133,6 +137,8 @@ final class FindService
         $query = DB::table('agents')
             ->leftJoin('users as u', 'u.id', '=', 'agents.user_id')
             ->whereNull('agents.deleted_at');
+
+        LeftCompany::excludeAgents($query, 'agents.id');
 
         $this->everyWord($query, $this->words($text), $columns);
         $this->closestFirst($query, $columns, $text);
@@ -175,7 +181,8 @@ final class FindService
 
     /**
      * Listings by code (an exact code first), then by words in the title, the address of the page or the code.
-     * Any category, so an Assume Balance listing is found too; not a deleted listing.
+     * Any category, so an Assume Balance listing is found too; not a deleted listing, and not a listing of someone who
+     * has left Filipino Homes.
      *
      * @return list<array<string, mixed>>
      */
@@ -193,6 +200,8 @@ final class FindService
             ->whereNull('properties.deleted_at')
             // A listing whose property was marked deleted (a status, not a soft delete) is gone for everyone.
             ->where('properties.status', '!=', 'deleted');
+
+        LeftCompany::excludeAgents($query, 'listings.agent_id');
 
         $this->everyWord($query, $this->words($text), ['listings.code', 'listings.name', 'listings.slug']);
         // A code is the only exact thing a listing has; its name is only ever part of one.
@@ -298,13 +307,14 @@ final class FindService
 
         $ids = $rows->pluck('id')->map(fn ($id): int => (int) $id)->all();
 
-        // The roster is what the Teams page shows: active places in the team, of agents that still exist.
-        $roster = DB::table('team_agents as ta')
+        // The roster is what the Teams page shows: active places in the team, of agents that still exist and are still
+        // with Filipino Homes.
+        $roster = LeftCompany::excludeAgents(DB::table('team_agents as ta')
             ->join('agents as a', 'a.id', '=', 'ta.agent_id')
             ->leftJoin('users as u', 'u.id', '=', 'a.user_id')
             ->whereIn('ta.team_id', $ids)
             ->where('ta.status', 'active')
-            ->whereNull('a.deleted_at')
+            ->whereNull('a.deleted_at'), 'ta.agent_id')
             ->orderBy('ta.id')
             ->get(['ta.team_id', 'ta.agent_id', 'ta.is_leader', 'a.first_name', 'a.last_name', 'u.name as user_name']);
 
@@ -335,13 +345,15 @@ final class FindService
     /**
      * Company events by title, live ones only (a deleted event is gone from the admin's page too). Those still to
      * come first, the soonest first, then the ones that are over, the latest first: what an admin looking for
-     * "the open house" most likely means.
+     * "the open house" most likely means. Not an event hosted by someone who has left Filipino Homes.
      *
      * @return list<array<string, mixed>>
      */
     private function events(string $text): array
     {
         $query = CompanyEvent::query()->live()->withHost();
+
+        LeftCompany::excludeAgents($query, 'company_events.agent_id');
 
         $this->everyWord($query, $this->words($text), ['company_events.title']);
 

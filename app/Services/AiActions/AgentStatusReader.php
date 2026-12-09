@@ -8,6 +8,7 @@ use App\Models\Agent;
 use App\Models\User;
 use App\Services\Agent\AgentStatusChanger;
 use App\Services\Inquiry\UnansweredInquiryService;
+use App\Support\LeftCompany;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -57,6 +58,16 @@ final class AgentStatusReader
             $agent->user?->isAdmin() ?? false,
             $this->changer->deactivationBlock($agent),
         );
+    }
+
+    /**
+     * Whether the agent has left Filipino Homes (resigned, terminated or removed: LeftCompany). Claude does not see such a
+     * person, so fh_agent_status_prepare answers them like an agent that is not there; bringing one back is done on the
+     * website (the Agents page, or a change Claude prepared before they left, confirmed there).
+     */
+    public function hasLeft(AgentStatusFacts $facts): bool
+    {
+        return LeftCompany::hasLeft($facts->agent->user, $facts->agent);
     }
 
     /** The name alone, for a list ("Set Maria Santos to Inactive"); null when there is no such agent. */

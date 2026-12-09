@@ -7,7 +7,6 @@ use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpPage;
 use App\Mcp\Support\McpRole;
 use App\Mcp\Support\RecordLinks;
-use App\Models\Agent;
 use App\Models\ReactivationRequest;
 use App\Models\User;
 use App\Services\FhOne\MetricService;
@@ -15,6 +14,7 @@ use App\Services\Reports\Executive\ReportQueries;
 use App\Services\Reports\Executive\ReportRange;
 use App\Services\Reports\Executive\RowHydrator;
 use App\Services\Reports\Executive\TeamDirectory;
+use App\Support\LeftCompany;
 use App\Support\OfficeRegionMap;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -24,8 +24,9 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Agent status and activity as an admin reads it: who is active, inactive, resigned, deactivated or terminated, who has
- * not been online for a while, and who is asking to be switched back on. It is what the admin tool fh_agents answers
+ * Agent status and activity as an admin reads it: who is active, inactive or deactivated, who has not been online for
+ * a while, and who is asking to be switched back on. People who have left Filipino Homes (LeftCompany: resigned,
+ * terminated, or a removed agent profile) are never listed, found or counted. It is what the admin tool fh_agents answers
  * with; the queries are here, outside app/Mcp, because the tools hold none (the fence test reads app/Mcp for them).
  *
  * Where each thing comes from, so that it is what the admin sees elsewhere and not a second opinion:
@@ -49,6 +50,14 @@ use Throwable;
  */
 final class AgentReader
 {
+    /**
+     * The statuses an answer can hold: every agent status but the ones of people who have left (LeftCompany::STATUSES),
+     * who are not shown at all.
+     *
+     * @var list<string>
+     */
+    public const STATUSES = ['active', 'inactive', 'deactivated'];
+
     /** The orders a list can come in. `request` is for the agents with a request waiting, the one waiting longest first. */
     public const SORTS = ['name', 'quietest', 'recent', 'newest', 'request'];
 
@@ -121,9 +130,7 @@ final class AgentReader
         return [
             'active' => 'Can use the dashboard, and their listings are public.',
             'inactive' => self::OFF.' Set by an admin, or from Leuterio Realty\'s record.',
-            'resigned' => self::OFF.' Has left; set by an admin, or from Leuterio Realty\'s record.',
             'deactivated' => self::OFF." The dormancy status: not online for {$days} days. Only this status can ask to be reactivated.",
-            'terminated' => self::OFF.' Employment ended; set by an admin, or from Leuterio Realty\'s record.',
         ];
     }
 
@@ -164,7 +171,7 @@ final class AgentReader
         $byStatus = (clone $others)->groupBy('agents.status')->selectRaw('agents.status as status, count(*) as n')->pluck('n', 'status');
         $counts = [];
 
-        foreach (Agent::STATUSES as $name) {
+        foreach (self::STATUSES as $name) {
             $counts[$name] = (int) ($byStatus[$name] ?? 0);
         }
 
@@ -213,7 +220,8 @@ final class AgentReader
 
     /**
      * The agents the filters keep, before the status is applied (so that the count of every status can be told) and
-     * without ordering or paging. Only agent accounts, as the Agents page lists them by default, and never a deleted one.
+     * without ordering or paging. Only agent accounts, as the Agents page lists them by default, never a deleted one and
+     * never someone who has left Filipino Homes.
      *
      * @param  array<string, mixed>  $input
      */
@@ -224,6 +232,8 @@ final class AgentReader
             ->join('roles as r', 'r.id', '=', 'u.role_id')
             ->where('r.name', 'agent')
             ->whereNull('agents.deleted_at');
+
+        LeftCompany::excludeAgents($query, 'agents.id');
 
         if (isset($input['team_id'])) {
             $this->inTeam($query, (int) $input['team_id']);
@@ -367,7 +377,8 @@ final class AgentReader
     /**
      * One agent in full: what a row has, and which teams they sit in, their last sign-in, all their listings, the
      * month's leads and the requests to be reactivated they have made before. Any agent row that is not deleted, so
-     * an id from fh_find works for a staff account too (and says what the account is).
+     * an id from fh_find works for a staff account too (and says what the account is). Someone who has left Filipino
+     * Homes is answered like an id that does not exist.
      *
      * @return array<string, mixed>
      *
@@ -384,8 +395,8 @@ final class AgentReader
             ->whereNull('agents.deleted_at')
             ->first([...$this->columns(), 'r.name as role']);
 
-        if ($row === null) {
-            throw new InvalidArgumentException('There is no agent with that id. fh_agents lists agents and fh_find finds one by name; a deleted agent is not shown.');
+        if ($row === null || LeftCompany::isLeftAgentId($agentId)) {
+            throw new InvalidArgumentException('There is no agent with that id. fh_agents lists agents and fh_find finds one by name; a deleted agent, or someone who has left Filipino Homes, is not shown.');
         }
 
         $requests = $this->pendingRequests([$agentId]);
@@ -729,7 +740,7 @@ final class AgentReader
         return [
             'quiet' => "last_online is the last time the website saw the agent open it (a presence stamp, not a sign-in); an agent never seen is counted from the day their account was made. Two rules read it. The AI Report's \"Dormant {$report}+ days\" number counts agents whose status is active and who were last online {$report} or more days ago. The deactivation rule uses {$rule} days: an admin can set Deactivated only for an agent who has been away that long. quiet_days keeps agents of any status away for that many days; a row says over_{$report}_days or over_{$rule}_days when it applies.",
             'team' => 'team is the one the AI Report counts the agent in (an agent who sits in two teams is counted in the lower-numbered one); the team_id filter uses the same rule, and 0 means no team.',
-            'list' => 'Agent accounts only, as the Agents page lists them by default, and never a deleted agent. An admin or staff account with an agent profile is not listed; ask for it by agent_id. A name search looks at names only.',
+            'list' => 'Agent accounts only, as the Agents page lists them by default, and never a deleted agent. People who have left Filipino Homes (resigned, terminated or removed) are not shown and not counted. An admin or staff account with an agent profile is not listed; ask for it by agent_id. A name search looks at names only.',
         ];
     }
 }

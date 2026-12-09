@@ -10,6 +10,7 @@ use App\Mcp\Support\RecordLinks;
 use App\Models\AssumeDetail;
 use App\Services\Reports\Executive\ReportRange;
 use App\Services\Reports\Executive\TeamDirectory;
+use App\Support\LeftCompany;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -23,7 +24,8 @@ use InvalidArgumentException;
  * Whose listings: only those of the agents in the ListingScope, which the server fixed before this was asked
  * (`listings.agent_id IN (...)` is the first condition of every query, so the agent's index leads and a listing of
  * somebody else cannot be reached by any argument). A listing outside the scope answers exactly like one that does
- * not exist.
+ * not exist. A listing of an agent who has left Filipino Homes (LeftCompany) is left out too, whatever the scope
+ * holds: it is in no page, no count and no member's line, and asked for by id it answers like one that does not exist.
  *
  * What it will not do, on purpose:
  *  - It gives no contact detail, no photo, no file and no street address or map pin. Every answer is built field by
@@ -306,11 +308,12 @@ final class MyListingsReader
 
     /**
      * The scope's listings that are not deleted, with the property and the category: the agent scope is the first
-     * condition, so the listings' agent index is what the query starts from.
+     * condition, so the listings' agent index is what the query starts from. An agent who has left Filipino Homes is
+     * left out here as well, so this does not depend on the scope having been fixed for them upstream.
      */
     private function base(array $agentIds): Builder
     {
-        return DB::table('listings')
+        $query = DB::table('listings')
             ->whereIn('listings.agent_id', $agentIds)
             ->join('properties', 'properties.id', '=', 'listings.property_id')
             ->leftJoin('categories', 'categories.id', '=', 'listings.category_id')
@@ -318,6 +321,8 @@ final class MyListingsReader
             ->whereNull('properties.deleted_at')
             // A listing whose property was marked deleted (a status, not a soft delete) is gone for everyone.
             ->where('properties.status', '!=', 'deleted');
+
+        return LeftCompany::excludeAgents($query, 'listings.agent_id');
     }
 
     /** The listings a page is about, before they are ordered. */
@@ -692,6 +697,7 @@ final class MyListingsReader
             ->whereIn('ul.agent_id', $agentIds)
             ->when($listingIds !== null, fn (Builder $q) => $q->whereIn('ul.id', (array) $listingIds))
             ->whereNull('ul.deleted_at')
+            ->tap(fn (Builder $q) => LeftCompany::excludeAgents($q, 'ul.agent_id'))
             ->join('chats as ch', function ($join): void {
                 $join->on('ch.type_id', '=', 'ul.id')->where('ch.type', 'listing');
             })
@@ -769,6 +775,7 @@ final class MyListingsReader
         // The most to do first, then the most listings, then the lowest id (so the order is the same every time).
         usort($ranked, fn (array $a, array $b): int => [$b['needs_attention'], $b['listings'], $a['id']] <=> [$a['needs_attention'], $a['listings'], $b['id']]);
 
+        // The counts come from base(), which leaves out anyone who has left Filipino Homes, so nobody here is named who has.
         $shown = array_slice($ranked, 0, self::BY_AGENT_MAX);
         $names = DB::table('agents as a')
             ->leftJoin('users as au', 'au.id', '=', 'a.user_id')

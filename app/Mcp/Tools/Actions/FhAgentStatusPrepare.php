@@ -24,7 +24,7 @@ use Laravel\Mcp\Server\Attributes\Title;
  */
 #[Name('fh_agent_status_prepare')]
 #[Title('Filipino Homes: prepare an agent\'s status change (confirmed on the website)')]
-#[Description('Prepares setting one agent\'s status (active, inactive, resigned, deactivated or terminated) for an admin to confirm on the Filipino Homes website. It only prepares: nothing changes until the admin opens the link, reads what will happen as the website shows it (the status before and after, how many public listings leave or come back, the inquiries still waiting for a reply) and presses the button there. Give agent_id (fh_agents or fh_find gives it) and the status. One agent per call; a newer call for the same agent replaces the earlier one. It is refused for an admin, for the admin\'s own profile, for a status the agent already has, and for deactivated when the agent was online within the last 45 days (the website says to use inactive then). Returns the link to give the admin, what the page will show, and when it expires.')]
+#[Description('Prepares setting one agent\'s status (active, inactive, resigned, deactivated or terminated) for an admin to confirm on the Filipino Homes website. It only prepares: nothing changes until the admin opens the link, reads what will happen as the website shows it (the status before and after, how many public listings leave or come back, the inquiries still waiting for a reply) and presses the button there. Give agent_id (fh_agents or fh_find gives it) and the status. One agent per call; a newer call for the same agent replaces the earlier one. It is refused for an admin, for the admin\'s own profile, for a status the agent already has, and for deactivated when the agent was online within the last 45 days (the website says to use inactive then). Someone who has left Filipino Homes (resigned, terminated or removed) is not found here: bringing them back is done on the website. Returns the link to give the admin, what the page will show, and when it expires.')]
 final class FhAgentStatusPrepare extends ActionTool
 {
     protected function audience(): McpRole
@@ -56,7 +56,8 @@ final class FhAgentStatusPrepare extends ActionTool
         $status = (string) $input['status'];
 
         $facts = $reader->facts($agentId);
-        $refusal = $reader->refusal($facts, $status, $actor->user);
+        // Someone who has left Filipino Homes is not found here, like an id that is not there.
+        $refusal = $facts !== null && $reader->hasLeft($facts) ? 'That agent could not be found.' : $reader->refusal($facts, $status, $actor->user);
 
         // What the dropdown would refuse is refused here, before anything is saved.
         if ($facts === null || $refusal !== null) {

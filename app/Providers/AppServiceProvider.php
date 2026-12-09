@@ -8,6 +8,7 @@ use App\Services\AuditMailService;
 use App\Services\TeamLeadershipService;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
@@ -141,6 +142,11 @@ class AppServiceProvider extends ServiceProvider
         // handled at each Mail::send call site via try/catch +
         // AuditMailService::recordFailure (Laravel doesn't expose
         // a MessageFailed event).
+        // People who left FH (resigned, terminated, agent profile removed)
+        // get no email: their addresses come off every message before it
+        // leaves, and a message with nobody left is not sent (LeftCompany).
+        Event::listen(MessageSending::class, [\App\Mail\LeftCompanyMailGate::class, 'handle']);
+
         Event::listen(MessageSent::class, function (MessageSent $event) {
             app(AuditMailService::class)->recordSent($event);
         });

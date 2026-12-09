@@ -11,6 +11,7 @@ use App\Services\Inquiry\InquiryAiReplyService;
 use App\Services\Inquiry\UnansweredInquiryService;
 use App\Services\Reports\Executive\ReportQueries;
 use App\Services\Reports\Executive\ReportRange;
+use App\Support\LeftCompany;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -35,6 +36,10 @@ use InvalidArgumentException;
  * to the thread and the page. Never the text of a message in a queue (the thread, which is the InboxReader's, has
  * it fenced), and never a photo or an avatar.
  *
+ * People who have left Filipino Homes (LeftCompany) are not in either queue: an inquiry whose agent left, or on a
+ * listing of someone who left, is not listed or counted (here, not in UnansweredInquiryService, whose page still
+ * shows those clients), their agent id is refused like an unknown one, and a client who has since left is not named.
+ *
  * Indexes the filters use (the chats and messages tables are large): the status of a conversation drives both
  * queues (conversations.status), a listing narrows through chats(type, type_id), an agent through
  * conversations.agent_user_id, and the replies and the client's messages are looked up by messages.conversation_id,
@@ -47,6 +52,9 @@ final class InquiriesService
     public const DEFAULT_QUEUE = 'unanswered';
 
     public const MAX_DAYS = 366;
+
+    /** The name a client who has since left Filipino Homes is given: nothing that says who they were. */
+    public const FORMER_MEMBER = 'Former member';
 
     public function __construct(
         private readonly ReportQueries $reports,
@@ -114,7 +122,8 @@ final class InquiriesService
     {
         $row = DB::table('agents')->where('id', $agentId)->first(['user_id']);
 
-        if ($row === null) {
+        // Someone who has left Filipino Homes is answered like an agent that does not exist.
+        if ($row === null || LeftCompany::isLeftAgentId($agentId)) {
             throw new InvalidArgumentException('No agent has that id.');
         }
 
@@ -132,6 +141,10 @@ final class InquiriesService
     {
         $base = function () use ($filters): Builder {
             $query = $this->reports->pendingInquiries();
+
+            // Not an inquiry for someone who has left Filipino Homes, or on a listing of theirs.
+            LeftCompany::excludeUsers($query, 'pcv.agent_user_id');
+            LeftCompany::excludeAgents($query, 'listings.agent_id');
 
             if ($filters['from'] !== null) {
                 $query->where('pcv.created_at', '>=', $filters['from']);
@@ -161,7 +174,7 @@ final class InquiriesService
                 'listings.id as listing_id', 'listings.name as listing_name', 'listings.slug as listing_slug', 'listings.code as listing_code', DB::raw('0 as listing_removed'),
                 // Whether the website lists it: the listing's visibility and its own agent's state (the report's chain joins the owner).
                 'listings.visibility as listing_visibility', 'owner.status as listing_agent_status', 'owner.deleted_at as listing_agent_deleted_at',
-                'inq.name as client_name', 'clag.first_name as client_first', 'clag.last_name as client_last', 'inq_role.name as client_role',
+                'chats.user_id as client_user_id', 'inq.name as client_name', 'clag.first_name as client_first', 'clag.last_name as client_last', 'inq_role.name as client_role',
                 'cag.id as agent_id', 'cag.first_name as agent_first', 'cag.last_name as agent_last', 'cau.name as agent_account_name', 'cag.status as agent_status',
                 DB::raw('NULL as office_number_at'), DB::raw('NULL as office_number_source'),
                 ...InquiryFacts::onFileColumns('inq', 'clag', 'client'),
@@ -192,6 +205,11 @@ final class InquiriesService
     {
         $base = function (string $filter = 'all') use ($filters): Builder {
             $query = $this->unanswered->queue($filter);
+
+            // Not an inquiry for someone who has left Filipino Homes, or on a listing of theirs. Done here and not in
+            // UnansweredInquiryService: the website's Unanswered Inquiries page still shows these clients.
+            LeftCompany::excludeUsers($query, 'c.agent_user_id');
+            LeftCompany::excludeAgents($query, 'l.agent_id');
 
             if ($filters['from'] !== null) {
                 $query->where('c.created_at', '>=', $filters['from']);
@@ -224,7 +242,7 @@ final class InquiriesService
                 'l.id as listing_id', 'l.name as listing_name', 'l.slug as listing_slug', 'l.code as listing_code',
                 DB::raw('CASE WHEN l.deleted_at IS NULL THEN 0 ELSE 1 END as listing_removed'),
                 'l.visibility as listing_visibility', 'lo.status as listing_agent_status', 'lo.deleted_at as listing_agent_deleted_at',
-                'cu.name as client_name', 'ca.first_name as client_first', 'ca.last_name as client_last', 'cr.name as client_role',
+                'ch.user_id as client_user_id', 'cu.name as client_name', 'ca.first_name as client_first', 'ca.last_name as client_last', 'cr.name as client_role',
                 'a.id as agent_id', 'a.first_name as agent_first', 'a.last_name as agent_last', 'au.name as agent_account_name', 'a.status as agent_status',
                 'esc.created_at as office_number_at', 'esc.source as office_number_source',
                 ...InquiryFacts::onFileColumns('cu', 'ca', 'client'),
@@ -263,8 +281,11 @@ final class InquiriesService
         $heard = $this->clientMessages(array_map(fn (object $row): int => (int) $row->conversation_id, $found));
         $away = $queue === 'unanswered' ? $this->facts->away(array_map(fn (object $row): int => (int) $row->agent_user_id, $found)) : [];
         $pageLink = $queue === 'unanswered' ? McpLinks::adminUnansweredInquiries() : McpLinks::adminInquiries();
+        $leftClients = $this->leftUsers(array_map(fn (object $row): ?int => $row->client_user_id === null ? null : (int) $row->client_user_id, $found));
 
-        return array_map(function (object $row) use ($heard, $away, $queue, $pageLink): array {
+        return array_map(function (object $row) use ($heard, $away, $queue, $pageLink, $leftClients): array {
+            $clientLeft = $row->client_user_id !== null && isset($leftClients[(int) $row->client_user_id]);
+
             // Waiting counts from the approval for an approved inquiry (as the page does), from the sending otherwise.
             $since = $row->approved_at ?? $row->sent_at;
             $minutes = InquiryFacts::minutesSince($since);
@@ -302,7 +323,8 @@ final class InquiriesService
                     'status' => $row->agent_status,
                     'link' => $row->agent_id === null ? null : RecordLinks::agent(McpRole::Admin, (int) $row->agent_id, null, false),
                 ],
-                'client' => [
+                // Someone who asked and has since left Filipino Homes is not named.
+                'client' => $clientLeft ? ['name' => self::FORMER_MEMBER, 'role' => null] : [
                     // A client by their account's name; an agent or an admin who asked, by the name on their profile.
                     // A client's account name is whatever they typed when they signed up, so it is boxed like the rest of what they wrote.
                     'name' => $row->client_role === 'client'
@@ -330,6 +352,22 @@ final class InquiriesService
                 ],
             ];
         }, $found);
+    }
+
+    /**
+     * Which of these accounts belong to someone who has left Filipino Homes, as a set (user id => true).
+     *
+     * @param  list<int|null>  $userIds
+     * @return array<int, true>
+     */
+    private function leftUsers(array $userIds): array
+    {
+        $userIds = array_values(array_unique(array_filter($userIds, fn (?int $id): bool => $id !== null)));
+
+        return $userIds === [] ? [] : array_fill_keys(
+            LeftCompany::userIds()->whereIn('lu_a.user_id', $userIds)->pluck('user_id')->map(fn ($id): int => (int) $id)->all(),
+            true,
+        );
     }
 
     /**

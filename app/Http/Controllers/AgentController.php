@@ -972,7 +972,17 @@ class AgentController extends Controller
             ->first();
 
         if (! $agent) {
-            return new UserResource($user->load('role'));
+            // A removed agent profile: `status` = removed drives the same
+            // blocked screen a resigned agent sees (EnsureAgentActive blocks
+            // everything else).
+            $status = \App\Http\Middleware\EnsureAgentActive::statusOf($user->load('role'));
+            if ($status === \App\Support\LeftCompany::REMOVED) {
+                return response()->json([
+                    'data' => array_merge((new UserResource($user))->resolve(request()), ['status' => $status]),
+                ]);
+            }
+
+            return new UserResource($user);
         }
 
         return new AgentResource($agent);

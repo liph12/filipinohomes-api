@@ -12,6 +12,7 @@ use App\Services\MailHealthService;
 use App\Services\McpCapabilities\CapabilitySwitch;
 use App\Services\McpOAuth\OAuthClients;
 use App\Services\McpOAuth\OAuthSwitch;
+use App\Support\LeftCompany;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -272,10 +273,10 @@ final class SystemStatusReader
         ];
     }
 
-    /** @return array<string, int> the AI connections that are open now, by the kind of AI */
+    /** @return array<string, int> the AI connections that are open now, by the kind of AI (not those of people who have left Filipino Homes) */
     private function connections(Carbon $now): array
     {
-        return DB::table('mcp_connections')->whereNull('revoked_at')->where('expires_at', '>', $now)
+        return LeftCompany::excludeUsers(DB::table('mcp_connections')->whereNull('revoked_at')->where('expires_at', '>', $now), 'mcp_connections.user_id')
             ->selectRaw('client_id, COUNT(*) as n')->groupBy('client_id')->orderByDesc('n')->limit(10)->get()
             ->mapWithKeys(fn (object $row): array => [(string) $row->client_id => (int) $row->n])
             ->all();

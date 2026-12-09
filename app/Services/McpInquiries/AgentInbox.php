@@ -9,6 +9,7 @@ use App\Mcp\Support\McpRole;
 use App\Mcp\Support\RecordLinks;
 use App\Services\Inquiry\UnansweredInquiryService;
 use App\Services\Reports\Executive\ReportRange;
+use App\Support\LeftCompany;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -37,6 +38,9 @@ use InvalidArgumentException;
  * timestamp, fires an event or queues anything; it is plain selects with the columns named (no model, so no hook can
  * write), and never a phone number, an email address, an address or a photo: a person's contact is a block that says
  * only what is on file. The tests watch every statement of a call.
+ *
+ * People who have left Filipino Homes (LeftCompany) are not in a team's inbox, a listing of theirs is not shown, and a
+ * client who has since left is not named ("Former member").
  *
  * Indexes the queries use (chats and messages are large): conversations by agent_user_id and status, chats by
  * (type, type_id) for a listing, messages by (conversation_id, created_at) for the page's few conversations at once,
@@ -83,7 +87,8 @@ final class AgentInbox
     }
 
     /**
-     * Who the members are, by account id: the inquiries name the agent by their account.
+     * Who the members are, by account id: the inquiries name the agent by their account. Not a member who has left
+     * Filipino Homes: their inquiries are not in the team's inbox.
      *
      * @param  list<int>  $agentIds
      * @return array<int, array{agent_id: int, name: string|null, status: string|null}>
@@ -96,9 +101,9 @@ final class AgentInbox
             return $out;
         }
 
-        foreach (DB::table('agents as a')
+        foreach (LeftCompany::excludeAgents(DB::table('agents as a')
             ->leftJoin('users as u', 'u.id', '=', 'a.user_id')
-            ->whereIn('a.id', $agentIds)->whereNotNull('a.user_id')->whereNull('a.deleted_at')
+            ->whereIn('a.id', $agentIds)->whereNotNull('a.user_id')->whereNull('a.deleted_at'), 'a.id')
             ->get(['a.id', 'a.user_id', 'a.first_name', 'a.last_name', 'a.status', 'u.name as account_name']) as $row) {
             $out[(int) $row->user_id] = [
                 'agent_id' => (int) $row->id,
@@ -279,7 +284,7 @@ final class AgentInbox
                 DB::raw('CASE WHEN l.deleted_at IS NULL THEN 0 ELSE 1 END as listing_removed'),
                 'lp.status as listing_status',
                 'l.visibility as listing_visibility', 'lo.status as listing_agent_status', 'lo.deleted_at as listing_agent_deleted_at', 'lo.user_id as listing_owner_user_id',
-                'cu.name as client_name', 'ca.first_name as client_first', 'ca.last_name as client_last', 'cr.name as client_role',
+                'l.agent_id as listing_agent_id', 'ch.user_id as client_user_id', 'cu.name as client_name', 'ca.first_name as client_first', 'ca.last_name as client_last', 'cr.name as client_role',
                 ...InquiryFacts::onFileColumns('cu', 'ca', 'client'),
             ]);
 
@@ -311,7 +316,13 @@ final class AgentInbox
         $needsReply = $view === 'needs_reply' ? array_flip($conversations) : $this->needReply($conversations);
         $pageLink = $scope->team ? McpLinks::teamInquiries() : McpLinks::agentInquiries();
 
-        return array_map(function (object $row) use ($scope, $heard, $unread, $needsReply, $pageLink): array {
+        // Who has left Filipino Homes among the page's listing owners and clients: not shown, not named.
+        $ownerIds = array_values(array_unique(array_filter(array_map(fn (object $row): ?int => $row->listing_agent_id === null ? null : (int) $row->listing_agent_id, $found))));
+        $clientIds = array_values(array_unique(array_filter(array_map(fn (object $row): ?int => $row->client_user_id === null ? null : (int) $row->client_user_id, $found))));
+        $leftOwners = $ownerIds === [] ? [] : array_flip(LeftCompany::agentIds()->whereIn('lc_a.id', $ownerIds)->pluck('id')->map(fn ($id): int => (int) $id)->all());
+        $leftClients = $clientIds === [] ? [] : array_flip(LeftCompany::userIds()->whereIn('lu_a.user_id', $clientIds)->pluck('user_id')->map(fn ($id): int => (int) $id)->all());
+
+        return array_map(function (object $row) use ($scope, $heard, $unread, $needsReply, $pageLink, $leftOwners, $leftClients): array {
             $id = (int) $row->conversation_id;
             $waits = isset($needsReply[$id]);
             $since = $row->approved_at ?? $row->sent_at;
@@ -325,7 +336,8 @@ final class AgentInbox
                 'chat_id' => (int) $row->chat_id,
                 'status' => (string) $row->status,
             ] + ($scope->team ? ['member' => $this->member($scope, (int) $row->agent_user_id)] : []) + [
-                'listing' => $row->listing_id === null ? null : [
+                // A listing of someone who has left Filipino Homes is not shown.
+                'listing' => $row->listing_id === null || ($row->listing_agent_id !== null && isset($leftOwners[(int) $row->listing_agent_id])) ? null : [
                     'id' => (int) $row->listing_id,
                     'name' => $row->listing_name === null ? null : mb_substr((string) $row->listing_name, 0, 160),
                     'code' => $row->listing_code,
@@ -339,7 +351,8 @@ final class AgentInbox
                     ),
                     'removed' => (bool) $row->listing_removed,
                 ],
-                'client' => [
+                // Someone who asked and has since left Filipino Homes is not named.
+                'client' => $row->client_user_id !== null && isset($leftClients[(int) $row->client_user_id]) ? ['name' => InquiriesService::FORMER_MEMBER, 'role' => null] : [
                     // A client by their account's name, which is whatever they typed when they signed up, so it is boxed like
                     // the rest of what they wrote; an agent or an admin who asked, by the name on their profile.
                     'name' => $row->client_role === 'client'

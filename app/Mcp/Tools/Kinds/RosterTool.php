@@ -38,7 +38,7 @@ abstract class RosterTool extends ReportTool
 
         return [
             'teams' => McpTeams::roster($actor->user, $only),
-            'note' => 'The reports credit a person who sits in two teams to the lower-numbered one only, so the other team\'s numbers leave them out (counted_in_team_numbers is false). A member who has left can still be listed until their place in the team is closed.',
+            'note' => 'The reports credit a person who sits in two teams to the lower-numbered one only, so the other team\'s numbers leave them out (counted_in_team_numbers is false). People who have left Filipino Homes are not shown.',
         ];
     }
 }

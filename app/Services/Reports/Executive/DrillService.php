@@ -2,6 +2,7 @@
 
 namespace App\Services\Reports\Executive;
 
+use App\Support\LeftCompany;
 use App\Support\OfficeRegionMap;
 use App\Support\RegionMap;
 use App\Support\SingleFlight;
@@ -262,9 +263,10 @@ final class DrillService
         return count($ids).' projects';
     }
 
+    /** An agent filter's label. Someone who has left FH is not named (LeftCompany): "Agent #id". */
     private function agentName(int $agentId): string
     {
-        $row = DB::table('agents')->leftJoin('users as u', 'u.id', '=', 'agents.user_id')
+        $row = LeftCompany::excludeAgents(DB::table('agents'), 'agents.id')->leftJoin('users as u', 'u.id', '=', 'agents.user_id')
             ->where('agents.id', $agentId)->first(['agents.first_name', 'agents.last_name', 'u.name']);
         $name = $row ? trim(trim((string) $row->first_name).' '.trim((string) $row->last_name)) : '';
 

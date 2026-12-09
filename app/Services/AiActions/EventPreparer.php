@@ -20,6 +20,7 @@ use App\Services\Events\CompanyEventWriter;
 use App\Services\Events\EventPlacementWords;
 use App\Services\Events\EventSeats;
 use App\Services\Events\EventSummary;
+use App\Support\LeftCompany;
 use Carbon\Carbon;
 use Illuminate\Support\Arr;
 use Illuminate\Validation\ValidationException;
@@ -343,13 +344,15 @@ final class EventPreparer
 
     /**
      * A live event this person may manage: any for an admin, their own for an agent or a team leader. Anything else is
-     * answered as an event that is not there, so nobody learns of other people's events.
+     * answered as an event that is not there, so nobody learns of other people's events. So is the event of an agent who
+     * has left Filipino Homes (LeftCompany): a company event, or an inactive agent's, stays.
      *
      * @throws Refusal
      */
     private function manageable(McpActor $actor, int $eventId): CompanyEvent
     {
-        $event = CompanyEvent::live()->find($eventId);
+        $live = CompanyEvent::live();
+        $event = LeftCompany::excludeAgents($live, $live->qualifyColumn('agent_id'))->find($eventId);
 
         if ($event === null || ($actor->role !== McpRole::Admin && (int) $event->created_by !== (int) $actor->user->id)) {
             throw new Refusal('There is no event like that among the ones this person can change. Check their list of events and choose one from it.');

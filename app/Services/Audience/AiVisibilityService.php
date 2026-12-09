@@ -3,6 +3,7 @@
 namespace App\Services\Audience;
 
 use App\Models\AiEvent;
+use App\Support\LeftCompany;
 use App\Support\VariantUrl;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -353,7 +354,8 @@ class AiVisibilityService
             ->orderByDesc($tieBreak[0])
             ->orderByDesc($tieBreak[1])
             ->orderBy('path')
-            ->limit(max(1, $top))
+            // A little over $top: the pages of people who have left are dropped below, and the list should still be full.
+            ->limit(max(1, $top) + self::LEFT_PAGE_SLACK)
             ->get();
 
         $slugs = $pages->pluck('path')
@@ -363,20 +365,65 @@ class AiVisibilityService
         $names = $slugs->isEmpty()
             ? collect()
             : DB::table('listings')->whereIn('slug', $slugs)->whereNull('deleted_at')->pluck('name', 'slug');
+        $gone = $this->pagesOfPeopleWhoLeft($pages->pluck('path')->all(), $slugs->all());
 
         return [
             'totals' => $totals,
             'sources' => $sources,
-            'top_pages' => $pages->map(fn ($row) => [
-                'path' => $row->path,
-                'title' => $names->get(ltrim($row->path, '/')),
-                'views' => (int) $row->views,
-                'clicks' => (int) $row->clicks,
-                'crawls' => (int) $row->crawls,
-            ])->all(),
+            'top_pages' => $pages
+                ->reject(fn ($row) => isset($gone[strtolower((string) $row->path)]))
+                ->take(max(1, $top))
+                ->map(fn ($row) => [
+                    'path' => $row->path,
+                    'title' => $names->get(ltrim($row->path, '/')),
+                    'views' => (int) $row->views,
+                    'clicks' => (int) $row->clicks,
+                    'crawls' => (int) $row->crawls,
+                ])->values()->all(),
             'pages_seen' => (int) ($pages->first()->pages_seen ?? 0),
             'suspicious_total' => $suspiciousTotal,
         ];
+    }
+
+    /** How many more top pages overview() reads than it shows, to make up for the pages of people who have left. */
+    private const LEFT_PAGE_SLACK = 25;
+
+    /**
+     * Which of these paths are the page of someone who has left FH (LeftCompany): a listing page (/{slug}) whose
+     * owner left, or an agent profile (/agents/{name}-{id}) of an agent who left. overview() (the MCP's
+     * fh_ai_visibility) neither names nor ranks them.
+     *
+     * @param  list<string>  $paths
+     * @param  list<string>  $slugs  the listing slugs among them
+     * @return array<string, true> lowercased path => true
+     */
+    private function pagesOfPeopleWhoLeft(array $paths, array $slugs): array
+    {
+        $gone = [];
+
+        if ($slugs !== []) {
+            foreach (DB::table('listings')->whereIn('slug', $slugs)->whereIn('agent_id', LeftCompany::agentIds())->pluck('slug') as $slug) {
+                $gone['/'.strtolower((string) $slug)] = true;
+            }
+        }
+
+        $agentPaths = [];
+        foreach ($paths as $path) {
+            // The profile resolves an agent by the trailing id, whatever name comes before it.
+            if (preg_match('~^/agents/(?:[^/]*-)?(\d+)$~', (string) $path, $m)) {
+                $agentPaths[(int) $m[1]][] = (string) $path;
+            }
+        }
+
+        if ($agentPaths !== []) {
+            foreach (LeftCompany::agentIds()->whereIn('lc_a.id', array_keys($agentPaths))->pluck('lc_a.id') as $agentId) {
+                foreach ($agentPaths[(int) $agentId] ?? [] as $path) {
+                    $gone[strtolower($path)] = true;
+                }
+            }
+        }
+
+        return $gone;
     }
 
     /** @return array{0: string, 1: list<string>} SUSPICIOUS_PATHS as one SQL condition and its bindings */

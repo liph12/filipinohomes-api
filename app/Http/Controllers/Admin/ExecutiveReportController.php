@@ -152,7 +152,7 @@ class ExecutiveReportController extends Controller
         $perPage = (int) ($data['per_page'] ?? 25);
 
         return response()->json(Cache::remember(
-            'exec-report:v1:sold-claims:'.$range->key().':'.sha1(json_encode([$tier, $filters, $page, $perPage])),
+            'exec-report:v2:sold-claims:'.$range->key().':'.sha1(json_encode([$tier, $filters, $page, $perPage])),
             300,
             fn () => $claims->page($range, Carbon::now(), $tier, $filters, $page, $perPage),
         ));

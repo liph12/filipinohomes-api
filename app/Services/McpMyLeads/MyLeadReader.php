@@ -11,6 +11,7 @@ use App\Models\ClientBrief;
 use App\Services\McpLeads\LeadReader;
 use App\Services\Reports\Executive\ReportRange;
 use App\Support\Briefs;
+use App\Support\LeftCompany;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -257,11 +258,18 @@ final class MyLeadReader
             return new Collection;
         }
 
-        return DB::table('listings')
+        $listings = DB::table('listings')
             ->leftJoin('properties', 'properties.id', '=', 'listings.property_id')
             ->leftJoin('agents as listing_agents', 'listing_agents.id', '=', 'listings.agent_id')
             ->whereIn('listings.id', $ids)
-            ->get(['listings.id', 'listings.agent_id', 'listings.name', 'listings.code', 'listings.slug', 'listings.visibility', 'listings.deleted_at', 'properties.status as property_status', 'listing_agents.status as agent_status', 'listing_agents.deleted_at as agent_deleted_at'])
+            ->get(['listings.id', 'listings.agent_id', 'listings.name', 'listings.code', 'listings.slug', 'listings.visibility', 'listings.deleted_at', 'properties.status as property_status', 'listing_agents.status as agent_status', 'listing_agents.deleted_at as agent_deleted_at']);
+
+        // Whether the listing's agent has left Filipino Homes: such a listing is not shown (see lead()).
+        $agentIds = $listings->pluck('agent_id')->filter()->unique()->values()->all();
+        $left = $agentIds === [] ? [] : array_flip(LeftCompany::agentIds()->whereIn('lc_a.id', $agentIds)->pluck('id')->map(fn ($id): int => (int) $id)->all());
+
+        return $listings
+            ->map(fn (object $listing): object => (object) ([...(array) $listing, 'owner_left' => $listing->agent_id !== null && isset($left[(int) $listing->agent_id])]))
             ->keyBy('id');
     }
 
@@ -335,7 +343,11 @@ final class MyLeadReader
         }
 
         if (! $buyer) {
-            $lead['listing'] = $brief->listing_id === null ? null : $this->listing((int) $brief->listing_id, $listings->get($brief->listing_id), $agentId);
+            $made = $brief->listing_id === null ? null : $listings->get($brief->listing_id);
+            // A listing whose agent has left Filipino Homes is not shown (null, as for a lead no listing was made from).
+            $lead['listing'] = $brief->listing_id === null || ($made !== null && $made->owner_left)
+                ? null
+                : $this->listing((int) $brief->listing_id, $made, $agentId);
         }
 
         $lead['contact'] = $this->reader->contact($brief, $kind, $profile);

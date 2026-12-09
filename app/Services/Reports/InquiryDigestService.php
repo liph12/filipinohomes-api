@@ -66,6 +66,9 @@ class InquiryDigestService
             ->whereNull('ch.deleted_at')
             ->whereNull('c.deleted_at')
             ->whereBetween('c.created_at', [$from, $to])
+            // People who left FH are left out, the same as InquiryDaySummary
+            // (the two reports agree): their listings and the inquiries handed to them.
+            ->where(fn ($query) => \App\Support\LeftCompany::excludeUsers(\App\Support\LeftCompany::excludeAgents($query, 'l.agent_id'), 'c.agent_user_id'))
             ->orderBy('c.created_at')
             ->orderBy('c.id')
             ->get([

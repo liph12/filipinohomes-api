@@ -119,10 +119,12 @@ class McpRowLinksTest extends TestCase
 
         $rows = collect($this->records($this->id['admin'], 'fh_metric_records', 'listings.total')['rows'])->keyBy('listing.id');
 
-        foreach (['L4', 'L6'] as $listing) {
+        foreach (['L4'] as $listing) {
             $this->assertFalse($rows[$this->id[$listing]]['listing']['on_the_website'], $listing);
             $this->assertSame('https://example.test/admin/listing-audit-queue?listing='.$this->id[$listing], $rows[$this->id[$listing]]['link'], $listing);
         }
+        // a4's profile was removed: someone who has left FH, whose listings are in no number or list at all (LeftCompany).
+        $this->assertFalse($rows->has($this->id['L6']), 'a removed agent\'s listing is not listed');
 
         $this->assertTrue($rows[$this->id['L1']]['listing']['on_the_website']);
     }

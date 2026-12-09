@@ -81,7 +81,7 @@ final class McpInstructions
 
     /** What an admin's Claude may prepare, and the rules of every change, while the "Changes" switch lets an admin in. Each part is told only to an admin who is offered its tools. */
     private const CHANGES_ADMIN_STATUS = <<<'TEXT'
-        Changes: fh_agent_status_prepare sets an agent's status (active, inactive, resigned, deactivated or terminated), one agent at a time, only when the admin asks for it (fh_find gives the agent's id). It is refused for an admin, for the admin's own profile, and for deactivated unless the agent has been away for 45 days (use inactive then).
+        Changes: fh_agent_status_prepare sets an agent's status (active, inactive, resigned, deactivated or terminated), one agent at a time, only when the admin asks for it (fh_find gives the agent's id). It is refused for an admin, for the admin's own profile, for anyone who has left Filipino Homes (they are not shown; bringing them back is done on the website), and for deactivated unless the agent has been away for 45 days (use inactive then).
         TEXT;
 
     /** Offered with the Leads and inquiries switch too: their ids come from fh_inquiries and fh_agents. */

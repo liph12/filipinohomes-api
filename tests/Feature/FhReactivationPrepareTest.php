@@ -112,7 +112,7 @@ class FhReactivationPrepareTest extends TestCase
     /**
      * Two admins, and deactivated agents who have been away for sixty days, each with a request waiting: Donita Dela Cruz
      * (three public listings, a private one and a removed one; her message holds an instruction and a phone number), Ramon
-     * Bautista, and Nora Mail (an account with no email); Lena Ocampo, whose request waits although she is terminated now;
+     * Bautista, and Nora Mail (an account with no email); Lena Ocampo, whose request waits although she is inactive now;
      * Ofelia Old, whose request was declined already. Then an ordinary agent and a team leader.
      */
     private function seedPeople(): void
@@ -125,7 +125,7 @@ class FhReactivationPrepareTest extends TestCase
         [$this->id['donita'], $this->id['donita_user']] = $this->makeAgent(['first_name' => 'Donita', 'last_name' => 'Dela Cruz', 'status' => 'deactivated'], ['name' => 'Donita Dela Cruz'] + $away);
         [$this->id['ramon'], $this->id['ramon_user']] = $this->makeAgent(['first_name' => 'Ramon', 'last_name' => 'Bautista', 'status' => 'deactivated'], ['name' => 'Ramon Bautista'] + $away);
         [$this->id['nora'], $this->id['nora_user']] = $this->makeAgent(['first_name' => 'Nora', 'last_name' => 'Mail', 'status' => 'deactivated'], ['name' => 'Nora Mail', 'email' => null] + $away);
-        [$this->id['lena'], $this->id['lena_user']] = $this->makeAgent(['first_name' => 'Lena', 'last_name' => 'Ocampo', 'status' => 'terminated'], ['name' => 'Lena Ocampo'] + $away);
+        [$this->id['lena'], $this->id['lena_user']] = $this->makeAgent(['first_name' => 'Lena', 'last_name' => 'Ocampo', 'status' => 'inactive'], ['name' => 'Lena Ocampo'] + $away);
         [$this->id['ofelia'], $this->id['ofelia_user']] = $this->makeAgent(['first_name' => 'Ofelia', 'last_name' => 'Old', 'status' => 'deactivated'], ['name' => 'Ofelia Old'] + $away);
         [$this->id['plain'], $this->id['plain_user']] = $this->makeAgent(['first_name' => 'Ana', 'last_name' => 'Lim'], ['name' => 'Ana Lim'] + $recent(1));
         [$this->id['leader'], $this->id['leader_user']] = $this->makeAgent(['first_name' => 'Lito', 'last_name' => 'Cruz'], ['name' => 'Lito Cruz'] + $recent(1));
@@ -377,7 +377,9 @@ class FhReactivationPrepareTest extends TestCase
             ['a request already declined', $this->id['req_ofelia'], 'approve', null, 'This request was already handled.'],
             ['a request already declined, to decline again', $this->id['req_ofelia'], 'decline', null, 'This request was already handled.'],
             ['an agent who is not deactivated any more', $this->id['req_lena'], 'approve', null, self::NOT_DEACTIVATED],
-            ['an agent in the deleted view', $this->id['req_ramon'], 'approve', null, self::NOT_DEACTIVATED],
+            // An agent whose profile was removed has left Filipino Homes: their request is answered like one that is not there.
+            ['an agent in the deleted view', $this->id['req_ramon'], 'approve', null, 'That reactivation request could not be found.'],
+            ['an agent in the deleted view, to decline', $this->id['req_ramon'], 'decline', null, 'That reactivation request could not be found.'],
             ['a note with an approval', $this->id['req_donita'], 'approve', 'Welcome back', 'A note is only for a decline'],
         ] as [$case, $requestId, $decision, $note, $message]) {
             $answer = $this->tool(['request_id' => $requestId, 'decision' => $decision] + ($note === null ? [] : ['note' => $note]));
@@ -386,6 +388,17 @@ class FhReactivationPrepareTest extends TestCase
             $this->assertStringContainsString($message, $answer['text'], $case);
             $this->assertStringContainsString('Nothing was prepared.', $answer['text'], $case);
             $this->assertSame('refused', DB::table('mcp_calls')->where('tool', self::TOOL)->orderByDesc('id')->value('outcome'), $case);
+        }
+
+        // So is the request of someone who resigned or was terminated since, whichever the decision, and their name is not said.
+        foreach (['resigned', 'terminated'] as $status) {
+            DB::table('agents')->where('id', $this->id['lena'])->update(['status' => $status]);
+
+            foreach (['approve', 'decline'] as $decision) {
+                $answer = $this->tool(['request_id' => $this->id['req_lena'], 'decision' => $decision]);
+                $this->assertTrue($answer['is_error'], "{$status} {$decision}");
+                $this->assertSame('That reactivation request could not be found. Nothing was prepared.', $answer['text'], "{$status} {$decision}");
+            }
         }
 
         $this->assertSame(0, McpPendingAction::query()->count());
@@ -413,9 +426,9 @@ class FhReactivationPrepareTest extends TestCase
         $answer = $this->tool(['request_id' => $this->id['req_lena'], 'decision' => 'decline']);
 
         $this->assertFalse($answer['is_error'], $answer['text']);
-        $this->assertSame('terminated', $answer['data']['agent_status']['now']);
-        $this->assertSame('terminated', $answer['data']['agent_status']['after_confirm']);
-        $this->assertContains('Lena Ocampo is Terminated, and the agent is not changed: only the request is closed.', $answer['data']['the_page_will_say']);
+        $this->assertSame('inactive', $answer['data']['agent_status']['now']);
+        $this->assertSame('inactive', $answer['data']['agent_status']['after_confirm']);
+        $this->assertContains('Lena Ocampo is Inactive, and the agent is not changed: only the request is closed.', $answer['data']['the_page_will_say']);
     }
 
     // ── What it saves ───────────────────────────────────────────────────────
@@ -692,7 +705,7 @@ class FhReactivationPrepareTest extends TestCase
         $this->confirm($action, $this->page($action)['version'])->assertOk()->assertJsonPath('data.status', 'done');
 
         $this->assertSame('declined', $this->requestOf('lena')->status);
-        $this->assertSame('terminated', $this->statusOf('lena'));
+        $this->assertSame('inactive', $this->statusOf('lena'));
     }
 
     public function test_a_second_press_does_nothing_more(): void
@@ -859,7 +872,7 @@ class FhReactivationPrepareTest extends TestCase
         $this->assertSame('deactivated', $this->statusOf('ramon'));
     }
 
-    public function test_an_agent_who_is_in_the_deleted_view_cannot_be_approved_and_the_page_says_so(): void
+    public function test_an_agent_who_is_in_the_deleted_view_has_left_and_their_request_cannot_be_decided_through_claude(): void
     {
         $this->effects(0);
         $action = $this->prepared('ramon', 'approve');
@@ -868,8 +881,10 @@ class FhReactivationPrepareTest extends TestCase
         $page = $this->page($action);
 
         $this->assertTrue($page['changed_since_prepared'], 'being removed is a move of the record');
-        $this->assertSame(self::NOT_DEACTIVATED, $page['preview']['blocked']);
+        // A removed profile is someone who has left Filipino Homes: the request is answered like one that is not there.
+        $this->assertSame('That reactivation request could not be found.', $page['preview']['blocked']);
         $this->assertFalse($page['can_confirm']);
+        // Pressed anyway, the Reactivation Requests page's own service refuses it in its own words.
         $this->confirm($action, $page['version'])->assertStatus(422)->assertJsonPath('message', self::NOT_DEACTIVATED);
         $this->assertSame('pending', $this->requestOf('ramon')->status);
     }

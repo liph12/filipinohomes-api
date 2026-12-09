@@ -1201,19 +1201,16 @@ class FhInquiriesTest extends TestCase
         $this->assertGreaterThan(30, $found);
     }
 
-    public function test_a_row_that_has_no_listing_or_agent_still_answers_without_a_link_to_nothing(): void
+    public function test_a_row_that_has_no_listing_still_answers_without_a_link_to_nothing_and_one_whose_agent_was_removed_is_not_shown(): void
     {
-        // The listing of a chat that has gone for good, and an agent who was removed.
+        // The listing of a chat that has gone for good.
         DB::table('listings')->where('id', $this->id['gone'])->delete();
-        DB::table('agents')->where('id', $this->id['maria'])->update(['deleted_at' => $this->utc('2026-11-09 09:00')]);
 
         $answer = $this->ask();
         $row = $this->row($answer, $this->id['u_gone']);
 
         $this->assertNull($row['listing']);
-        $this->assertNull($row['agent']['id']);
-        $this->assertNull($row['agent']['link']);
-        $this->assertSame('Maria Santos', $row['agent']['name'], 'by their account\'s name');
+        $this->assertSame($this->id['maria'], $row['agent']['id']);
         $this->assertSame(self::SITE.'/inbox/chat-'.$this->id['u_gone'], $row['links']['thread']);
         $this->assertSame(self::SITE.'/inbox/chat-'.$this->id['u_gone'], $row['link']);
 
@@ -1221,6 +1218,15 @@ class FhInquiriesTest extends TestCase
         $this->assertNull($thread['listing']);
         $this->assertSame(self::SITE.'/inbox/chat-'.$this->id['u_gone'], $thread['links']['thread']);
         $this->assertSame(self::SITE.'/inbox/chat-'.$this->id['u_gone'], $thread['link']);
+
+        // An agent whose profile was removed has left Filipino Homes: their inquiries are not listed, and a thread of
+        // theirs answers like one that is not there.
+        DB::table('agents')->where('id', $this->id['maria'])->update(['deleted_at' => $this->utc('2026-11-09 09:00')]);
+
+        $this->assertNotContains($this->id['u_gone'], $this->chats($this->ask()));
+        $refused = $this->tool('fh_inquiries', ['chat_id' => $this->id['u_gone']], $this->adminKey);
+        $this->assertTrue($refused['is_error']);
+        $this->assertSame('No listing inquiry has that chat_id.', $refused['text']);
     }
 
     // ── The whole tool writes nothing ───────────────────────────────────────

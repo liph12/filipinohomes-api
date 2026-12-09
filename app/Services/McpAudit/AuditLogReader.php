@@ -8,6 +8,10 @@ use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpPage;
 use App\Mcp\Support\McpRole;
 use App\Mcp\Support\RecordLinks;
+use App\Models\Agent;
+use App\Models\Listing;
+use App\Models\User;
+use App\Support\LeftCompany;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -32,6 +36,8 @@ use Illuminate\Support\Facades\DB;
  *    So a search word holds no digit and no "@", a label with an "@" in it is never matched, and is never returned
  *    either; a feature token's label is its token, and is never returned.
  *  - `source` is only returned when it is a plain slug: any signed-in person can send the header that sets it.
+ *  - People who have left Filipino Homes (LeftCompany) are not in it: not a row one of them did, and not a row about
+ *    their agent profile, their account or one of their listings.
  *
  * The rows are read with the query builder: the Audit model and the models it points at are never loaded.
  */
@@ -143,6 +149,8 @@ final class AuditLogReader
             ->where(fn (Builder $q) => $q->whereNull('category')->orWhereIn('category', self::CATEGORIES))
             ->whereNotIn('event', ['mailer_sent', 'mailer_failed']);
 
+        $this->withoutLeft($query);
+
         if ($withCategory && isset($filters['category'])) {
             $query->where('category', (string) $filters['category']);
         }
@@ -188,6 +196,28 @@ final class AuditLogReader
         }
 
         return $query;
+    }
+
+    /**
+     * Leaves out what someone who has left Filipino Homes did, and what is about them: their agent profile, their account,
+     * or a listing of theirs. Each test keeps a row with no subject (a NULL type or id is never "about" anyone).
+     */
+    private function withoutLeft(Builder $query): void
+    {
+        LeftCompany::excludeUsers($query, 'user_id');
+
+        $about = [
+            Agent::class => LeftCompany::agentIds(),
+            User::class => LeftCompany::userIds(),
+            Listing::class => DB::table('listings as lc_l')->whereIn('lc_l.agent_id', LeftCompany::agentIds())->select('lc_l.id'),
+        ];
+
+        foreach ($about as $type => $ids) {
+            $query->where(fn (Builder $q) => $q->whereNull('auditable_type')
+                ->orWhere('auditable_type', '<>', $type)
+                ->orWhereNull('auditable_id')
+                ->orWhereNotIn('auditable_id', $ids));
+        }
     }
 
     /** Every word (up to MAX_WORDS) has to be in the column. A "%" or a "_" typed is a character, not a pattern. */
@@ -280,7 +310,8 @@ final class AuditLogReader
     /**
      * The page of what the row is about, where the admin has one that opens on an id (RecordLinks): a listing's read
      * view, an agent's page, an inquiry's thread, an event's editor, a team's agents. Only an id is known here, so a
-     * listing opens on the admin's side whatever its visibility. A record that was deleted has no page.
+     * listing opens on the admin's side whatever its visibility. A record that was deleted has no page. (A row about
+     * someone who has left Filipino Homes, or a listing of theirs, never gets this far: narrowed() leaves it out.)
      */
     private function link(object $row, ?string $type): ?string
     {

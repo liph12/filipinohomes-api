@@ -80,6 +80,44 @@ class AuditMailService
     }
 
     /**
+     * Addresses LeftCompanyMailGate took off a message (people who left FH).
+     * `$cancelled` = nobody was left, so the email was not sent at all; else
+     * it went to the others and its own mailer_sent row follows.
+     *
+     * @param  list<string>  $removed
+     */
+    public function recordSuppressed(string $mailable, array $removed, string $subject, bool $cancelled): void
+    {
+        try {
+            $user = Auth::user();
+            $who = implode(', ', array_slice($removed, 0, 3)).(count($removed) > 3 ? ' +'.(count($removed) - 3).' more' : '');
+
+            Audit::create([
+                'user_id'        => $user?->id,
+                'user_type'      => $user ? User::class : null,
+                'user_role'      => $user?->role?->name,
+                'user_name'      => $user?->name,
+                'event'          => 'mailer_suppressed',
+                'category'       => 'mailer',
+                'source'         => $mailable,
+                'auditable_type' => null,
+                'auditable_id'   => null,
+                'subject_label'  => implode(', ', array_slice($removed, 0, 3)),
+                'description'    => ($cancelled ? 'Not sent' : 'Left out of')." \"{$subject}\": {$who} (left Filipino Homes)",
+                'old_values'     => null,
+                'new_values'     => [
+                    'removed_recipients' => $removed,
+                    'subject'            => $subject,
+                    'mailable_class'     => $mailable,
+                    'cancelled'          => $cancelled,
+                ],
+            ]);
+        } catch (Throwable $e) {
+            Log::warning('Mail audit (suppressed) write failed', ['error' => $e->getMessage()]);
+        }
+    }
+
+    /**
      * Handle a failed mail send (called inside try/catch blocks).
      * Pass whatever context the call site has — subject + recipients
      * are recommended; mailable class name helps filter later.

@@ -5,6 +5,7 @@ namespace App\Mcp\Support;
 use App\Models\TeamAgent;
 use App\Models\User;
 use App\Services\Reports\Executive\TeamDirectory;
+use App\Support\LeftCompany;
 use WeakMap;
 
 /**
@@ -62,7 +63,8 @@ final class McpTeams
     /**
      * Each team this person leads with the people in it, for the roster tool.
      * Names and ids only: no contact details. Each team and each member says
-     * where the leader opens it (a `link`).
+     * where the leader opens it (a `link`). Not a member who has left Filipino
+     * Homes (LeftCompany), even while their place in the team is still open.
      *
      * @return list<array{team_id: int, team: string, link: string|null, members: list<array{agent_id: int, name: string, is_leader: bool, agent_status: string|null, counted_in_team_numbers: bool, link: string|null}>}>
      */
@@ -76,10 +78,10 @@ final class McpTeams
                 continue;
             }
 
-            $rows = TeamAgent::query()
+            $rows = LeftCompany::excludeAgents(TeamAgent::query()
                 ->with(['agent:id,user_id,first_name,last_name,status', 'agent.user:id,name'])
                 ->where('team_id', $teamId)
-                ->where('status', 'active')
+                ->where('status', 'active'), 'team_agents.agent_id')
                 ->get();
 
             $members = [];

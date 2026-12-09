@@ -2,6 +2,7 @@
 
 namespace App\Services\Reports\Executive;
 
+use App\Support\LeftCompany;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -20,7 +21,10 @@ use Illuminate\Support\Facades\DB;
  * The report says so in its notes.
  *
  * Only active memberships of active teams count, matching the Business
- * Pulse's most-active ranking (OwnerPulseService::mostActive()).
+ * Pulse's most-active ranking (OwnerPulseService::mostActive()). Someone who
+ * has left FH (LeftCompany) is no member and no leader of any team, whatever
+ * team_agents still says: a team whose only leader left has no leader, and a
+ * team of only people who left drops out.
  */
 final class TeamDirectory
 {
@@ -74,7 +78,7 @@ final class TeamDirectory
             return $this->data;
         }
 
-        $rows = DB::table('team_agents as ta')
+        $rows = LeftCompany::excludeAgents(DB::table('team_agents as ta'), 'ta.agent_id')
             ->join('teams as t', 't.id', '=', 'ta.team_id')
             ->where('ta.status', 'active')
             ->where('t.status', 'active')

@@ -1072,8 +1072,10 @@ class FhLeadsTest extends TestCase
         }
 
         // The counts and the page; the agents, their accounts and roles, and the listings, once each (the key's own sign-in reads its person too).
+        // The count and the page also leave out people who have left Filipino Homes (a subquery on agents), and one read
+        // says which of the page's listings belong to someone who has left.
         $this->assertSame(2, $on($big, 'client_briefs'));
-        $this->assertSame(2, $on($big, 'agents'));
+        $this->assertSame(5, $on($big, 'agents'));
         $this->assertSame(2, $on($big, 'users'));
         $this->assertSame(2, $on($big, 'roles'));
         $this->assertSame(1, $on($big, 'listings'));

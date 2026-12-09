@@ -15,6 +15,7 @@ use App\Services\McpFind\EventClock;
 use App\Services\Reports\Executive\ReportRange;
 use App\Services\Reports\Executive\TeamDirectory;
 use App\Support\Briefs;
+use App\Support\LeftCompany;
 use Closure;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
@@ -338,7 +339,8 @@ final class DailyBrief
 
     /**
      * The agents the reports credit to the team, with their account and name: the people whose numbers make up the team's.
-     * Names and ids only.
+     * Names and ids only. Not a member who has left Filipino Homes: they are not named, and their leads, inquiries and
+     * events are not counted.
      *
      * @return array<int, array{user_id: int|null, name: string}> by agent id
      */
@@ -352,7 +354,7 @@ final class DailyBrief
 
         $members = [];
 
-        foreach (DB::table('agents')->whereIn('id', $ids)->orderBy('id')->get(['id', 'user_id', 'first_name', 'last_name']) as $agent) {
+        foreach (LeftCompany::excludeAgents(DB::table('agents')->whereIn('id', $ids), 'agents.id')->orderBy('id')->get(['id', 'user_id', 'first_name', 'last_name']) as $agent) {
             $members[(int) $agent->id] = [
                 'user_id' => $agent->user_id === null ? null : (int) $agent->user_id,
                 'name' => trim(preg_replace('/\s+/', ' ', $agent->first_name.' '.$agent->last_name) ?? '') ?: 'Agent '.$agent->id,

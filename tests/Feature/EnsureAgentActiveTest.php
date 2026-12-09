@@ -131,7 +131,39 @@ class EnsureAgentActiveTest extends TestCase
         $noAgent = new User();
         $noAgent->setRelation('role', (new Role())->forceFill(['name' => 'agent']));
         $noAgent->setRelation('agent', null);
+        $noAgent->setRelation('agentRecord', null);
         $this->assertSame(200, $this->run_($this->requestAs($noAgent, 'GET', '/api/my-listings')));
+    }
+
+    private function removedAgentUser(string $roleName = 'agent'): User
+    {
+        $user = new User();
+        $user->setRelation('role', (new Role())->forceFill(['name' => $roleName]));
+        $user->setRelation('agent', null);
+        $user->setRelation('agentRecord', (new Agent())->forceFill(['status' => 'resigned', 'deleted_at' => now()]));
+
+        return $user;
+    }
+
+    public function test_a_removed_agent_profile_is_blocked_like_a_resigned_one(): void
+    {
+        $user = $this->removedAgentUser();
+        $response = (new EnsureAgentActive())->handle(
+            $this->requestAs($user, 'GET', '/api/my-listings'),
+            fn () => response()->json(['ok' => true]),
+        );
+
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertSame('removed', $response->getData(true)['account_status']);
+        // Still sees why, and can sign out.
+        $this->assertSame(200, $this->run_($this->requestAs($user, 'GET', '/api/agent/profile')));
+        $this->assertSame(200, $this->run_($this->requestAs($user, 'POST', '/api/logout')));
+    }
+
+    public function test_a_removed_profile_does_not_block_an_admin_or_a_client(): void
+    {
+        $this->assertSame(200, $this->run_($this->requestAs($this->removedAgentUser('admin'), 'POST', '/api/listings')));
+        $this->assertSame(200, $this->run_($this->requestAs($this->removedAgentUser('client'), 'GET', '/api/my-listings')));
     }
 
     public function test_blocked_response_carries_status_and_message(): void

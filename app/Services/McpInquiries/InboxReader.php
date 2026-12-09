@@ -6,6 +6,7 @@ use App\Mcp\Support\ClientText;
 use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
 use App\Mcp\Support\RecordLinks;
+use App\Support\LeftCompany;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -29,6 +30,9 @@ use InvalidArgumentException;
  * What it will not give: a phone number, an email address, a photo or an avatar, of the client or anyone else, and
  * no attachment's address (an attachment is only counted). Each message is cut to MAX_CHARS and goes through
  * ClientText::fence() with who wrote it; McpOutput blanks any number or address inside the text afterwards.
+ *
+ * People who have left Filipino Homes (LeftCompany): a thread whose agent has left answers like one that is not there,
+ * a listing of theirs is not shown, and a client or a writer who has left is not named ("Former member").
  */
 final class InboxReader
 {
@@ -73,7 +77,8 @@ final class InboxReader
             ->orderByDesc('id')
             ->first(['id', 'status', 'agent_user_id', 'reviewed_at', 'created_at']);
 
-        if ($chat === null || $conversation === null) {
+        // An inquiry for someone who has left Filipino Homes answers like one that is not there.
+        if ($chat === null || $conversation === null || LeftCompany::isLeftUserId($conversation->agent_user_id)) {
             throw new InvalidArgumentException('No listing inquiry has that chat_id.');
         }
 
@@ -117,7 +122,7 @@ final class InboxReader
                 'link' => $agent['id'] === null ? null : RecordLinks::agent(McpRole::Admin, $agent['id'], null, false),
             ],
             'client' => [
-                'name' => $client['role'] === 'client' ? ClientText::fence($client['name'], 80) : $client['name'],
+                'name' => $client['role'] === 'client' && $client['name'] !== InquiriesService::FORMER_MEMBER ? ClientText::fence($client['name'], 80) : $client['name'],
                 'role' => $client['role'],
             ],
             'contact' => $client['contact'],
@@ -152,9 +157,10 @@ final class InboxReader
             // The listing's own agent, whose state decides with its visibility whether the website lists it.
             ->leftJoin('agents as lo', 'lo.id', '=', 'l.agent_id')
             ->where('l.id', $listingId)
-            ->first(['l.id', 'l.name', 'l.slug', 'l.code', 'l.price', 'l.deleted_at', 'l.visibility', 'lo.status as agent_status', 'lo.deleted_at as agent_deleted_at', 'cat.name as category', 'ci.name as city', 'pr.name as province']);
+            ->first(['l.id', 'l.agent_id', 'l.name', 'l.slug', 'l.code', 'l.price', 'l.deleted_at', 'l.visibility', 'lo.status as agent_status', 'lo.deleted_at as agent_deleted_at', 'cat.name as category', 'ci.name as city', 'pr.name as province']);
 
-        if ($row === null) {
+        // A listing of someone who has left Filipino Homes is not shown.
+        if ($row === null || LeftCompany::isLeftAgentId($row->agent_id)) {
             return null;
         }
 
@@ -183,7 +189,16 @@ final class InboxReader
             ->where('u.id', $userId)
             ->first(['u.name as account_name', 'a.id', 'a.first_name', 'a.last_name', 'a.status']);
 
-        return $row === null ? null : [
+        if ($row === null) {
+            return null;
+        }
+
+        // Never named once they have left Filipino Homes (thread() already refuses their inquiries; this is a second lock).
+        if (LeftCompany::isLeftUserId($userId)) {
+            return ['user_id' => $userId, 'id' => null, 'name' => InquiriesService::FORMER_MEMBER, 'status' => null];
+        }
+
+        return [
             'user_id' => $userId,
             'id' => $row->id === null ? null : (int) $row->id,
             'name' => InquiryFacts::name($row->first_name, $row->last_name, $row->account_name),
@@ -203,6 +218,11 @@ final class InboxReader
 
         if ($row === null) {
             return ['name' => null, 'role' => null, 'contact' => InquiryFacts::contact((object) ['client_on_file_mobile' => 0, 'client_on_file_email' => 0, 'client_on_file_whatsapp' => 0], 'client')];
+        }
+
+        // Someone who asked and has since left Filipino Homes is not named.
+        if (LeftCompany::isLeftUserId($userId)) {
+            return ['name' => InquiriesService::FORMER_MEMBER, 'role' => null, 'contact' => InquiryFacts::contact($row, 'client')];
         }
 
         return [
@@ -295,12 +315,18 @@ final class InboxReader
             return $out;
         }
 
+        $userIds = array_values(array_unique($userIds));
+        // Someone who wrote in the thread and has since left Filipino Homes is not named.
+        $left = array_flip(LeftCompany::userIds()->whereIn('lu_a.user_id', $userIds)->pluck('user_id')->map(fn ($id): int => (int) $id)->all());
+
         foreach (DB::table('users as u')
             ->leftJoin('roles as r', 'r.id', '=', 'u.role_id')
             ->leftJoin('agents as a', fn ($join) => $join->on('a.user_id', '=', 'u.id')->whereNull('a.deleted_at'))
-            ->whereIn('u.id', array_values(array_unique($userIds)))
+            ->whereIn('u.id', $userIds)
             ->get(['u.id', 'u.name', 'r.name as role', 'a.first_name', 'a.last_name']) as $row) {
-            $out[(int) $row->id] = ['name' => InquiryFacts::name($row->first_name, $row->last_name, $row->name), 'role' => $row->role];
+            $out[(int) $row->id] = isset($left[(int) $row->id])
+                ? ['name' => InquiriesService::FORMER_MEMBER, 'role' => $row->role]
+                : ['name' => InquiryFacts::name($row->first_name, $row->last_name, $row->name), 'role' => $row->role];
         }
 
         return $out;

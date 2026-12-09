@@ -55,7 +55,7 @@ final class ExplorerService
     public function explore(ReportRange $range, Carbon $now, array $path): array
     {
         ksort($path);
-        $key = 'exec-report:v1:explorer:'.$range->key().':'.sha1(json_encode($path));
+        $key = 'exec-report:v2:explorer:'.$range->key().':'.sha1(json_encode($path));
 
         return Cache::remember($key, min($range->ttl($now), 1800), fn () => $this->build($range, $now, $path));
     }

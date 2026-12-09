@@ -6,6 +6,7 @@ use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpRole;
 use App\Models\User;
 use App\Services\Agent\ReactivationDecider;
+use App\Support\LeftCompany;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -58,11 +59,12 @@ final class ReactivationReader
     /**
      * Why it cannot be decided that way now, in words fit to tell the admin, or null when it can: there is no such request,
      * it was already handled, or (for an approval only) the agent is gone or no longer deactivated. A decline does not look at
-     * the agent: it is how a request that can no longer be approved is cleared.
+     * the agent: it is how a request that can no longer be approved is cleared. The request of someone who has since left
+     * Filipino Homes (LeftCompany) is answered like one that is not there, either way: it is cleared on the website.
      */
     public function refusal(?ReactivationFacts $facts, string $decision): ?string
     {
-        if ($facts === null) {
+        if ($facts === null || LeftCompany::isLeftAgentId($facts->agentId)) {
             return self::NOT_FOUND;
         }
 

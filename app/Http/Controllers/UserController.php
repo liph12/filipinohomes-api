@@ -468,7 +468,14 @@ class UserController extends Controller
 
     public function userSettings(Request $request)
     {
-        $query = User::query()->latest();
+        // System Users is an admin page, and this lists every account's email
+        // and mobile number.
+        if ($request->user()?->role?->name !== 'admin') {
+            abort(403);
+        }
+
+        // agentRecord (removed rows too) feeds the Status column's agent status.
+        $query = User::query()->with(['role', 'agent', 'agentRecord'])->latest();
 
         if ($search = $request->query('search')) {
             $query->where(function ($q) use ($search) {
@@ -481,7 +488,19 @@ class UserController extends Controller
             $query->whereHas('role', fn ($q) => $q->where('name', $role));
         }
 
-        $perPage = (int) $request->query('per_page', 10);
+        // Status filter: an agent status, or `removed` (agent profile removed by
+        // an admin). Admins are never given an agent status, so they drop out.
+        $status = (string) $request->query('status', '');
+        if ($status === \App\Support\LeftCompany::REMOVED) {
+            $query->whereHas('role', fn ($q) => $q->where('name', '!=', 'admin'))
+                ->whereDoesntHave('agent')
+                ->whereHas('agentRecord', fn ($q) => $q->onlyTrashed());
+        } elseif (in_array($status, \App\Models\Agent::STATUSES, true)) {
+            $query->whereHas('role', fn ($q) => $q->where('name', '!=', 'admin'))
+                ->whereHas('agent', fn ($q) => $q->where('status', $status));
+        }
+
+        $perPage = max(1, min((int) $request->query('per_page', 10), 50));
 
         return new UserResourceCollection(
             $query->paginate($perPage)

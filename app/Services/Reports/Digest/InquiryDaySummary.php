@@ -9,6 +9,7 @@ use App\Mcp\Support\RecordLinks;
 use App\Services\McpInquiries\InquiryFacts;
 use App\Services\Reports\Executive\ReportContext;
 use App\Services\Reports\Executive\ReportRange;
+use App\Support\LeftCompany;
 use App\Support\OfficeRegionMap;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -37,6 +38,9 @@ use Illuminate\Support\Facades\DB;
  * A client is shown by the name on their account (a name that holds a link, markup or a number is shown as "A client"), never by
  * a phone number or an email address: none is selected. The names of agents and the titles of listings are read with plain
  * queries (no model), so nothing here can write.
+ *
+ * People who have left FH (LeftCompany) are in none of it: an inquiry on a listing whose owner left, or given to an agent who
+ * left, is left out of every total, agent, listing and line.
  */
 final class InquiryDaySummary
 {
@@ -59,6 +63,7 @@ final class InquiryDaySummary
         $found = DB::table('conversations as c')
             ->join('chats as ch', 'ch.id', '=', 'c.chat_id')
             ->leftJoin('listings as l', 'l.id', '=', 'ch.type_id')
+            ->where(fn ($query) => LeftCompany::excludeUsers(LeftCompany::excludeAgents($query, 'l.agent_id'), 'c.agent_user_id'))
             ->leftJoin('agents as la', fn ($join) => $join->on('la.id', '=', 'l.agent_id')->whereNull('la.deleted_at'))
             ->where('ch.type', 'listing')
             ->whereNull('ch.deleted_at')

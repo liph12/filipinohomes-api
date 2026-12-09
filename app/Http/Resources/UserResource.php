@@ -59,6 +59,19 @@ class UserResource extends JsonResource
             // Per-admin email mute (System Users mute button) — drives the
             // muted-envelope badge on admin rows.
             'admin_emails_muted' => (bool) $this->admin_emails_muted,
+            // System Users' Status column: the agent status (active, inactive,
+            // resigned, deactivated, terminated), `removed` when an admin
+            // removed the agent profile, null for admins and people with no
+            // agent profile. Only where the list loaded agentRecord.
+            'agent_status' => $this->when(
+                $this->resource->relationLoaded('agentRecord'),
+                fn () => \App\Support\LeftCompany::statusOf($this->resource),
+            ),
+            // Gets no email from FH (LeftCompanyMailGate) — same rows.
+            'left_company' => $this->when(
+                $this->resource->relationLoaded('agentRecord'),
+                fn () => \App\Support\LeftCompany::hasLeft($this->resource, $this->resource->agent ?? $this->resource->agentRecord),
+            ),
             // Admin-only "appear offline" switch — drives the Profile toggle.
             'hide_online_presence' => (bool) $this->hide_online_presence,
             // Office region (from the agent profile) — lets the frontend show a

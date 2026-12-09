@@ -13,6 +13,7 @@ use App\Services\Reports\Executive\ReportQueries;
 use App\Services\Reports\Executive\ReportRange;
 use App\Services\Reports\Executive\RowHydrator;
 use App\Services\Reports\Executive\TeamDirectory;
+use App\Support\LeftCompany;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -33,6 +34,9 @@ use InvalidArgumentException;
  *  - It does not trust text that somebody wrote. The description is an agent's and the audit notes an auditor's:
  *    each travels in a box that says so (ClientText), cut to a length.
  *  - It does not write, and it does not count a view of its own.
+ *  - It leaves out the people who have left Filipino Homes (LeftCompany): a listing of theirs answers like one that
+ *    does not exist, it is in no ranking (nor in a ranking's count), and their agent id answers like an unknown one.
+ *    An auditor who has left is not named.
  *
  * Where the numbers come from, so they agree with the admin's own pages:
  *  - views: `listing_view_days`, the table Listing Insights > Demand reads (ListingDemandService): one view per
@@ -88,7 +92,7 @@ final class ListingsService
     /**
      * @return array<string, mixed>
      *
-     * @throws InvalidArgumentException when there is no such listing (a deleted one is gone for everyone)
+     * @throws InvalidArgumentException when there is no such listing (a deleted one, or an agent's who has left FH, is gone for everyone)
      */
     public function one(int $listingId, int $days = self::DEFAULT_DAYS): array
     {
@@ -96,7 +100,10 @@ final class ListingsService
 
         $row = $this->facts()
             ->leftJoin('furnishings as fur', 'fur.id', '=', 'properties.furnishing_id')
-            ->leftJoin('users as auditor', 'auditor.id', '=', 'listings.audited_by')
+            // An auditor who has left Filipino Homes is not named.
+            ->leftJoin('users as auditor', function ($join): void {
+                $join->on('auditor.id', '=', 'listings.audited_by')->whereNotIn('auditor.id', LeftCompany::userIds());
+            })
             ->where('listings.id', $listingId)
             ->first($this->summaryColumns([
                 'listings.created_at', 'listings.updated_at', 'listings.clicks', 'listings.audit_notes', 'listings.re_submitted_at',
@@ -227,6 +234,8 @@ final class ListingsService
     /**
      * The top RANK_LIMIT listings as [id, n], the most first (the lower id first among equals). Only listings that are
      * not deleted count, and every status and visibility does: a sold listing that is still looked at is in it, and says so.
+     * A listing of an agent who has left Filipino Homes is not in it, so the count and the pages agree; a left agent's
+     * id narrows it to nothing, the same answer as an id nobody has.
      *
      * @return list<array{id: int, n: int}>
      */
@@ -242,6 +251,7 @@ final class ListingsService
             ->where('properties.status', '!=', 'deleted')
             ->when($categoryId !== null, fn (Builder $q) => $q->where('listings.category_id', $categoryId))
             ->when($agentId !== null, fn (Builder $q) => $q->where('listings.agent_id', $agentId))
+            ->tap(fn (Builder $q) => LeftCompany::excludeAgents($q, 'listings.agent_id'))
             ->orderByDesc('t.n')
             ->orderBy('listings.id')
             ->limit(self::RANK_LIMIT)
@@ -419,10 +429,13 @@ final class ListingsService
 
     // ── The facts about a listing ───────────────────────────────────────────
 
-    /** Listings that are not deleted, with the tables their facts are in. Nothing here is a contact detail. */
+    /**
+     * Listings that are not deleted and whose agent is still with Filipino Homes (LeftCompany), with the tables their
+     * facts are in. Nothing here is a contact detail.
+     */
     private function facts(): Builder
     {
-        return DB::table('listings')
+        $query = DB::table('listings')
             ->join('properties', 'properties.id', '=', 'listings.property_id')
             ->leftJoin('categories', 'categories.id', '=', 'listings.category_id')
             ->leftJoin('property_attributes as pa', 'pa.id', '=', 'properties.property_attribute_id')
@@ -443,6 +456,8 @@ final class ListingsService
             ->whereNull('properties.deleted_at')
             // A listing whose property was marked deleted (a status, not a soft delete) is gone for everyone.
             ->where('properties.status', '!=', 'deleted');
+
+        return LeftCompany::excludeAgents($query, 'listings.agent_id');
     }
 
     /**

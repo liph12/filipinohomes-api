@@ -131,6 +131,16 @@ class User extends Authenticatable implements Auditable
         return $this->hasOne(Agent::class, 'user_id');
     }
 
+    /**
+     * The agent row even when an admin removed it (soft-deleted). `agent`
+     * hides a removed row, so a removed agent looks like someone who never had
+     * a profile; this tells the two apart (System Users, LeftCompany).
+     */
+    public function agentRecord()
+    {
+        return $this->hasOne(Agent::class, 'user_id')->withTrashed();
+    }
+
     public function isAdmin(): bool
     {
         return $this->role?->name === 'admin';

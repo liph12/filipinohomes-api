@@ -755,7 +755,7 @@ class ListingQualityTest extends TestCase
                     fn (): int => $this->make(property: ['status' => 'rented']),
                     fn (): int => $this->make(property: ['status' => 'leased']),
                     fn (): int => $this->make(agent: $this->id['a5']),
-                    fn (): int => $this->make(agent: $this->id['a6']),
+                    // a6's profile was removed: someone who has left FH, whose listings are in no answer at all (LeftCompany).
                 ],
                 // The audit status does not decide indexing: a flagged listing is indexed like any other (and fails the audit check, not this one).
                 'pass' => [[fn (): int => $this->make(listing: ['verification_status' => 'flagged']), ['audit_flagged']]],
@@ -1040,7 +1040,7 @@ class ListingQualityTest extends TestCase
         $private = $this->make(listing: ['visibility' => 'private'], property: ['photos' => '[]']);
         $sold = $this->make(property: ['photos' => '[]', 'status' => 'sold']);
         $inactive = $this->make(property: ['photos' => '[]'], agent: $this->id['a5']);
-        $deletedAgent = $this->make(property: ['photos' => '[]'], agent: $this->id['a6']);
+        $deletedAgent = $this->make(property: ['photos' => '[]'], agent: $this->id['a6']); // left FH (a removed profile): not there at all
         $all = $this->make(listing: ['visibility' => 'private'], property: ['photos' => '[]', 'status' => 'sold'], agent: $this->id['a5']); // all three: the agent first
 
         // Not there at all: a deleted listing, one whose property was deleted, a deleted property.
@@ -1051,21 +1051,21 @@ class ListingQualityTest extends TestCase
         $summary = $this->company();
         $checks = $this->checks($summary);
 
-        $this->assertSame(['live' => 1, 'not_live' => 5, 'in_scope' => 6], $summary['listings']);
+        $this->assertSame(['live' => 1, 'not_live' => 4, 'in_scope' => 5], $summary['listings']);
         $this->assertSame(1, $checks['photos_few']['failing']);
-        $this->assertSame(5, $checks['not_indexable']['failing']);
-        $this->assertSame(['agent_not_active' => 3, 'property_not_active' => 1, 'private' => 1], $checks['not_indexable']['by_reason']);
+        $this->assertSame(4, $checks['not_indexable']['failing']);
+        $this->assertSame(['agent_not_active' => 2, 'property_not_active' => 1, 'private' => 1], $checks['not_indexable']['by_reason']);
 
         $list = $this->company(['check' => 'photos_few']);
         $this->assertSame([$live], $this->ids($list));
 
         $list = $this->company(['check' => 'not_indexable', 'sort' => 'newest', 'per_page' => 25]);
-        $this->assertEqualsCanonicalizing([$private, $sold, $inactive, $deletedAgent, $all], $this->ids($list));
+        $this->assertEqualsCanonicalizing([$private, $sold, $inactive, $all], $this->ids($list));
+        $this->assertNotContains($deletedAgent, $this->ids($list));
         $because = collect($list['rows'])->keyBy('id');
         $this->assertStringContainsString('private', $because[$private]['not_indexable_because']);
         $this->assertStringContainsString('sold, rented or leased', $because[$sold]['not_indexable_because']);
         $this->assertStringContainsString('agent\'s account is not active', $because[$inactive]['not_indexable_because']);
-        $this->assertStringContainsString('agent\'s account is not active', $because[$deletedAgent]['not_indexable_because']);
 
         // None of them is live, so the checks leave them out. A public page is another matter: the one rule every tool shares
         // (public, and its agent active and not deleted) says the sold one is still on the website, and its page opens.
@@ -1079,7 +1079,7 @@ class ListingQualityTest extends TestCase
                 continue;
             }
 
-            // Private, an inactive agent's, a deleted agent's: no page to share, so the admin's read view of it, by its id.
+            // Private, or an inactive agent's: no page to share, so the admin's read view of it, by its id.
             $this->assertNull($row['links']['public']);
             $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$row['id'], $row['link']);
         }

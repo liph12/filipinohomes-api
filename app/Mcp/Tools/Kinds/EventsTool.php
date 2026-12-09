@@ -12,6 +12,7 @@ use App\Services\Events\AgentEventPlacement;
 use App\Services\Events\EventPlacementWords;
 use App\Services\Events\EventSeats;
 use App\Services\Events\EventSummary;
+use App\Support\LeftCompany;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 
 /**
@@ -29,6 +30,9 @@ use Illuminate\Contracts\JsonSchema\JsonSchema;
  * (`made_by`). For an agent or a team leader the answer opens with `your_events_setup`: whether they may add an event (they need a
  * page of their own, and the link to make it when they have none), their page, and whether they choose where each event appears:
  * the live facts, which the server's instructions cannot carry (a client reads those once, and the setting can change).
+ *
+ * The events of an agent who has left Filipino Homes (LeftCompany) are not in it, and asked for by event_id answer like an
+ * event that is not there: nobody who left is named. Company events (no agent) and the events of inactive agents stay.
  */
 abstract class EventsTool extends ReportTool
 {
@@ -60,6 +64,7 @@ abstract class EventsTool extends ReportTool
         $events = CompanyEvent::live()
             ->when($actor->role !== McpRole::Admin, fn ($q) => $q->where('created_by', $actor->user->id))
             ->when($one !== null, fn ($q) => $q->whereKey($one))
+            ->tap(fn ($q) => LeftCompany::excludeAgents($q, $q->qualifyColumn('agent_id')))
             ->withHost()
             ->withCount(['registrations', 'livePhotos'])
             ->when($search !== '', fn ($q) => $q->where(fn ($w) => $w->where('title', 'like', "%{$search}%")->orWhere('place', 'like', "%{$search}%")))

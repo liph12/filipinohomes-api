@@ -62,7 +62,7 @@ final class FhAiVisibility extends ReportTool
         // Days as the AI Visibility page counts them. Two scans of ai_events (overview(), not the page's
         // six-scan report()); a range that has ended cannot change, so it keeps longer.
         $ttl = $range->end < now()->toDateString() ? now()->addHours(6) : now()->addMinutes(10);
-        $report = Cache::remember("mcp:ai-visibility:v1:{$range->start}:{$range->end}:{$sort}:{$top}", $ttl, fn (): array => app(AiVisibilityService::class)->overview(
+        $report = Cache::remember("mcp:ai-visibility:v2:{$range->start}:{$range->end}:{$sort}:{$top}", $ttl, fn (): array => app(AiVisibilityService::class)->overview(
             Carbon::parse($range->start)->startOfDay(),
             Carbon::parse($range->end)->endOfDay(),
             $top,

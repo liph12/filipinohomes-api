@@ -25,8 +25,8 @@ use Tests\Concerns\CreatesExecutiveReportTables;
 use Tests\TestCase;
 
 /**
- * fh_agents, the admin's view of agent status and activity: who is active, inactive, resigned, deactivated or
- * terminated, who has gone quiet, who is asking to be reactivated, and one agent in full. Behind the "Leads and
+ * fh_agents, the admin's view of agent status and activity: who is active, inactive or deactivated (people who have
+ * left Filipino Homes, resigned or terminated, are never shown), who has gone quiet, who is asking to be reactivated, and one agent in full. Behind the "Leads and
  * inquiries" switch, for admins only.
  *
  * Runs on the Executive Report's fixture (seedExecutiveScenario()), today being Nov 10, 2026, 2 PM in Manila. Of its
@@ -45,8 +45,11 @@ class FhAgentsTest extends TestCase
 
     private const SITE = 'https://example.test';
 
-    /** Sixteen agent accounts: ten active, two inactive, one resigned, two deactivated and one terminated. */
-    private const COUNTS = ['active' => 10, 'inactive' => 2, 'resigned' => 1, 'deactivated' => 2, 'terminated' => 1];
+    /**
+     * Sixteen agent accounts: ten active, two inactive, one resigned, two deactivated and one terminated. The resigned
+     * and the terminated one have left Filipino Homes, so fourteen are listed and counted.
+     */
+    private const COUNTS = ['active' => 10, 'inactive' => 2, 'deactivated' => 2];
 
     /** @var array<string, int> */
     private array $id = [];
@@ -359,7 +362,7 @@ class FhAgentsTest extends TestCase
         }
 
         $properties = $tool['inputSchema']['properties'];
-        $this->assertSame(['active', 'inactive', 'resigned', 'deactivated', 'terminated'], $properties['status']['enum']);
+        $this->assertSame(['active', 'inactive', 'deactivated'], $properties['status']['enum']);
         $this->assertSame(AgentReader::SORTS, $properties['sort']['enum']);
         $this->assertSame(25, $properties['per_page']['maximum']);
 
@@ -379,17 +382,17 @@ class FhAgentsTest extends TestCase
         $this->assertSame('2026-11-10T14:00:00+08:00', $answer['as_of']);
         $this->assertSame([], $answer['filters']);
         $this->assertSame('name', $answer['sorted_by']);
-        $this->assertSame(['total' => 16, 'page' => 1, 'per_page' => 10, 'last_page' => 2, 'more' => true], $answer['paging']);
+        $this->assertSame(['total' => 14, 'page' => 1, 'per_page' => 10, 'last_page' => 2, 'more' => true], $answer['paging']);
         $this->assertSame(self::COUNTS, $answer['status_counts']);
         $this->assertCount(10, $answer['agents']);
 
         // By first name, then last (the fixture's agents are all "Agent" and a number): the staff account, the deleted
         // agent and the clients are not agents here.
         $this->assertSame(['Agent '.$this->id['u1'], 'Agent '.$this->id['u1'] + 1], array_slice($this->names($answer), 0, 2));
-        $this->assertSame(['Bea Back', 'Dante Dormant', 'Dax Declined', 'Gil Gone'], array_slice($this->names($answer), 6));
+        $this->assertSame(['Bea Back', 'Dante Dormant', 'Dax Declined', 'Ivan Idle'], array_slice($this->names($answer), 6));
 
         $second = $this->agents(['page' => 2]);
-        $this->assertSame(['Ivan Idle', 'Maria Santos', 'Nico Newcomer', 'Nora Never', 'Quentin Quiet', 'Rita Resigned'], $this->names($second));
+        $this->assertSame(['Maria Santos', 'Nico Newcomer', 'Nora Never', 'Quentin Quiet'], $this->names($second));
         $this->assertFalse($second['paging']['more']);
         $this->assertSame(self::COUNTS, $second['status_counts']);
 
@@ -398,6 +401,8 @@ class FhAgentsTest extends TestCase
         $this->assertSame($all, array_values(array_unique($all)));
         $this->assertNotContains($this->id['deleted'], $all);
         $this->assertNotContains($this->id['s1'], $all);
+        $this->assertNotContains($this->id['rita'], $all, 'resigned: has left');
+        $this->assertNotContains($this->id['gil'], $all, 'terminated: has left');
     }
 
     public function test_a_row_says_what_an_agent_is_and_how_they_are_doing_and_where_to_open_them(): void
@@ -433,10 +438,10 @@ class FhAgentsTest extends TestCase
     public function test_every_status_says_what_it_means_and_a_status_filter_keeps_the_count_of_the_others(): void
     {
         $meanings = AgentReader::statusMeanings();
-        $this->assertSame(['active', 'inactive', 'resigned', 'deactivated', 'terminated'], array_keys($meanings));
+        $this->assertSame(['active', 'inactive', 'deactivated'], array_keys($meanings));
         $this->assertStringContainsString('45 days', $meanings['deactivated']);
 
-        foreach (['inactive' => 2, 'resigned' => 1, 'deactivated' => 2, 'terminated' => 1, 'active' => 10] as $status => $count) {
+        foreach (['inactive' => 2, 'deactivated' => 2, 'active' => 10] as $status => $count) {
             $answer = $this->agents(['status' => $status, 'per_page' => 25]);
 
             $this->assertSame($count, $answer['paging']['total'], $status);
@@ -468,10 +473,10 @@ class FhAgentsTest extends TestCase
         // 0 is agents in no team.
         $none = $this->agents(['team_id' => 0, 'per_page' => 25]);
         $this->assertSame(
-            collect(['a4', 'a5', 'a6'])->map(fn (string $name): int => $this->id[$name])->merge(collect(['dante', 'nora', 'nico', 'bea', 'ivan', 'rita', 'gil', 'dax'])->map(fn (string $name): int => $this->id[$name]))->sort()->values()->all(),
+            collect(['a4', 'a5', 'a6'])->map(fn (string $name): int => $this->id[$name])->merge(collect(['dante', 'nora', 'nico', 'bea', 'ivan', 'dax'])->map(fn (string $name): int => $this->id[$name]))->sort()->values()->all(),
             collect($this->ids($none))->sort()->values()->all(),
         );
-        $this->assertSame(11, $none['paging']['total']);
+        $this->assertSame(9, $none['paging']['total']);
         // a3 is in Bravo.
         $this->assertNotContains($this->id['a3'], $this->ids($none));
 
@@ -512,13 +517,13 @@ class FhAgentsTest extends TestCase
         $thirty = $this->agents(['quiet_days' => 30, 'per_page' => 25]);
         $this->assertSame(['quiet_days' => 30], $thirty['filters']);
         $this->assertSame('quietest', $thirty['sorted_by'], 'the quietest first');
-        $this->assertSame(['Nora Never', 'Gil Gone', 'Rita Resigned', 'Dax Declined', 'Agent '.$this->id['u1'] + 3, 'Dante Dormant', 'Bea Back', 'Quentin Quiet'], $this->names($thirty));
-        $this->assertSame(['active' => 4, 'inactive' => 0, 'resigned' => 1, 'deactivated' => 2, 'terminated' => 1], $thirty['status_counts']);
+        $this->assertSame(['Nora Never', 'Dax Declined', 'Agent '.$this->id['u1'] + 3, 'Dante Dormant', 'Bea Back', 'Quentin Quiet'], $this->names($thirty));
+        $this->assertSame(['active' => 4, 'inactive' => 0, 'deactivated' => 2], $thirty['status_counts']);
         $this->assertNotContains($this->id['nico'], $this->ids($thirty));
 
         // 45 days: Quentin, away 36, is not in it.
         $forty = $this->agents(['quiet_days' => 45, 'per_page' => 25]);
-        $this->assertSame(['Nora Never', 'Gil Gone', 'Rita Resigned', 'Dax Declined', 'Agent '.$this->id['u1'] + 3, 'Dante Dormant', 'Bea Back'], $this->names($forty));
+        $this->assertSame(['Nora Never', 'Dax Declined', 'Agent '.$this->id['u1'] + 3, 'Dante Dormant', 'Bea Back'], $this->names($forty));
 
         // With a status: the active agents who are past the deactivation rule.
         $this->assertSame(['Nora Never', 'Agent '.$this->id['u1'] + 3, 'Dante Dormant'], $this->names($this->agents(['quiet_days' => 45, 'status' => 'active'])));
@@ -551,7 +556,7 @@ class FhAgentsTest extends TestCase
         // Dax asked on Oct 20 and Bea on Nov 5; Ivan's request was approved and is not waiting.
         $this->assertSame([$this->id['dax'], $this->id['bea']], $this->ids($answer));
         $this->assertSame(2, $answer['paging']['total']);
-        $this->assertSame(['active' => 0, 'inactive' => 0, 'resigned' => 0, 'deactivated' => 2, 'terminated' => 0], $answer['status_counts']);
+        $this->assertSame(['active' => 0, 'inactive' => 0, 'deactivated' => 2], $answer['status_counts']);
 
         $dax = $this->row($answer, $this->id['dax']);
         $this->assertSame(['id', 'status', 'asked_on', 'waiting_days', 'message'], array_keys($dax['reactivation_request']));
@@ -593,15 +598,15 @@ class FhAgentsTest extends TestCase
         $everyone = ['per_page' => 25];
         $named = fn (array $answer): array => array_map(fn (string $name): string => str_starts_with($name, 'Agent ') ? 'a'.((int) substr($name, 6)) : $name, $this->names($answer));
 
-        // Last online first: the fixture's five at 13:00 today, Maria at 01:30, Ivan yesterday, and so back to Gil in June;
-        // an agent never seen is last, not first.
+        // Last online first: the fixture's five at 13:00 today, Maria at 01:30, Ivan yesterday, and so back to Dax in August
+        // (Rita and Gil have left, so are not listed); an agent never seen is last, not first.
         $recent = $this->agents($everyone + ['sort' => 'recent']);
         $this->assertSame('recent', $recent['sorted_by']);
-        $this->assertSame(['a1', 'a2', 'a3', 'a5', 'a6', 'Maria Santos', 'Ivan Idle', 'Quentin Quiet', 'Bea Back', 'Dante Dormant', 'a4', 'Dax Declined', 'Rita Resigned', 'Gil Gone', 'Nora Never', 'Nico Newcomer'], $named($recent));
+        $this->assertSame(['a1', 'a2', 'a3', 'a5', 'a6', 'Maria Santos', 'Ivan Idle', 'Quentin Quiet', 'Bea Back', 'Dante Dormant', 'a4', 'Dax Declined', 'Nora Never', 'Nico Newcomer'], $named($recent));
 
         // The quietest first: those never seen (the older account first), then the longest away.
         $quiet = $this->agents($everyone + ['sort' => 'quietest']);
-        $this->assertSame(['Nora Never', 'Nico Newcomer', 'Gil Gone', 'Rita Resigned', 'Dax Declined', 'a4', 'Dante Dormant', 'Bea Back', 'Quentin Quiet', 'Ivan Idle', 'Maria Santos'], array_slice($named($quiet), 0, 11));
+        $this->assertSame(['Nora Never', 'Nico Newcomer', 'Dax Declined', 'a4', 'Dante Dormant', 'Bea Back', 'Quentin Quiet', 'Ivan Idle', 'Maria Santos'], array_slice($named($quiet), 0, 9));
 
         // The newest to join first: Nico on Nov 1, everyone else on Jan 1 (the id breaks the tie).
         $newest = $this->agents($everyone + ['sort' => 'newest']);
@@ -623,13 +628,13 @@ class FhAgentsTest extends TestCase
     {
         $small = $this->agents(['per_page' => 4, 'page' => 2]);
 
-        $this->assertSame(['total' => 16, 'page' => 2, 'per_page' => 4, 'last_page' => 4, 'more' => true], $small['paging']);
+        $this->assertSame(['total' => 14, 'page' => 2, 'per_page' => 4, 'last_page' => 4, 'more' => true], $small['paging']);
         $this->assertCount(4, $small['agents']);
         $this->assertNotSame($this->ids($this->agents(['per_page' => 4])), $this->ids($small));
 
         $past = $this->agents(['per_page' => 4, 'page' => 9]);
         $this->assertSame([], $past['agents']);
-        $this->assertSame(['total' => 16, 'page' => 9, 'per_page' => 4, 'last_page' => 4, 'more' => false], $past['paging']);
+        $this->assertSame(['total' => 14, 'page' => 9, 'per_page' => 4, 'last_page' => 4, 'more' => false], $past['paging']);
 
         $none = $this->agents(['search' => 'zzzzqx']);
         $this->assertSame([], $none['agents']);
@@ -907,7 +912,7 @@ class FhAgentsTest extends TestCase
         $answer = $this->agents(['status' => '', 'team_id' => '', 'search' => '   ', 'quiet_days' => '', 'sort' => '', 'agent_id' => '', 'page' => '', 'per_page' => '']);
 
         $this->assertSame([], $answer['filters']);
-        $this->assertSame(16, $answer['paging']['total']);
+        $this->assertSame(14, $answer['paging']['total']);
         $this->assertSame('name', $answer['sorted_by']);
         $this->assertSame(1, $answer['paging']['page']);
         $this->assertSame(10, $answer['paging']['per_page']);
@@ -920,6 +925,9 @@ class FhAgentsTest extends TestCase
 
         foreach ([
             [['status' => 'fired'], 'status'],
+            // A status only people who have left Filipino Homes have is not one this tool lists.
+            [['status' => 'resigned'], 'status'],
+            [['status' => 'terminated'], 'status'],
             [['team_id' => -1], 'team id'],
             [['quiet_days' => 0], 'quiet days'],
             [['quiet_days' => 99999], 'quiet days'],
@@ -937,9 +945,9 @@ class FhAgentsTest extends TestCase
         }
 
         // An argument the tool does not declare is not taken in: it cannot widen the list.
-        $answer = $this->tool('fh_agents', ['status' => 'terminated', 'include_deleted' => true, 'include_admins' => true, 'limit' => 500], $this->adminKey);
+        $answer = $this->tool('fh_agents', ['status' => 'inactive', 'include_deleted' => true, 'include_admins' => true, 'limit' => 500], $this->adminKey);
         $this->assertFalse($answer['is_error'], $answer['text']);
-        $this->assertSame(1, $answer['data']['paging']['total']);
+        $this->assertSame(2, $answer['data']['paging']['total']);
     }
 
     public function test_a_call_is_on_record_with_what_was_asked_and_it_writes_nothing_else(): void

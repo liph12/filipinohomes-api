@@ -3,6 +3,7 @@
 namespace App\Services\Reports\Executive;
 
 use App\Services\Listing\ListingInsightsService;
+use App\Support\LeftCompany;
 use App\Support\OfficeRegionMap;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -62,10 +63,16 @@ class ReportQueries extends ListingInsightsService
      * listing owner's agent row, user and role. All LEFT joins on primary
      * keys — a listing missing a type lands in an "Unspecified" bucket rather
      * than vanishing from every total.
+     *
+     * A listing whose owner has left Filipino Homes (LeftCompany: resigned,
+     * terminated, or a removed agent profile) is left out here, so it is in
+     * no number, no breakdown, no drill and no detail lookup — the AI Report,
+     * FH One and the MCP all build on this base. Added here, not in the
+     * parent's coreListingQuery(): Listing Insights keeps its own lens.
      */
     public function listingBase(): Builder
     {
-        return $this->baseListingQuery()
+        return LeftCompany::excludeAgents($this->baseListingQuery(), 'listings.agent_id')
             ->leftJoin('property_attributes as pa', 'pa.id', '=', 'properties.property_attribute_id')
             ->leftJoin('property_subtypes as pst', 'pst.id', '=', 'pa.property_subtype_id')
             ->leftJoin('property_types as pt', 'pt.id', '=', 'pst.property_type_id')
@@ -80,7 +87,8 @@ class ReportQueries extends ListingInsightsService
      * not deleted, whatever the category or status (the page filters neither; the report's other listing
      * numbers keep to the three standard categories and leave out a property marked deleted). It is the page's
      * own query (ListingController::allListings with verification_status=unverified and ats_status=approved),
-     * so the tile and this number cannot differ.
+     * so the tile and this number agree — except for listings of people who have left, which the report leaves
+     * out everywhere (listingBase()) and the admin page still lists.
      */
     public function auditQueue(): Builder
     {

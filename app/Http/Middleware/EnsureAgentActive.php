@@ -3,12 +3,14 @@
 namespace App\Http\Middleware;
 
 use App\Models\Agent;
+use App\Models\User;
+use App\Support\LeftCompany;
 use Closure;
 use Illuminate\Http\Request;
 
 /**
  * Blocks agents whose status isn't `active` (inactive, resigned, deactivated,
- * terminated, or any status added later) from acting on the API while still
+ * terminated, removed profile, or any status added later) from acting on the API while still
  * letting them log in and see WHY they're blocked. The allowlist keeps the
  * account-blocked modal working (profile reads power AuthGuard + the modal),
  * lets the agent log out, and lets an impersonating admin exit the session.
@@ -40,10 +42,9 @@ class EnsureAgentActive
         if (
             $user
             && $user->role?->name !== 'admin'
-            && Agent::isBlockedStatus($user->agent?->status)
+            && Agent::isBlockedStatus($status = self::statusOf($user))
             && ! $this->isAllowed($request)
         ) {
-            $status = $user->agent->status;
 
             return response()->json([
                 'message' => "Your account has been marked as {$status}. Please contact the administrator.",
@@ -52,6 +53,23 @@ class EnsureAgentActive
         }
 
         return $next($request);
+    }
+
+    /**
+     * The status that decides access: the agent row's, or `removed` when an
+     * admin removed the agent profile of an account that is still an agent.
+     * `$user->agent` hides a removed row, so without this a removed agent
+     * looked like an active one and kept full access.
+     */
+    public static function statusOf(User $user): ?string
+    {
+        if ($user->agent) {
+            return $user->agent->status;
+        }
+
+        return $user->role?->name === 'agent' && $user->agentRecord?->trashed()
+            ? LeftCompany::REMOVED
+            : null;
     }
 
     private function isAllowed(Request $request): bool

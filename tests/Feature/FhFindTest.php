@@ -119,7 +119,7 @@ class FhFindTest extends TestCase
     {
         [$maria, $mariaUser] = $this->person('Maria', 'Santos', ['region' => 'cebu'], ['last_online_at' => $this->utc('2026-11-10 01:30')]);
         [$cruz] = $this->person('Maria', 'Cruz', ['status' => 'inactive']);
-        [$mariano] = $this->person('Mariano', 'Santos', ['status' => 'terminated', 'region' => null]);
+        [$mariano] = $this->person('Mariano', 'Santos', ['status' => 'deactivated', 'region' => null]);
         [$gone] = $this->person('Maria', 'Deleted', ['deleted_at' => $this->utc('2026-10-01 09:00')]);
         [$staff] = $this->makeAgent(['first_name' => '', 'last_name' => ''], ['name' => 'Front Desk']);
         $this->id += compact('maria', 'mariaUser', 'cruz', 'mariano', 'gone', 'staff');
@@ -401,7 +401,7 @@ class FhFindTest extends TestCase
         $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$this->id['private'], $result['link']);
     }
 
-    public function test_a_public_listing_whose_agent_is_not_active_or_was_deleted_has_no_public_page_either(): void
+    public function test_a_public_listing_whose_agent_is_not_active_has_no_public_page_and_one_whose_agent_was_removed_is_not_found(): void
     {
         // CEB-20001 is public, and its agent (Maria Cruz) is inactive: the website shows "no longer available" on its page.
         $result = $this->find('listing', 'CEB-20001')['results'][0];
@@ -412,15 +412,13 @@ class FhFindTest extends TestCase
         $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$result['id'], $result['link']);
         $this->assertSame(self::SITE.'/admin/agents/'.$this->id['cruz'], $result['agent']['link']);
 
-        // An active agent who was deleted takes their listings off the website the same way.
         $condo = $this->find('listing', 'CEB-12345')['results'][0];
         $this->assertSame(self::SITE.'/for-sale-2br-condo-in-lahug-cebu-city', $condo['link']);
 
+        // An agent whose profile was removed has left Filipino Homes: their listings are not found at all.
         DB::table('agents')->where('id', $this->id['maria'])->update(['deleted_at' => now()]);
 
-        $condo = $this->find('listing', 'CEB-12345')['results'][0];
-        $this->assertNull($condo['links']['public']);
-        $this->assertSame(self::SITE.'/admin/listing-audit-queue?listing='.$this->id['condo'], $condo['link']);
+        $this->assertSame([], $this->find('listing', 'CEB-12345')['results']);
     }
 
     public function test_a_listing_whose_page_address_holds_a_number_is_linked_by_its_id_so_the_link_arrives_whole(): void
@@ -541,7 +539,7 @@ class FhFindTest extends TestCase
 
         // Whole first names first (Cruz before Santos), then the one whose name only starts with it.
         $this->assertSame([$this->id['cruz'], $this->id['maria'], $this->id['mariano']], $this->ids($answer));
-        $this->assertSame(['inactive', 'active', 'terminated'], array_column($answer['results'], 'status'));
+        $this->assertSame(['inactive', 'active', 'deactivated'], array_column($answer['results'], 'status'));
         $this->assertNotContains($this->id['gone'], $this->ids($answer));
 
         // Each opens on their page in the admin, and only the active one has a public profile (the website shows a notice for the others).
