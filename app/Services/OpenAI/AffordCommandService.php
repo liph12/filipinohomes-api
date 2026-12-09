@@ -24,7 +24,7 @@ class AffordCommandService extends CacheService
     private const DEFAULT_RATE_PCT = 6.5;
 
     /** A bank will usually lend against this share of take-home income. */
-    private const INCOME_SHARE = 0.35;
+    public const INCOME_SHARE = 0.35;
 
     private Claude $claude;
 

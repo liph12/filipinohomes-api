@@ -229,6 +229,22 @@ abstract class GuideTool extends ReportTool
             'examples' => ['Average price per sqm of condos for sale in Cebu City', 'Is 38M high for a house in Busay, Cebu City?', 'How much is rent for a condo in Makati?'],
         ];
 
+        // Everyone's: our offices, nearest first (find_offices).
+        $sections[] = [
+            'title' => 'Offices',
+            'tools' => ['find_offices'],
+            'covers' => ['our offices by name, or nearest to a province, city, barangay or a point, each with its address, contact person, distance, page and directions'],
+            'examples' => ['Where is the nearest Filipino Homes office to Lahug, Cebu City?', 'Do we have an office in Bohol?', 'List all our offices'],
+        ];
+
+        // Everyone's: a home loan worked out (loan_calculator).
+        $sections[] = [
+            'title' => 'Monthly payments',
+            'tools' => ['loan_calculator'],
+            'covers' => ['the monthly payment of a price or one of our listings, with the down payment, fees and taxes, cash up front and the income needed, over 10 to 30 years at Pag-IBIG and bank rates', 'the price a monthly budget or income can afford'],
+            'examples' => ['Monthly payment for a 4.5M condo with 10% down over 25 years', 'How much house can I afford with a 60k monthly income?', 'Monthly amortization of listing 16309'],
+        ];
+
         // Everyone's too: the published magazines and what is in them (magazines).
         $sections[] = [
             'title' => 'Magazines',

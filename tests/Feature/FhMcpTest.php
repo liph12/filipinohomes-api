@@ -59,9 +59,9 @@ class FhMcpTest extends TestCase
 
     private const ENDPOINT = '/mcp/filipinohomes';
 
-    private const ADMIN_TOOLS = ['fh_ai_visibility', 'fh_clients', 'fh_events', 'fh_guide', 'fh_lookup', 'fh_metric', 'fh_metric_breakdown', 'fh_metric_records', 'fh_metrics_catalog', 'fh_traffic', 'find_listings', 'find_projects', 'magazines', 'market_prices', 'zonal_value'];
+    private const ADMIN_TOOLS = ['fh_ai_visibility', 'fh_clients', 'fh_events', 'fh_guide', 'fh_lookup', 'fh_metric', 'fh_metric_breakdown', 'fh_metric_records', 'fh_metrics_catalog', 'fh_traffic', 'find_listings', 'find_offices', 'find_projects', 'loan_calculator', 'magazines', 'market_prices', 'zonal_value'];
 
-    private const AGENT_TOOLS = ['find_listings', 'find_projects', 'magazines', 'market_prices', 'my_events', 'my_guide', 'my_lookup', 'my_metric', 'my_metric_breakdown', 'my_metric_records', 'my_metrics_catalog', 'zonal_value'];
+    private const AGENT_TOOLS = ['find_listings', 'find_offices', 'find_projects', 'loan_calculator', 'magazines', 'market_prices', 'my_events', 'my_guide', 'my_lookup', 'my_metric', 'my_metric_breakdown', 'my_metric_records', 'my_metrics_catalog', 'zonal_value'];
 
     private const TEAM_TOOLS = ['team_guide', 'team_metric', 'team_metric_breakdown', 'team_metric_records', 'team_metrics_catalog', 'team_roster'];
 
@@ -765,6 +765,8 @@ class FhMcpTest extends TestCase
                 'Listings for sale or rent' => ['find_listings'],
                 'Developments' => ['find_projects'],
                 'Market prices' => ['market_prices'],
+                'Offices' => ['find_offices'],
+                'Monthly payments' => ['loan_calculator'],
                 default => ['my_metric', 'my_metric_breakdown', 'my_metric_records'],
             }, $section['tools']);
         }
@@ -1111,7 +1113,7 @@ class FhMcpTest extends TestCase
     {
         $tools = (new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'];
 
-        $this->assertCount(64, $tools);
+        $this->assertCount(66, $tools);
 
         foreach ($tools as $class) {
             $this->assertTrue(is_subclass_of($class, McpTool::class), "{$class} does not run through McpTool, so it would skip the checks every tool gets");

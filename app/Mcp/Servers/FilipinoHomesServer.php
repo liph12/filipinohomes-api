@@ -63,7 +63,9 @@ use App\Mcp\Tools\Drafts\SaveListingDraft;
 use App\Mcp\Tools\Content\Magazines;
 use App\Mcp\Tools\Places\AskingPrices;
 use App\Mcp\Tools\Places\FindListings;
+use App\Mcp\Tools\Places\FindOffices;
 use App\Mcp\Tools\Places\FindProjects;
+use App\Mcp\Tools\Places\LoanCalculator;
 use App\Mcp\Tools\Places\ZonalValue;
 use App\Mcp\Tools\TeamLeader\TeamGuide;
 use App\Mcp\Tools\TeamLeader\TeamInbox;
@@ -77,7 +79,9 @@ use App\Mcp\Tools\TeamLeader\TeamRoster;
 use App\Mcp\Tools\TeamLeader\TeamToday;
 use App\Mcp\Apps\EventCoverApp;
 use App\Mcp\Apps\ListingsApp;
+use App\Mcp\Apps\LoanApp;
 use App\Mcp\Apps\MagazinesApp;
+use App\Mcp\Apps\OfficesApp;
 use App\Mcp\Apps\PricesApp;
 use App\Mcp\Apps\ProjectsApp;
 use App\Mcp\Apps\ZonalApp;
@@ -134,13 +138,16 @@ use ReflectionClass;
  * own form service (CompanyEventWriter) makes it. They cannot delete an event or see who signed up
  * (Tools/Actions, Services/AiActions/EventPreparer).
  *
- * And five for everyone, with no switch, on what is public: find_listings, our live listings by what is wanted
+ * And seven for everyone, with no switch, on what is public: find_listings, our live listings by what is wanted
  * (Tools/Places/FindListings, ListingFinder without a buyer lead); find_projects, the developments we have units in
  * (Tools/Places/FindProjects, ProjectFinder); market_prices, what our live listings in a place ask (Tools/Places/
- * AskingPrices, MarketPrices, the figures my_market_prices gives agents behind its switch); zonal_value, the BIR zonal values from zonalvalue.ph (a
+ * AskingPrices, MarketPrices, the figures my_market_prices gives agents behind its switch); find_offices, our offices
+ * by name or nearest to a place or point (Tools/Places/FindOffices, OfficeFinder); loan_calculator, a home loan's
+ * monthly payment or the price a budget reaches, ASA-GPT's arithmetic (Tools/Places/LoanCalculator, HomeLoan);
+ * zonal_value, the BIR zonal values from zonalvalue.ph (a
  * city, a barangay, a street or building, a size and its taxes, a listing's own, a budget, bargains), the answers
  * ASA-GPT gives (Tools/Places/ZonalValue); and magazines, the published issues and the words on their pages
- * (Tools/Content/Magazines). Both only read.
+ * (Tools/Content/Magazines). They only read.
  *
  * What is NOT here is the point. There is no tool that publishes, deletes, sends
  * or runs anything, no way to reach the database, a file or a server, and no
@@ -193,6 +200,10 @@ class FilipinoHomesServer extends Server
         FindProjects::class,
         // What our live listings in a place ask, for every role and any AI: no switch (my_market_prices, the same figures, stays the agents').
         AskingPrices::class,
+        // Our offices by name or nearest to a place or a point, for every role and any AI: no switch (no phone or email; the office's page has them).
+        FindOffices::class,
+        // A home loan's monthly payment, fees and cash up front, or what a budget reaches (ASA-GPT's arithmetic), for every role and any AI: no switch.
+        LoanCalculator::class,
         // Company events for an admin: a new one saved (not public yet), or a change prepared for the person to confirm; behind the Changes switch (Capability::Actions).
         FhEventPrepare::class,
         // A one-time address for the cover photo of an event that is not public yet, for a photo attached in the chat (Claude's sandbox sends it).
@@ -276,6 +287,8 @@ class FilipinoHomesServer extends Server
         ListingsApp::class,
         ProjectsApp::class,
         PricesApp::class,
+        OfficesApp::class,
+        LoanApp::class,
     ];
 
     /** @var list<string>|null */

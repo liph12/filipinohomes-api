@@ -44,6 +44,12 @@ final class McpLinks
         return self::site('projects/'.rawurlencode($slug));
     }
 
+    /** An office's public page (About > Offices). */
+    public static function office(string $slug): string
+    {
+        return self::site('about/offices/'.rawurlencode($slug));
+    }
+
     /** An inquiry's thread, which opens the inbox for whoever follows it (an admin's, a team leader's, the agent's own). */
     public static function thread(?string $listingSlug, int $chatId): string
     {

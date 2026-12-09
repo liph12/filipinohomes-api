@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Mcp\Apps\ListingsApp;
+use App\Mcp\Apps\OfficesApp;
 use App\Mcp\Apps\ProjectsApp;
 use App\Mcp\Support\Capability;
 use App\Mcp\Support\McpKeys;
@@ -15,6 +16,8 @@ use App\Services\McpListingSearch\ListingFinder;
 use App\Services\McpListingSearch\MarketPrices;
 use App\Services\McpListingSearch\Place;
 use App\Services\McpListingSearch\Places;
+use App\Services\OpenAI\AffordCommandService;
+use App\Services\OpenAI\CostCommandService;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
@@ -135,6 +138,21 @@ class FhListingSearchTest extends TestCase
             $table->string('contactperson')->nullable();
             $table->string('mobile')->nullable();
             $table->string('email')->nullable();
+        });
+        Schema::create('offices', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('slug')->nullable();
+            $table->string('title')->nullable();
+            $table->string('contact')->nullable();
+            $table->string('phone')->nullable();
+            $table->string('email')->nullable();
+            $table->string('opening_hours')->nullable();
+            $table->text('photo')->nullable();
+            $table->text('address')->nullable();
+            $table->text('description')->nullable();
+            $table->text('geo_coordinates')->nullable();
+            $table->timestamps();
         });
         Schema::create('furnishings', function (Blueprint $table) {
             $table->id();
@@ -333,6 +351,37 @@ class FhListingSearchTest extends TestCase
         $this->add('dtSale', '1BR at Davao Tower', 'a2', ['city' => 20, 'subtype' => 34, 'price' => 2_800_000, 'floor' => 30, 'beds' => 1, 'project' => $this->id['davaoTower']]);
         $this->listing($this->id['dtSale'])->update(['featured_photo' => json_encode(['https://photos.example.com/davao-unit.webp'])]);
         $this->add('goneUnit', '2BR at Gone Residences', 'a2', ['city' => 10, 'price' => 4_000_000, 'floor' => 45, 'beds' => 2, 'project' => $this->id['gone']]);
+    }
+
+    /**
+     * Eight offices: the headquarters and a Lahug branch in Cebu City, two Osmeña branches numbered 2 and 10, a Davao City
+     * branch and a second one with no pin, a Makati one with no pin, and one pinned at 0,0. Our Cebu City properties are
+     * pinned around Lahug (their middle is 10.33, 123.90) and the Davao City ones around Bajada; Mandaue and Makati have
+     * none.
+     */
+    private function seedOffices(): void
+    {
+        $office = fn (string $key, string $name, array $row): int => $this->id[$key] = DB::table('offices')->insertGetId($row + [
+            'name' => $name, 'slug' => Str::slug($name), 'title' => 'Branch Office',
+            'contact' => 'Branch Head '.$key, 'phone' => '0917 111 2222 or (032) 254 8900', 'email' => $key.'@office.example',
+        ]);
+        $pin = fn (float $lat, float $lng): string => json_encode(['lat' => $lat, 'lng' => $lng]);
+
+        $office('hq', 'Cebu Main', ['title' => 'Headquarters', 'address' => '133 MH Aznar St., Cebu City', 'geo_coordinates' => $pin(10.3035, 123.8904), 'contact' => 'Maria Contact', 'photo' => json_encode(['https://photos.example.com/office.webp']), 'opening_hours' => 'Mon to Sat, 8 AM to 5 PM']);
+        $office('lahug', 'LAHUG, CEBU CITY', ['address' => 'Salinas Drive, Lahug, Cebu City', 'geo_coordinates' => $pin(10.331, 123.901)]);
+        $office('osmena10', 'OSMEÑA, CEBU CITY 10', ['address' => 'Osmeña Blvd., Cebu City', 'geo_coordinates' => $pin(10.30, 123.89)]);
+        $office('osmena2', 'OSMEÑA, CEBU CITY 2', ['address' => 'Jose Martinez Bldg., Cebu City', 'geo_coordinates' => $pin(10.29, 123.89)]);
+        $office('davao', 'DAVAO CITY', ['address' => 'Bajada, Davao City', 'geo_coordinates' => $pin(7.08, 125.61)]);
+        $office('davao2', 'DAVAO CITY 2', ['address' => 'Matina, Davao City']);
+        $office('makati', 'MAKATI CITY', ['address' => 'Ayala Avenue, Makati City']);
+        $office('bogus', 'BOGUS PIN', ['address' => 'No official office address yet', 'geo_coordinates' => $pin(0, 0)]);
+
+        foreach (DB::table('properties')->whereIn('address_id', [100, 101, 102])->orderBy('id')->pluck('id') as $n => $id) {
+            DB::table('properties')->where('id', $id)->update(['geo_coordinates' => $pin(10.325 + ($n % 11) * 0.001, 123.90)]);
+        }
+        foreach (DB::table('properties')->where('address_id', 200)->orderBy('id')->pluck('id') as $n => $id) {
+            DB::table('properties')->where('id', $id)->update(['geo_coordinates' => $pin(7.07 + ($n % 5) * 0.001, 125.60)]);
+        }
     }
 
     private function listing(int $id): Builder
@@ -675,6 +724,285 @@ class FhListingSearchTest extends TestCase
 
         config(['filesystems.disks.s3.url' => 'https://photos.example.com', 'filesystems.disks.s3.bucket' => 'fh', 'filesystems.disks.s3.region' => 'ap-southeast-1']);
         $this->assertSame(['https://photos.example.com', 'https://fh.s3.ap-southeast-1.amazonaws.com'], app(ProjectsApp::class)->resolvedAppMeta()['csp']['resourceDomains']);
+    }
+
+    // ── find_offices and loan_calculator: everyone's, with no switch ──────────
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function offices(array $arguments, ?string $key = null): array
+    {
+        $answer = $this->tool('find_offices', $arguments, $key ?? $this->adminKey);
+        $this->assertFalse($this->refused($answer), $answer['text'].$answer['rpc_error']);
+
+        return $answer['data'];
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function loan(array $arguments, ?string $key = null): array
+    {
+        $answer = $this->tool('loan_calculator', $arguments, $key ?? $this->adminKey);
+        $this->assertFalse($this->refused($answer), $answer['text'].$answer['rpc_error']);
+
+        return $answer['data'];
+    }
+
+    /** @param  array<string, mixed>  $arguments */
+    private function refusal(string $tool, array $arguments): string
+    {
+        $answer = $this->tool($tool, $arguments, $this->adminKey);
+        $this->assertTrue($this->refused($answer), 'it was answered: '.$answer['text']);
+
+        return $answer['text'] !== '' ? $answer['text'] : (string) $answer['rpc_error'];
+    }
+
+    /** @return list<string> */
+    private function officeNames(array $answer): array
+    {
+        return array_column($answer['rows'], 'name');
+    }
+
+    /** Kilometres in a straight line, as the finder works them out. */
+    private function km(float $lat1, float $lng1, float $lat2, float $lng2): float
+    {
+        [$a, $b, $c, $d] = array_map('deg2rad', [$lat1, $lng1, $lat2, $lng2]);
+
+        return round(2 * 6371 * asin(min(1.0, sqrt(sin(($c - $a) / 2) ** 2 + cos($a) * cos($c) * sin(($d - $b) / 2) ** 2))), 1);
+    }
+
+    public function test_find_offices_and_loan_calculator_are_everyones_with_no_switch(): void
+    {
+        $this->seedOffices();
+        $this->switchTo('off');
+
+        foreach ([$this->adminKey, $this->leaderKey, $this->agentKey] as $key) {
+            $this->assertContains('find_offices', $this->toolsFor($key));
+            $this->assertContains('loan_calculator', $this->toolsFor($key));
+            $this->assertFalse($this->refused($this->tool('find_offices', ['city' => 'Cebu City'], $key)));
+            $this->assertFalse($this->refused($this->tool('loan_calculator', ['price' => 4_500_000], $key)));
+        }
+    }
+
+    public function test_find_offices_lists_the_headquarters_first_then_by_name_and_its_number(): void
+    {
+        $this->seedOffices();
+
+        $all = $this->offices(['limit' => 70]);
+        $this->assertSame(['Cebu Main', 'Bogus Pin', 'Davao City', 'Davao City 2', 'Lahug, Cebu City', 'Makati City', 'Osmeña, Cebu City 2', 'Osmeña, Cebu City 10'], $this->officeNames($all));
+        $this->assertSame(8, $all['total_offices']);
+        $this->assertFalse($all['more']);
+        $this->assertSame('Headquarters', $all['rows'][0]['kind']);
+        $this->assertSame('Branch office', $all['rows'][1]['kind']);
+        $this->assertArrayNotHasKey('distance_km', $all['rows'][0]);
+
+        $six = $this->offices([]);
+        $this->assertSame(6, $six['count']);
+        $this->assertTrue($six['more']);
+
+        // A name, word by word and accents aside, in the name or the address.
+        $this->assertSame(['Osmeña, Cebu City 2', 'Osmeña, Cebu City 10'], $this->officeNames($this->offices(['name' => 'osmena cebu'])));
+        $this->assertSame(['Davao City', 'Davao City 2'], $this->officeNames($this->offices(['name' => 'Davao'])));
+        $this->assertSame(['Lahug, Cebu City'], $this->officeNames($this->offices(['name' => 'Salinas'])));
+        $this->assertSame([], $this->offices(['name' => 'Iloilo'])['rows']);
+    }
+
+    public function test_find_offices_nearest_to_a_place_is_measured_from_the_middle_of_our_listings_there(): void
+    {
+        $this->seedOffices();
+
+        // Lahug has too few pins of its own (fewer than five), so it is measured from its city's.
+        $lahug = $this->offices(['city' => 'Cebu City', 'barangay' => 'Lahug', 'limit' => 4]);
+        $this->assertSame('Lahug, Cebu City', $lahug['rows'][0]['name']);
+        $this->assertSame($this->km(10.33, 123.90, 10.331, 123.901), $lahug['rows'][0]['distance_km']);
+        $this->assertSame($this->km(10.33, 123.90, 10.3035, 123.8904), $lahug['rows'][1]['distance_km']);
+        $distances = array_column($lahug['rows'], 'distance_km');
+        $sorted = $distances;
+        sort($sorted);
+        $this->assertSame($sorted, $distances);
+        $this->assertSame('Lahug, Cebu City, Cebu', $lahug['searched_for']['place']);
+        $this->assertContains('Distances are in a straight line from the middle of our listings in Cebu City, Cebu, not by road.', $lahug['notes']);
+
+        // An office with no pin whose address names the place comes first; one pinned at 0,0 has no pin.
+        $davao = $this->offices(['city' => 'Davao City', 'limit' => 70]);
+        $this->assertSame(['Davao City 2', 'Davao City'], array_slice($this->officeNames($davao), 0, 2));
+        $this->assertNull($davao['rows'][0]['distance_km']);
+        $this->assertIsFloat($davao['rows'][1]['distance_km']);
+        $this->assertSame(['Bogus Pin', 'Makati City'], array_slice($this->officeNames($davao), -2));
+        $this->assertContains('An office with no distance has no map pin on the website; one whose address names Davao City comes first.', $davao['notes']);
+
+        // A place with too few pins is matched by its name.
+        $makati = $this->offices(['city' => 'Makati City']);
+        $this->assertSame(['Makati City'], $this->officeNames($makati));
+        $this->assertArrayNotHasKey('distance_km', $makati['rows'][0]);
+        $this->assertContains('We have too few listing pins in Makati City, Metro Manila to measure from, so these are the offices whose name or address says Makati City.', $makati['notes']);
+    }
+
+    public function test_the_middle_of_a_place_is_never_one_propertys_pin(): void
+    {
+        $this->seedOffices();
+        $makati = DB::table('properties')->where('address_id', 400)->orderBy('id')->pluck('id')->all();
+        $this->assertGreaterThanOrEqual(4, count($makati));
+
+        // Four pins are too few: one of them could be what the distances give away.
+        foreach (array_slice($makati, 0, 4) as $n => $id) {
+            DB::table('properties')->where('id', $id)->update(['geo_coordinates' => json_encode(['lat' => 14.551 + $n * 0.001, 'lng' => 121.021 + $n * 0.001])]);
+        }
+        $this->assertSame(['Makati City'], $this->officeNames($this->offices(['city' => 'Makati City'])));
+
+        // With a fifth, the middle (14.553, 121.023) is rounded to about a kilometre (14.55, 121.02).
+        $this->add('mk5', 'Makati Condo 5', 'a2', ['city' => 40, 'subtype' => 34, 'price' => 8_000_000, 'floor' => 40, 'beds' => 1]);
+        $this->property($this->id['mk5'])->update(['geo_coordinates' => json_encode(['lat' => 14.555, 'lng' => 121.025])]);
+
+        $answer = $this->offices(['city' => 'Makati City', 'limit' => 70]);
+        $hq = collect($answer['rows'])->firstWhere('name', 'Cebu Main');
+        $this->assertSame($this->km(14.55, 121.02, 10.3035, 123.8904), $hq['distance_km']);
+        $this->assertNotSame($this->km(14.553, 121.023, 10.3035, 123.8904), $hq['distance_km']);
+        $this->assertSame('Makati City', $answer['rows'][0]['name']);
+    }
+
+    public function test_find_offices_nearest_to_a_point_and_what_it_refuses(): void
+    {
+        $this->seedOffices();
+
+        $near = $this->offices(['latitude' => 7.07, 'longitude' => 125.6, 'limit' => 70]);
+        $this->assertSame('Davao City', $near['rows'][0]['name']);
+        $this->assertSame($this->km(7.07, 125.6, 7.08, 125.61), $near['rows'][0]['distance_km']);
+        $this->assertSame(['latitude' => 7.07, 'longitude' => 125.6], $near['searched_for']['near']);
+        // With a point, no place is named, so an office with no pin is only last.
+        $this->assertSame(['Bogus Pin', 'Davao City 2', 'Makati City'], array_slice($this->officeNames($near), -3));
+        $this->assertContains('Distances are in a straight line from the point given, not by road.', $near['notes']);
+
+        $this->assertStringContainsString('not both', $this->refusal('find_offices', ['city' => 'Cebu City', 'latitude' => 10.3, 'longitude' => 123.9]));
+        $this->assertStringContainsString('both the latitude and the longitude', $this->refusal('find_offices', ['latitude' => 10.3]));
+        $this->refusal('find_offices', ['latitude' => 40.7, 'longitude' => -74.0]);
+        $this->refusal('find_offices', ['city' => 'Atlantis']);
+        $this->refusal('find_offices', ['limit' => 71]);
+    }
+
+    public function test_find_offices_gives_no_phone_or_email_and_draws_its_cards_in_the_chat(): void
+    {
+        $this->seedOffices();
+
+        $answer = $this->tool('find_offices', ['limit' => 70], $this->adminKey);
+        $hq = $answer['data']['rows'][0];
+        $this->assertSame('Maria Contact', $hq['contact_person']);
+        $this->assertSame('133 MH Aznar St., Cebu City', $hq['address']);
+        $this->assertSame('Mon to Sat, 8 AM to 5 PM', $hq['opening_hours']);
+        $this->assertSame('https://photos.example.com/office.webp', $hq['photo']);
+        $this->assertSame(self::SITE.'/about/offices/cebu-main', $hq['link']);
+        $this->assertSame('https://www.google.com/maps/dir/?api=1&destination=10.3035,123.8904', $hq['directions']);
+        // With no pin, directions go to the address, unless the address says there is none yet.
+        $this->assertSame('https://www.google.com/maps/dir/?api=1&destination=Ayala%20Avenue%2C%20Makati%20City', collect($answer['data']['rows'])->firstWhere('name', 'Makati City')['directions']);
+        $this->assertArrayNotHasKey('directions', collect($answer['data']['rows'])->firstWhere('name', 'Bogus Pin'));
+        foreach (['0917 111 2222', '254 8900', '@office.example', '"phone', '"email'] as $never) {
+            $this->assertStringNotContainsString($never, $answer['text'], $never);
+        }
+        $this->assertContains('No phone number or email address is given here: each office\'s page (link) has them, with call and email buttons.', $answer['data']['notes']);
+
+        $tool = collect($this->rpc('tools/list', [], $this->adminKey)->json('result.tools'))->firstWhere('name', 'find_offices');
+        $this->assertTrue($tool['annotations']['readOnlyHint']);
+        $this->assertStringStartsWith('Use this, not a web search', $tool['description']);
+        $this->assertSame('ui://filipinohomes/offices', $tool['_meta']['ui']['resourceUri']);
+        $page = (string) $this->rpc('resources/read', ['uri' => 'ui://filipinohomes/offices'], $this->adminKey)->json('result.contents.0.text');
+        $mine = Str::after($page, '<script type="module">');
+        $this->assertStringContainsString('Directions', $mine);
+        $this->assertStringNotContainsString('callServerTool', $mine);
+        $this->assertStringNotContainsString('innerHTML', $mine);
+
+        config(['filesystems.disks.s3.url' => 'https://photos.example.com', 'filesystems.disks.s3.bucket' => 'fh', 'filesystems.disks.s3.region' => 'ap-southeast-1']);
+        $this->assertSame(['https://photos.example.com', 'https://fh.s3.ap-southeast-1.amazonaws.com'], app(OfficesApp::class)->resolvedAppMeta()['csp']['resourceDomains']);
+    }
+
+    public function test_loan_calculator_gives_asa_gpts_monthly_payment_fees_and_cash_up_front_for_a_price(): void
+    {
+        $asa = app(CostCommandService::class)->insight(4_500_000, ['listing_id' => 0, 'price' => 4_500_000, 'down_pct' => 0, 'term_years' => 0, 'rate_pct' => 0, 'cash' => false], null, null);
+
+        $loan = $this->loan(['price' => 4_500_000]);
+        $this->assertSame('monthly_payment', $loan['works_out']);
+        $this->assertNull($loan['listing']);
+        $this->assertSame(['pct' => 20, 'amount' => 900_000], $loan['down_payment']);
+        $this->assertSame(3_600_000, $loan['loan']);
+        $this->assertSame(26_841, $loan['monthly_payment']);
+        $this->assertSame($asa['monthly'], (float) $loan['monthly_payment']);
+        $this->assertSame([$asa['fees_total'], $asa['cash_upfront'], $asa['total_interest'], $asa['income_needed']], array_map('floatval', [$loan['fees_total'], $loan['cash_upfront'], $loan['total_interest'], $loan['income_needed']]));
+        $this->assertSame(1_092_500, $loan['cash_upfront']);
+        $this->assertSame(['years' => 20, 'Pag-IBIG 6.25%' => 26_313, 'Bank 7%' => 27_911, 'Bank 8%' => 30_112], $loan['monthly_by_term_and_rate'][2]);
+        $this->assertSame([10, 15, 20, 25, 30], array_column($loan['monthly_by_term_and_rate'], 'years'));
+        $this->assertSame('Documentary stamp tax', $loan['fees'][0]['label']);
+        $this->assertSame('Not given, so the usual is used: 20% down, 20 years, 6.5% a year.', $loan['notes'][0]);
+
+        // What is given is used, and nothing is said to be assumed.
+        $mine = $this->loan(['price' => 4_500_000, 'down_payment_pct' => 10, 'years' => 25, 'rate_pct' => 7]);
+        $this->assertSame(['pct' => 10, 'amount' => 450_000], $mine['down_payment']);
+        $this->assertSame((int) round(CostCommandService::paymentFor(4_050_000, 7, 25)), $mine['monthly_payment']);
+        $this->assertSame([7, 25], [$mine['rate_pct'], $mine['term_years']]);
+        $this->assertStringStartsNotWith('Not given', $mine['notes'][0]);
+        $this->assertSame('Not given, so the usual is used: 20 years.', $this->loan(['price' => 4_500_000, 'down_payment_pct' => 20, 'rate_pct' => 6.5])['notes'][0]);
+    }
+
+    public function test_loan_calculator_takes_a_live_listings_price_and_refuses_one_with_no_loan(): void
+    {
+        $house = $this->loan(['listing_id' => $this->id['house']]);
+        $this->assertSame(4_500_000, $house['price']);
+        $this->assertSame($this->id['house'], $house['listing']['id']);
+        $this->assertSame('House and Lot in Cebu City', $house['listing']['name']['text']);
+        $this->assertSame('For Sale', $house['listing']['category']);
+        $this->assertSame(self::SITE.'/house-and-lot-in-cebu-city-'.$this->id['house'], $house['listing']['link']);
+        $this->assertSame($this->loan(['price' => 4_500_000])['monthly_payment'], $house['monthly_payment']);
+        $this->assertSame(2_500_000, $this->loan(['listing_id' => $this->id['foreclosed']])['price']);
+
+        $this->assertStringContainsString('is for rent', $this->refusal('loan_calculator', ['listing_id' => $this->id['rent']]));
+        $this->assertStringContainsString('Assume Balance', $this->refusal('loan_calculator', ['listing_id' => $this->id['assume']]));
+        foreach (['private', 'sold', 'deleted', 'inactive'] as $gone) {
+            $this->assertStringContainsString('No live listing has the id', $this->refusal('loan_calculator', ['listing_id' => $this->id[$gone]]), $gone);
+        }
+        $this->assertStringContainsString('No live listing has the id', $this->refusal('loan_calculator', ['listing_id' => 999_999]));
+    }
+
+    public function test_loan_calculator_from_a_budget_or_an_income_is_what_asa_gpt_says_it_can_afford(): void
+    {
+        $asa = app(AffordCommandService::class)->insight(28_000, ['monthly_budget' => 0, 'monthly_income' => 80_000, 'down_payment_pct' => 0, 'term_years' => 25, 'rate_pct' => 0, 'city' => '', 'property_type' => '']);
+
+        $income = $this->loan(['monthly_income' => 80_000, 'years' => 25]);
+        $this->assertSame('price_it_reaches', $income['works_out']);
+        $this->assertSame(28_000, $income['monthly_payment']);
+        $this->assertSame(['income' => 80_000, 'share_pct' => 35], $income['from_income']);
+        $this->assertSame($asa['max_price'], (float) $income['max_price']);
+        $this->assertSame([10, 15, 20, 25, 30], array_column($income['max_price_by_term_and_rate'], 'years'));
+        $this->assertContains('The monthly payment is 35% of the income, the most banks usually allow.', $income['notes']);
+        $this->assertContains('To see our listings within it, call find_listings with max_price '.$income['max_price'].' (and a place).', $income['notes']);
+
+        $budget = $this->loan(['monthly_budget' => 25_000]);
+        $this->assertSame(25_000, $budget['monthly_payment']);
+        $this->assertNull($budget['from_income']);
+        $this->assertSame((float) app(AffordCommandService::class)->insight(25_000, ['monthly_budget' => 25_000, 'monthly_income' => 0, 'down_payment_pct' => 0, 'term_years' => 0, 'rate_pct' => 0, 'city' => '', 'property_type' => ''])['max_price'], (float) $budget['max_price']);
+    }
+
+    public function test_loan_calculator_needs_one_way_to_work_it_out(): void
+    {
+        $this->assertStringContainsString('Give a price (or a listing id)', $this->refusal('loan_calculator', []));
+        $this->assertStringContainsString('not both', $this->refusal('loan_calculator', ['price' => 4_500_000, 'listing_id' => $this->id['house']]));
+        $this->assertStringContainsString('not both', $this->refusal('loan_calculator', ['price' => 4_500_000, 'monthly_budget' => 25_000]));
+        $this->assertStringContainsString('not both', $this->refusal('loan_calculator', ['monthly_budget' => 25_000, 'monthly_income' => 80_000]));
+        foreach ([['price' => 50_000], ['price' => 4_500_000, 'years' => 31], ['price' => 4_500_000, 'down_payment_pct' => 95], ['price' => 4_500_000, 'rate_pct' => 25], ['monthly_budget' => 500]] as $wrong) {
+            $this->refusal('loan_calculator', $wrong);
+        }
+
+        $tool = collect($this->rpc('tools/list', [], $this->adminKey)->json('result.tools'))->firstWhere('name', 'loan_calculator');
+        $this->assertTrue($tool['annotations']['readOnlyHint']);
+        $this->assertStringStartsWith('Use this, not a web search', $tool['description']);
+        $this->assertSame('ui://filipinohomes/loan', $tool['_meta']['ui']['resourceUri']);
+        $page = (string) $this->rpc('resources/read', ['uri' => 'ui://filipinohomes/loan'], $this->adminKey)->json('result.contents.0.text');
+        $mine = Str::after($page, '<script type="module">');
+        $this->assertStringContainsString('Cash up front', $mine);
+        foreach (['callServerTool', 'innerHTML', '<img'] as $never) {
+            $this->assertStringNotContainsString($never, $mine, $never);
+        }
     }
 
     public function test_with_the_switch_off_neither_tool_is_listed_or_callable_by_anyone(): void
@@ -1126,6 +1454,7 @@ class FhListingSearchTest extends TestCase
     public function test_it_writes_nothing(): void
     {
         $this->switchTo('on');
+        $this->seedOffices();
         $before = DB::table('listings')->orderBy('id')->get()->all();
         $statements = [];
 
@@ -1138,6 +1467,9 @@ class FhListingSearchTest extends TestCase
         $this->tool('my_market_prices', ['city' => 'Davao City', 'type' => 'Condominium'], $this->agentKey);
         $this->tool('market_prices', ['city' => 'Davao City', 'type' => 'Condominium'], $this->adminKey);
         $this->tool('find_projects', ['name' => 'Mantra', 'province' => 'Cebu', 'category' => 'For Sale', 'max_price' => 5_000_000], $this->adminKey);
+        $this->tool('find_offices', ['city' => 'Cebu City', 'barangay' => 'Lahug'], $this->adminKey);
+        $this->tool('loan_calculator', ['listing_id' => $this->id['house']], $this->adminKey);
+        $this->tool('loan_calculator', ['monthly_income' => 80_000], $this->adminKey);
 
         $writes = array_filter($statements, fn (string $sql): bool => preg_match('/^\s*(insert|update|delete|replace|alter|drop|create|truncate)\b/i', $sql) === 1 && preg_match('/mcp_(calls|keys|connections)/', $sql) !== 1);
 
