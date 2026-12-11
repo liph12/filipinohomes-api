@@ -584,10 +584,11 @@ final class AsaZonalTest extends TestCase
     {
         $this->listingTables();
         $good = $this->seedListing('Condominium', '1 Bedroom', 'For Sale', 4320000, floor: 36, lot: 0, address: 'Lahug', project: 'Mivesa Garden Residences', name: 'Mivesa 1BR');
+        $twin = $this->seedListing('Condominium', '1 Bedroom', 'For Sale', 4320000, floor: 36, lot: 0, address: 'Lahug', project: 'Mivesa Garden Residences', name: 'Mivesa 1BR by another agent');
         $dear = $this->seedListing('Condominium', 'Studio', 'For Sale', 6000000, floor: 24, lot: 0, address: 'Lahug', name: 'Studio');
         $rto = $this->seedListing('Condominium', 'Studio', 'For Sale', 2000000, floor: 24, lot: 0, address: 'Lahug', name: 'Rent to own studio');
         $junk = $this->seedListing('Land', 'Residential Lot', 'For Sale', 300000, floor: 0, lot: 100, address: 'Lahug', name: 'Lot');
-        $this->mock(PriceGuideService::class, function ($m) use ($good, $dear, $rto, $junk) {
+        $this->mock(PriceGuideService::class, function ($m) use ($good, $twin, $dear, $rto, $junk) {
             $m->shouldReceive('places')->andReturn([
                 ['city_id' => 7, 'city' => 'Cebu City', 'province' => 'Cebu', 'barangay_id' => null, 'barangay' => null, 'listings' => 50],
                 ['city_id' => 7, 'city' => 'Cebu City', 'province' => 'Cebu', 'barangay_id' => 501, 'barangay' => 'Lahug', 'listings' => 20],
@@ -595,6 +596,7 @@ final class AsaZonalTest extends TestCase
             $sale = fn (int $id, string $type, string $subtype, float $price, float $sqm) => ['listing_id' => $id, 'category' => 'For Sale', 'type' => $type, 'subtype' => $subtype, 'price' => $price, 'sqm' => $sqm, 'ppsqm' => $price / $sqm, 'barangay_id' => 501, 'barangay' => 'Lahug'];
             $m->shouldReceive('rows')->with(7)->andReturn([
                 $sale($good, 'Condominium', '1 Bedroom', 4320000, 36),
+                $sale($twin, 'Condominium', '1 Bedroom', 4320000, 36),
                 $sale($dear, 'Condominium', 'Studio', 6000000, 24),
                 $sale($rto, 'Condominium', 'Studio', 2000000, 24),
                 $sale($junk, 'Land', 'Residential Lot', 300000, 100),
@@ -609,11 +611,12 @@ final class AsaZonalTest extends TestCase
         $b = $r['meta']['data']['bargains'];
         $this->assertSame('bargains', $r['meta']['data']['scope']);
         // Mivesa: ₱120,000 per sqm against its own building's ₱108,000; the studio ₱250,000 against the condo median.
+        // The same unit at the same price, listed again, is shown once.
         $this->assertSame([$good, $dear], array_column($b['items'], 'id'));
         $this->assertSame(['record', 'typical'], array_column($b['items'], 'basis'));
         $this->assertEquals(1.11, $b['items'][0]['ratio']);
         $this->assertSame(2, $b['to_check'], 'The ₱3,000-a-sqm lot (0.1×) and the rent-to-own studio.');
-        $this->assertSame(4, $b['checked'], 'The house is never compared (its price includes the house).');
+        $this->assertSame(5, $b['checked'], 'The house is never compared (its price includes the house).');
         $this->assertStringContainsString('1. **Mivesa 1BR** — condo unit in Lahug, **₱120,000 per sqm** of floor area, **1.1×** the zonal value of its building or street (₱108,000).', $r['text']);
         $this->assertStringContainsString('2 listings were left out as prices to check', $r['text']);
     }

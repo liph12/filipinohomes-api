@@ -44,6 +44,17 @@
             button.go { font: inherit; font-weight: 700; font-size: 12.5px; border: 0; border-radius: 8px; padding: 7px 12px; cursor: pointer; background: var(--accent); color: #fff; white-space: nowrap; }
             button.ghost { font: inherit; font-weight: 700; font-size: 12.5px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; background: none; color: var(--accent); }
             .ratio { font-weight: 800; font-size: 12px; border-radius: 999px; padding: 2px 8px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+            .deals { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+            .deal { position: relative; display: flex; flex-direction: column; gap: 5px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px; overflow: hidden; }
+            .deal .photo { width: calc(100% + 20px); margin: -10px -10px 4px; aspect-ratio: 4 / 3; object-fit: cover; display: block; background: var(--line); }
+            .deal .badge { position: absolute; top: 8px; left: 8px; background: var(--accent); color: #fff; font-weight: 800; font-size: 12px; border-radius: 999px; padding: 3px 9px; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
+            .deal .badge.flat { position: static; align-self: flex-start; box-shadow: none; }
+            .deal .t { font-weight: 800; font-size: 13.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+            .deal .price { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+            .vs { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 8px; align-items: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+            .vs .bar { margin-top: 0; }
+            .vs .bar i.zonal { background: var(--muted); }
+            .deal button.go { margin-top: auto; align-self: flex-start; }
             .foot { color: var(--muted); font-size: 11.5px; margin-top: 12px; }
             .empty { color: var(--muted); }
         </style>
@@ -322,18 +333,40 @@
             return box;
         }
 
+        // Our listings closest to their zonal value, as cards: the photo, how many times the zonal value it asks, and the
+        // asking and zonal rates side by side.
         function bargainsBlock(b) {
             const box = el('div', '');
             box.append(el('h2', '', 'Closest to the zonal value · asking per sqm vs zonal'));
+            const grid = el('div', 'deals');
             for (const it of b.listings || []) {
-                const row = el('div', 'row');
-                const l = el('div', 'l');
+                const card = el('div', 'deal');
                 const name = typeof it.name === 'object' ? it.name?.text : it.name;
-                l.append(el('div', 't', name || 'Listing'), el('div', 's', [it.kind, it.barangay, peso(it.price), peso(it.asking_per_sqm) + ' per sqm vs ' + peso(it.zonal_per_sqm) + ' (' + it.zonal_of + ')'].filter(Boolean).join(' · ')));
-                row.append(l, el('span', 'ratio', Number(it.asking_is_times_zonal).toFixed(1) + '×'));
-                if (it.link) row.append(button('go', 'Open', () => open(it.link)));
-                box.append(row);
+                const badge = el('span', it.photo ? 'badge' : 'badge flat', Number(it.asking_is_times_zonal).toFixed(1) + '× zonal');
+                if (it.photo) {
+                    const img = el('img', 'photo');
+                    img.alt = name || 'Listing photo';
+                    img.loading = 'lazy';
+                    img.src = it.photo;
+                    img.onerror = () => { img.remove(); badge.classList.add('flat'); };
+                    card.append(img);
+                }
+                card.append(badge, el('div', 't', name || 'Listing'));
+                const area = it.area_sqm ? Math.round(it.area_sqm).toLocaleString('en-PH') + ' sqm ' + (it.area_kind === 'floor' ? 'floor area' : 'lot') : null;
+                card.append(el('div', 's meta', [it.kind, it.barangay, area].filter(Boolean).join(' · ')));
+                card.append(el('div', 'price', peso(it.price)));
+                const vs = el('div', 'vs');
+                const top = Math.max(Number(it.asking_per_sqm) || 0, Number(it.zonal_per_sqm) || 0) || 1;
+                for (const [label, v, cls] of [['Asking', it.asking_per_sqm, ''], ['Zonal', it.zonal_per_sqm, 'zonal']]) {
+                    const bar = el('div', 'bar'); const fill = el('i', cls); fill.style.width = Math.round(Math.min(1, (Number(v) || 0) / top) * 100) + '%'; bar.append(fill);
+                    vs.append(el('span', 'meta', label), bar, el('b', '', peso(v) + '/sqm'));
+                }
+                card.append(vs);
+                card.append(el('div', 'meta', it.zonal_of === 'its building or street' ? 'Zonal: its own building\'s or street\'s record' : 'Zonal: typical for its class in ' + (it.barangay || 'the barangay')));
+                if (it.link) card.append(button('go', 'Open', () => open(it.link)));
+                grid.append(card);
             }
+            box.append(grid);
             box.append(el('div', 'foot', 'Checked ' + b.listings_checked + ' listings in ' + b.barangays_checked + ' barangays. ' + (b.prices_to_check ? b.prices_to_check + ' were left out as prices to check (under half the zonal value, rent-to-own or assume-balance).' : '')));
             return box;
         }

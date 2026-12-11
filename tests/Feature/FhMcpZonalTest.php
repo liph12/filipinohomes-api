@@ -292,6 +292,23 @@ final class FhMcpZonalTest extends TestCase
         $this->assertStringContainsString('area_sqm', $needs['text']);
     }
 
+    public function test_bargains_carry_each_listings_photo_for_the_cards(): void
+    {
+        $listing = fn (string $name, ?string $photo): int => DB::table('listings')->insertGetId(['name' => $name, 'slug' => Str::slug($name), 'price' => 2184000, 'featured_photo' => $photo, 'category_id' => 1, 'property_id' => 1, 'created_at' => now(), 'updated_at' => now()]);
+        $lot = $listing('Lot in Talamban', json_encode(['https://photos.example.com/lot.jpg', 'https://photos.example.com/side.jpg']));
+        $condo = $listing('Condo in Labangon', null);
+        $item = fn (int $id, string $name, string $basis): array => ['id' => $id, 'name' => $name, 'slug' => Str::slug($name), 'kind' => 'residential lot', 'barangay' => 'Talamban', 'price' => 2184000.0, 'area_sqm' => 156.0, 'area_kind' => 'lot', 'ppsqm' => 14000.0, 'zonal' => 26375.0, 'zonal_class' => 'Residential', 'basis' => $basis, 'ratio' => 0.53];
+        $this->mock(ZonalCommandService::class, fn (MockInterface $mock) => $mock->shouldReceive('lookup')->once()->andReturn(['reason' => null, 'insight' => ['data' => [
+            'scope' => 'bargains', 'label' => 'Cebu City', 'place' => ['province' => 'CEBU', 'city' => 'CEBU CITY', 'barangay' => null], 'class_focus' => null, 'note' => null, 'stats' => null,
+            'bargains' => ['items' => [$item($lot, 'Lot in Talamban', 'typical'), $item($condo, 'Condo in Labangon', 'record')], 'checked' => 12, 'barangays' => 3, 'floor' => 0.5, 'to_check' => 0, 'to_check_items' => []],
+        ]]]));
+
+        $listings = $this->tool('zonal_value', ['city' => 'Cebu City', 'bargains' => true], $this->agentKey)['data']['bargains']['listings'];
+
+        $this->assertSame(['https://photos.example.com/lot.jpg', null], array_column($listings, 'photo'), 'The first of each listing\'s photos, as its card on the website.');
+        $this->assertSame(['the typical rate of its class in the barangay', 'its building or street'], array_column($listings, 'zonal_of'));
+    }
+
     public function test_a_point_is_valued_where_it_is_with_how_it_was_found(): void
     {
         // The point's place: Google's address when the server has a key, else our nearest listing pins (ZonalCommandService).
@@ -360,9 +377,11 @@ final class FhMcpZonalTest extends TestCase
         $this->assertStringContainsString("callServerTool('zonal_value'", $mine, 'A tapped barangay or city opens in the box, through zonal_value.');
         $this->assertSame(1, substr_count($mine, 'callServerTool('), 'It calls nothing else.');
         $this->assertStringNotContainsString('innerHTML', $mine, 'Every value goes in as text.');
+        $this->assertStringContainsString('img.src = it.photo', $mine, 'A bargain is a card with its listing photo.');
+        config(['filesystems.disks.s3.url' => 'https://photos.example.com', 'filesystems.disks.s3.bucket' => 'fh', 'filesystems.disks.s3.region' => 'ap-southeast-1']);
         $meta = app(ZonalApp::class)->resolvedAppMeta();
         $this->assertArrayNotHasKey('domain', $meta);
-        $this->assertArrayNotHasKey('csp', $meta, 'It loads and fetches nothing.');
+        $this->assertSame(['https://photos.example.com', 'https://fh.s3.ap-southeast-1.amazonaws.com'], $meta['csp']['resourceDomains'], 'It loads the photos from our storage, and nothing else.');
 
         // The calculator's inputs ride on the estimate.
         $e = $this->tool('zonal_value', ['street' => 'Gorordo Avenue', 'city' => 'Cebu City', 'area_sqm' => 300], $this->agentKey)['data']['estimate'];

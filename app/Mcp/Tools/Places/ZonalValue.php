@@ -8,6 +8,7 @@ use App\Mcp\Support\McpRole;
 use App\Mcp\Support\RecordLinks;
 use App\Mcp\Tools\FhTool;
 use App\Models\User;
+use App\Services\Listing\ListingCards;
 use App\Services\OpenAI\ZonalCommandService;
 use App\Services\Zonal\PropertyTaxes;
 use App\Services\Zonal\ZonalValueService;
@@ -325,10 +326,13 @@ final class ZonalValue extends FhTool
         }
         if (isset($d['bargains'])) {
             $b = $d['bargains'];
+            // Each listing's main photo, as its card on the website shows it.
+            $cards = app(ListingCards::class)->of(array_column($b['items'], 'id'));
             $out['bargains'] = [
                 'listings' => array_map(fn (array $it): array => [
                     'id' => $it['id'],
                     'name' => $it['name'],
+                    'photo' => $cards[$it['id']]['photo'] ?? null,
                     // A live listing's public page, unless the last lock would break the address (a number in it).
                     'link' => RecordLinks::listingPublicPage($it['slug'], true),
                     'kind' => $it['kind'],
@@ -338,7 +342,7 @@ final class ZonalValue extends FhTool
                     'area_kind' => $it['area_kind'],
                     'asking_per_sqm' => $it['ppsqm'],
                     'zonal_per_sqm' => $it['zonal'],
-                    'zonal_of' => $it['basis'] === 'record' ? 'its building or street' : 'its class in the barangay (typical)',
+                    'zonal_of' => $it['basis'] === 'record' ? 'its building or street' : 'the typical rate of its class in the barangay',
                     'asking_is_times_zonal' => $it['ratio'],
                 ], $b['items']),
                 'listings_checked' => $b['checked'],

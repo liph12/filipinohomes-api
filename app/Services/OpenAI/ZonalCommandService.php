@@ -1583,6 +1583,7 @@ class ZonalCommandService extends CacheService
 
         // The closest thirty, against their own building's or street's record when one matches.
         $items = [];
+        $seen = [];
         foreach (array_slice($believable, 0, 30) as $l) {
             $facts = $this->listingFacts((int) $l['listing_id']);
             if ($facts === null) {
@@ -1599,6 +1600,13 @@ class ZonalCommandService extends CacheService
 
                 continue;
             }
+            // The same kind, price and size in the same barangay is shown once: it is mostly one property listed twice
+            // (by two agents, or twice by one), and two like units would say the same thing.
+            $same = implode('|', [$facts['kind'], $l['barangay'], round((float) $l['price']), $l['sqm']]);
+            if (isset($seen[$same])) {
+                continue;
+            }
+            $seen[$same] = true;
             $items[] = [
                 'id' => (int) $l['listing_id'],
                 'name' => $facts['name'],
