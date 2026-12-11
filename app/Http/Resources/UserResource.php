@@ -67,6 +67,19 @@ class UserResource extends JsonResource
                 $this->resource->relationLoaded('agentRecord'),
                 fn () => \App\Support\LeftCompany::statusOf($this->resource),
             ),
+            // System Users' "Also an agent · N listings" chip: the agent
+            // profile behind an admin who lists properties. Only where the
+            // list loaded the agent with its listings count.
+            'agent_id' => $this->when(
+                $this->resource->relationLoaded('agent') && $this->resource->agent !== null
+                    && isset($this->resource->agent->listings_count),
+                fn () => $this->resource->agent->id,
+            ),
+            'agent_listings_count' => $this->when(
+                $this->resource->relationLoaded('agent') && $this->resource->agent !== null
+                    && isset($this->resource->agent->listings_count),
+                fn () => (int) $this->resource->agent->listings_count,
+            ),
             // Gets no email from FH (LeftCompanyMailGate) — same rows.
             'left_company' => $this->when(
                 $this->resource->relationLoaded('agentRecord'),

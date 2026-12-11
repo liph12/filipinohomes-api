@@ -43,6 +43,13 @@ class LeftCompanyMailGateTest extends TestCase
             $table->string('status')->default('active');
             $table->timestamps();
         });
+        // System Users counts each agent profile's listings.
+        Schema::create('listings', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('agent_id');
+            $table->timestamps();
+            $table->softDeletes();
+        });
 
         Mail::mailer('array')->getSymfonyTransport()->flush();
     }

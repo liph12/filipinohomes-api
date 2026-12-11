@@ -140,6 +140,23 @@ class Agent extends Model implements Auditable
         });
     }
 
+    /**
+     * The Agents Management roster (Agents & Teams, `managed=1`): agents, plus
+     * admins with at least one listing (public or private — staff see private
+     * listings too). Admins who list properties work as agents, so they belong
+     * in the roster and its search; an admin with no listings stays out.
+     */
+    public function scopeAgentsAndListingAdmins($query)
+    {
+        return $query->where(function ($q) {
+            $q->whereHas('user.role', fn ($r) => $r->where('name', 'agent'))
+                ->orWhere(function ($admin) {
+                    $admin->whereHas('user.role', fn ($r) => $r->where('name', 'admin'))
+                        ->whereHas('listings');
+                });
+        });
+    }
+
     /** Instance form of scopeEligibleForPublicDirectory(), for a single agent. */
     public function isEligibleForPublicDirectory(): bool
     {

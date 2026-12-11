@@ -19,6 +19,7 @@ use App\Services\AuditMailService;
 use Carbon\Carbon;
 use App\Services\Listing\PartnerFeedService;
 use App\Services\TeamLeadershipService;
+use App\Support\WordSearch;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -90,8 +91,14 @@ class AgentController extends Controller
             // Public pages (directory, search, office pages): agents, plus any
             // admin who has posted a listing — admins also work as agents.
             $query->eligibleForPublicDirectory();
+        } elseif ($request->boolean('managed') && ! $request->boolean('include_admins')) {
+            // Agents Management (the dashboard opts in with `managed=1`):
+            // agents, plus admins who list properties — they work as agents
+            // too, so searching their name must find them here.
+            $query->agentsAndListingAdmins();
         } else {
-            // Admin management views keep the explicit role split.
+            // Other admin views (Top Agents, Leaderboard, chat stats) keep the
+            // explicit role split.
             $query->whereHas('user.role', function ($q) use ($request) {
                 // Opt-in: show ONLY admins that have an agent profile.
                 $q->where('name', $request->boolean('include_admins') ? 'admin' : 'agent');
@@ -204,20 +211,15 @@ class AgentController extends Controller
             $query->whereDoesntHave('teamMembers');
         }
 
-        if ($search = $request->query('search')) {
-            $term = '%'.$search.'%';
-
-            $query->where(function ($q) use ($term) {
-                $q->where('first_name', 'LIKE', $term)
-                    ->orWhere('last_name', 'LIKE', $term)
-                    ->orWhere('address', 'LIKE', $term)
-                    ->orWhere('mobile_no', 'LIKE', $term)
-                    ->orWhereHas('user', function ($uq) use ($term) {
-                        $uq->where('email', 'LIKE', $term)
-                            ->orWhere('name', 'LIKE', $term);
-                    });
-            });
-        }
+        // Every typed word must be somewhere in the name, address, mobile or
+        // account — in any order ("anthony leuterio" finds Anthony Gerard
+        // Orais Leuterio).
+        WordSearch::apply(
+            $query,
+            $request->query('search'),
+            ['agents.first_name', 'agents.middle_name', 'agents.last_name', 'agents.address', 'agents.mobile_no'],
+            ['user' => ['users.email', 'users.name']],
+        );
 
         // Per-team breakdown of the CURRENT filtered set (Agents Management
         // shows it while the no-listings / no-posts filters are active):
@@ -1155,17 +1157,12 @@ class AgentController extends Controller
             $query->where('agents.region', $region);
         }
 
-        if ($search = $request->query('search')) {
-            $term = '%'.$search.'%';
-            $query->where(function ($q) use ($term) {
-                $q->where('first_name', 'LIKE', $term)
-                    ->orWhere('last_name', 'LIKE', $term)
-                    ->orWhere('mobile_no', 'LIKE', $term)
-                    ->orWhereHas('user', function ($uq) use ($term) {
-                        $uq->where('email', 'LIKE', $term)->orWhere('name', 'LIKE', $term);
-                    });
-            });
-        }
+        WordSearch::apply(
+            $query,
+            $request->query('search'),
+            ['agents.first_name', 'agents.middle_name', 'agents.last_name', 'agents.mobile_no'],
+            ['user' => ['users.email', 'users.name']],
+        );
 
         $sortBy = $request->query('sort_by');
         $sortDir = strtolower($request->query('sort_dir', 'asc'));

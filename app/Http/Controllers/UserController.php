@@ -474,15 +474,22 @@ class UserController extends Controller
             abort(403);
         }
 
-        // agentRecord (removed rows too) feeds the Status column's agent status.
-        $query = User::query()->with(['role', 'agent', 'agentRecord'])->latest();
+        // agentRecord (removed rows too) feeds the Status column's agent status;
+        // the agent's listings count feeds the "Also an agent · N listings"
+        // chip on admins who list properties.
+        $query = User::query()
+            ->with(['role', 'agent' => fn ($q) => $q->withCount('listings'), 'agentRecord'])
+            ->latest();
 
-        if ($search = $request->query('search')) {
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                    ->orWhere('email', 'like', "%{$search}%");
-            });
-        }
+        // Every typed word must be in the account name or email, or in the
+        // agent profile's name or mobile — in any order, so "anthony leuterio"
+        // also finds "Anthony Gerard Leuterio".
+        \App\Support\WordSearch::apply(
+            $query,
+            $request->query('search'),
+            ['users.name', 'users.email'],
+            ['agent' => ['agents.first_name', 'agents.middle_name', 'agents.last_name', 'agents.mobile_no']],
+        );
 
         if ($role = $request->query('role')) {
             $query->whereHas('role', fn ($q) => $q->where('name', $role));
