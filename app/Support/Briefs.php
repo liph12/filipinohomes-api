@@ -3,10 +3,17 @@
 namespace App\Support;
 
 use App\Models\Agent;
+use App\Models\Amenity;
 use App\Models\Barangay;
 use App\Models\BriefLink;
+use App\Models\Category;
 use App\Models\City;
 use App\Models\ClientBrief;
+use App\Models\Furnishing;
+use App\Models\Project;
+use App\Models\PropertySubtype;
+use App\Models\PropertyType;
+use App\Models\Province;
 use App\Models\User;
 use Illuminate\Support\Str;
 
@@ -97,7 +104,9 @@ final class Briefs
                     if (! is_string($x)) {
                         continue;
                     }
-                    $clean = mb_substr(trim(preg_replace('/\s+/u', ' ', $x)), 0, $t['max']);
+                    $clean = ! empty($t['digits'])
+                        ? mb_substr(ltrim(preg_replace('/\D/', '', $x), '0'), 0, $t['max'])
+                        : mb_substr(trim(preg_replace('/\s+/u', ' ', $x)), 0, $t['max']);
                     if ($clean !== '' && ! in_array($clean, $items, true)) {
                         $items[] = $clean;
                     }
@@ -115,6 +124,14 @@ final class Briefs
                 continue;
             }
             $clean = ! empty($t['digits']) ? ltrim(preg_replace('/\D/', '', $v), '0') : trim($v);
+            // A count may be nothing at all: "0" is a studio's bedrooms or no parking, not an empty answer.
+            if ($clean === '' && ! empty($t['zero']) && preg_match('/^\D*0+\D*$/', $v)) {
+                $clean = '0';
+            }
+            // One of a fixed set of words, or it is not kept.
+            if (isset($t['in']) && ! in_array($clean, $t['in'], true)) {
+                continue;
+            }
             if ($clean !== '') {
                 $out[$key] = mb_substr($clean, 0, $t['max']);
             }
@@ -135,6 +152,26 @@ final class Briefs
         if ($cityId > 0 && ! City::whereKey($cityId)->exists()) {
             $cityId = 0;
         }
+        // The listing form picks the barangay and takes its city from it: a barangay sent with NO city names
+        // its own. (A city that was sent and is wrong still takes the barangay down with it, below.)
+        $picked = (int) ($profile['barangay_id'] ?? 0);
+        if ($picked > 0 && ! isset($profile['city_id']) && ($barangay = Barangay::whereKey($picked)->first(['id', 'name', 'city_id'])) !== null) {
+            $ofCity = (int) $barangay->city_id;
+            if ($ofCity > 0 && City::whereKey($ofCity)->exists()) {
+                $cityId = $ofCity;
+                $profile['city_id'] = (string) $ofCity;
+                if (empty($profile['barangay'])) {
+                    $profile['barangay'] = (string) $barangay->name;
+                }
+            }
+        }
+        if ($cityId > 0 && empty($profile['city'])) {
+            $city = City::whereKey($cityId)->first(['id', 'name', 'province_id']);
+            $province = $city?->province_id ? Province::whereKey($city->province_id)->value('name') : null;
+            if ($city) {
+                $profile['city'] = trim($city->name.($province ? ', '.$province : ''));
+            }
+        }
         if ($cityId <= 0) {
             unset($profile['city_id'], $profile['barangay_id']);
         }
@@ -149,6 +186,71 @@ final class Briefs
         } else {
             $profile['geo_lat'] = number_format($lat, 6, '.', '');
             $profile['geo_lng'] = number_format($lng, 6, '.', '');
+        }
+
+        return $profile;
+    }
+
+    /**
+     * What a seller answered on the create-listing form's own fields, kept only when it holds up: every id must
+     * be one of the site's rows (a subtype must belong to the type, an amenity must exist), and each id that
+     * stays has its name written beside it, so the email and the dashboard say "For Sale" without looking it up.
+     * Anything that does not hold up is dropped; the rest of the brief is untouched.
+     */
+    public static function cleanListing(array $profile): array
+    {
+        $named = function (string $idKey, string $nameKey, string $model) use (&$profile): ?int {
+            $id = (int) ($profile[$idKey] ?? 0);
+            $name = $id > 0 ? $model::whereKey($id)->value('name') : null;
+            unset($profile[$nameKey]);
+            if ($name === null) {
+                unset($profile[$idKey]);
+
+                return null;
+            }
+            $profile[$idKey] = (string) $id;
+            $profile[$nameKey] = (string) $name;
+
+            return $id;
+        };
+
+        $named('category_id', 'category', Category::class);
+        $typeId = $named('type_id', 'listing_type', PropertyType::class);
+        $subtypeId = (int) ($profile['subtype_id'] ?? 0);
+        $subtype = $subtypeId > 0 && $typeId !== null
+            ? PropertySubtype::whereKey($subtypeId)->where('property_type_id', $typeId)->value('name')
+            : null;
+        unset($profile['listing_subtype']);
+        if ($subtype === null) {
+            unset($profile['subtype_id']);
+        } else {
+            $profile['listing_subtype'] = (string) $subtype;
+        }
+        $named('furnishing_id', 'listing_furnishing', Furnishing::class);
+        $named('province_id', 'province', Province::class);
+
+        // A project from the site's list gives its own name; a typed one is kept as written.
+        $projectId = (int) ($profile['project_id'] ?? 0);
+        $project = $projectId > 0 ? Project::whereKey($projectId)->value('name') : null;
+        if ($project === null) {
+            unset($profile['project_id']);
+        } else {
+            $profile['project_name'] = mb_substr((string) $project, 0, 150);
+        }
+
+        unset($profile['amenities']);
+        $ids = array_values(array_filter(array_map('intval', is_array($profile['amenity_ids'] ?? null) ? $profile['amenity_ids'] : [])));
+        if ($ids === []) {
+            unset($profile['amenity_ids']);
+        } else {
+            $names = Amenity::whereIn('id', $ids)->pluck('name', 'id');
+            $kept = array_values(array_filter($ids, fn (int $id) => $names->has($id)));
+            if ($kept === []) {
+                unset($profile['amenity_ids']);
+            } else {
+                $profile['amenity_ids'] = array_map('strval', $kept);
+                $profile['amenities'] = array_map(fn (int $id) => (string) $names[$id], $kept);
+            }
         }
 
         return $profile;
@@ -263,9 +365,6 @@ final class Briefs
                     $cities = is_array($p['areas_cities'] ?? null) ? implode(', ', $p['areas_cities']) : '';
                     $value = implode(', ', array_filter([$value, $cities]));
                 }
-                if ($kind === 'seller' && $key === 'area') {
-                    $value = implode(', ', array_filter([$value, $txt('city')]));
-                }
                 if ($kind === 'buyer' && $key === 'income_source') {
                     $rows[] = $row($q['short'], $value);
                     $rows[] = $row('Profession', $txt('profession'));
@@ -274,12 +373,6 @@ final class Briefs
                     continue;
                 }
                 $rows[] = $row($q['short'], $value);
-                if ($kind === 'seller' && $key === 'area') {
-                    $rows[] = $row('Barangay', $txt('barangay'));
-                    $rows[] = $row('Street', $txt('street'));
-                    $rows[] = $row('Subdivision / building', $txt('building'));
-                    $rows[] = $row('Map', self::mapUrl($p));
-                }
                 if ($kind === 'seller' && $key === 'furnishing') {
                     $rows[] = $row('Lot area', $txt('lot_area_sqm') !== '' ? number_format((int) $txt('lot_area_sqm')).' sqm' : null);
                     $rows[] = $row('Floor area', $txt('floor_area_sqm') !== '' ? number_format((int) $txt('floor_area_sqm')).' sqm' : null);
@@ -290,6 +383,25 @@ final class Briefs
             }
             if ($kind === 'buyer' && $step['id'] === 'financials') {
                 array_unshift($rows, $row('Budget', self::budgetLabel($brief->budget)));
+            }
+            if ($kind === 'seller' && $step['id'] === 'property') {
+                // What the listing form's own fields said, then where the property is.
+                $list = fn (string $k) => is_array($p[$k] ?? null) ? implode(', ', array_filter($p[$k], 'is_string')) : '';
+                $turnover = ['pre_selling' => 'Pre-selling', 'under_construction' => 'Under construction', 'rfo' => 'Ready for occupancy'];
+                array_unshift(
+                    $rows,
+                    $row('Category', $txt('category')),
+                    $row('Listing type', implode(' · ', array_filter([$txt('listing_type'), $txt('listing_subtype')]))),
+                    $row('Project', $txt('project_name')),
+                );
+                $rows[] = $row('Turnover', $turnover[$txt('turnover_status')] ?? null);
+                $rows[] = $row('Amenities', $list('amenities'));
+                $rows[] = $row('City', $txt('city'));
+                $rows[] = $row('Barangay', $txt('barangay'));
+                $rows[] = $row('Street', $txt('street'));
+                $rows[] = $row('Postal code', $txt('postal_code'));
+                $rows[] = $row('Subdivision / building', $txt('building'));
+                $rows[] = $row('Map', self::mapUrl($p));
             }
             $sections[] = [
                 'title' => $i === 0 ? 'Contact' : $step['title'],

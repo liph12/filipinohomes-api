@@ -66,7 +66,6 @@ class DraftRequirementsTest extends TestCase
             'Property type (condominium, house, land or commercial)',
             'Property subtype',
             'Category (for sale, for rent, foreclosed or assume balance)',
-            'ATS expiration date',
             'Price',
             'Barangay, city and province',
             'Listing title',

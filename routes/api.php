@@ -235,6 +235,9 @@ Route::middleware('strip.tags')->group(function () {
             Route::post('/brief-links/{code}/photos', [BriefLinkController::class, 'uploadPhoto'])
                 ->where('code', '[a-z0-9]{8}')
                 ->middleware('throttle:40,10,brief-photos');
+            // The Sellers Link's project picker (a condominium's project, as on the create-listing form): the
+            // same list of projects the agents' form reads, which the public project pages already show.
+            Route::get('/briefs/projects', [ProjectController::class, 'index']);
             Route::get('/cities/search', [CityController::class, 'search']);
             Route::get('/search-by-location', [ListingController::class, 'listingsByLocation']);
             Route::get('/group-by-location', [ListingController::class, 'listingsByLocationAll']);

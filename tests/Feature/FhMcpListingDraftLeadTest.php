@@ -346,8 +346,8 @@ class FhMcpListingDraftLeadTest extends TestCase
         $this->assertContains('amenities', $from['copied']);
         $this->assertStringContainsString('not shown to you', $from['note']);
 
-        // What is still needed: the ATS date (the lead cannot know it), and the website part says what was brought.
-        $this->assertContains('ATS expiration date', $answer['missing']['ask_the_agent']);
+        // The ATS date is not asked for (the ATS is optional), and the website part says what was brought.
+        $this->assertNotContains('ATS expiration date', $answer['missing']['ask_the_agent']);
         $this->assertSame('Check the 5 photos copied from the lead, and which one is the featured photo', $answer['missing']['on_the_website'][0]);
         $this->assertSame('Check the map pin copied from the lead, and run the nearby places scan', $answer['missing']['on_the_website'][2]);
 

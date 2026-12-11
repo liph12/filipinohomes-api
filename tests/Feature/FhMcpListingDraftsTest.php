@@ -330,7 +330,8 @@ class FhMcpListingDraftsTest extends TestCase
 
         $this->assertContains('Property type (condominium, house, land or commercial)', $answer['missing']['ask_the_agent']);
         $this->assertContains('Price', $answer['missing']['ask_the_agent']);
-        $this->assertContains('ATS expiration date', $answer['missing']['ask_the_agent']);
+        // The ATS is optional on the listing form, so its date is not asked for.
+        $this->assertNotContains('ATS expiration date', $answer['missing']['ask_the_agent']);
         $this->assertContains('Barangay, city and province', $answer['missing']['ask_the_agent']);
         $this->assertContains('Description', $answer['missing']['ask_the_agent']);
         $this->assertNotContains('Listing title', $answer['missing']['ask_the_agent']);

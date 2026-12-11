@@ -491,6 +491,79 @@ class BriefLinkTest extends TestCase
 
     // ── a seller's photos ─────────────────────────────────────────────────
 
+    /**
+     * The Sellers Link's property step is the create-listing form's own fields: their ids are kept when they are
+     * the site's rows, each with its name beside it, a count of 0 is an answer, and what is not ours is dropped.
+     */
+    public function test_a_seller_brief_keeps_the_listing_forms_own_answers(): void
+    {
+        Storage::fake('s3');
+        $link = $this->link($this->agent);
+        // The site's own lists the listing form picks from (this file builds only the tables a test needs).
+        foreach (['provinces' => ['code'], 'categories' => [], 'property_types' => [], 'furnishings' => [], 'amenities' => ['slug']] as $table => $extra) {
+            Schema::create($table, function (Blueprint $t) use ($extra) {
+                $t->id();
+                $t->string('name');
+                foreach ($extra as $column) {
+                    $t->string($column)->nullable();
+                }
+            });
+        }
+        Schema::create('property_subtypes', function (Blueprint $t) {
+            $t->id();
+            $t->string('name');
+            $t->unsignedBigInteger('property_type_id');
+        });
+        $province = DB::table('provinces')->insertGetId(['name' => 'Cebu', 'code' => 'CEB']);
+        DB::table('cities')->insert(['id' => 10, 'name' => 'Cebu City', 'province_id' => $province]);
+        DB::table('barangays')->insert(['id' => 100, 'name' => 'Lahug', 'city_id' => 10]);
+        $sale = DB::table('categories')->insertGetId(['name' => 'For Sale']);
+        $condo = DB::table('property_types')->insertGetId(['name' => 'Condominium']);
+        $house = DB::table('property_types')->insertGetId(['name' => 'House']);
+        $studio = DB::table('property_subtypes')->insertGetId(['name' => 'Studio', 'property_type_id' => $condo]);
+        $townhouse = DB::table('property_subtypes')->insertGetId(['name' => 'Townhouse', 'property_type_id' => $house]);
+        $furnished = DB::table('furnishings')->insertGetId(['name' => 'Fully Furnished']);
+        $pool = DB::table('amenities')->insertGetId(['name' => 'Swimming Pool', 'slug' => 'swimming-pool']);
+        $gym = DB::table('amenities')->insertGetId(['name' => 'Fitness Gym', 'slug' => 'fitness-gym']);
+
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['photos' => $this->photosFor($link), 'profile' => [
+            'property_type' => 'condo', 'bedrooms' => 'studio', 'city' => null, 'area' => null,
+            // The barangay alone: its city follows.
+            'barangay_id' => '100', 'street' => '22 Gorordo Avenue', 'postal_code' => '6000', 'province_id' => (string) $province,
+            'category_id' => (string) $sale, 'type_id' => (string) $condo, 'subtype_id' => (string) $studio,
+            'project_name' => 'Mivesa Garden Residences',
+            'bedroom_count' => '0', 'bathroom_count' => '1', 'garage_count' => '0',
+            'furnishing_id' => (string) $furnished, 'turnover_status' => 'rfo',
+            'amenity_ids' => [(string) $pool, (string) $gym, '999999'],
+            'asking_price' => '4500000',
+        ]]))->assertCreated();
+        $brief = ClientBrief::firstOrFail();
+        $p = $brief->profile;
+
+        $this->assertSame(
+            [(string) $sale, 'For Sale', (string) $condo, 'Condominium', (string) $studio, 'Studio', (string) $furnished, 'Fully Furnished'],
+            [$p['category_id'], $p['category'], $p['type_id'], $p['listing_type'], $p['subtype_id'], $p['listing_subtype'], $p['furnishing_id'], $p['listing_furnishing']],
+        );
+        $this->assertSame(['0', '1', '0', 'rfo'], [$p['bedroom_count'], $p['bathroom_count'], $p['garage_count'], $p['turnover_status']], 'a count of 0 is an answer');
+        $this->assertSame([[(string) $pool, (string) $gym], ['Swimming Pool', 'Fitness Gym']], [$p['amenity_ids'], $p['amenities']], 'an amenity that is not ours is dropped');
+        $this->assertSame(['10', 'Cebu City, Cebu', '100', 'Lahug', 'Mivesa Garden Residences'], [$p['city_id'], $p['city'], $p['barangay_id'], $p['barangay'], $p['project_name']]);
+
+        $html = (new BriefReceivedMailer($brief, $link))->render();
+        foreach (['For Sale', 'Condominium · Studio', 'Mivesa Garden Residences', 'Ready for occupancy', 'Swimming Pool, Fitness Gym', 'Lahug', '22 Gorordo Avenue', '6000'] as $needle) {
+            $this->assertStringContainsString($needle, $html, "email shows: $needle");
+        }
+
+        // A subtype of another type, a category that does not exist and a turnover that is not one of the three are not kept.
+        $this->guest()->postJson("/api/brief-links/{$link->code}/briefs", $this->sellerPayload(['name' => 'Second Seller', 'photos' => $this->photosFor($link), 'profile' => [
+            'category_id' => '999999', 'type_id' => (string) $condo, 'subtype_id' => (string) $townhouse, 'turnover_status' => 'soon', 'bedroom_count' => 'two',
+        ]]))->assertCreated();
+        $second = ClientBrief::where('name', 'Second Seller')->firstOrFail()->profile;
+        foreach (['category_id', 'category', 'subtype_id', 'listing_subtype', 'turnover_status', 'bedroom_count'] as $gone) {
+            $this->assertArrayNotHasKey($gone, $second, "$gone was not ours");
+        }
+        $this->assertSame('Condominium', $second['listing_type']);
+    }
+
     public function test_a_seller_can_send_photos_of_the_property(): void
     {
         Storage::fake('s3');

@@ -63,9 +63,8 @@ final class DraftRequirements
             $ask[] = 'Category (for sale, for rent, foreclosed or assume balance)';
         }
 
-        if (! self::has($payload, 'ats_expiration_date')) {
-            $ask[] = 'ATS expiration date';
-        }
+        // The Authority to Sell is optional on the listing form (its date, its remarks, its file), so it is not
+        // asked for here.
 
         if ($typeName === 'condominium' && ! self::has($payload, 'project_id')) {
             $ask[] = self::has($payload, 'project_name')
@@ -114,7 +113,7 @@ final class DraftRequirements
                     $photos > 0 => 'At least '.self::LEAST_PHOTOS.' photos ('.$photos.' copied from the lead), and which one is the featured photo',
                     default => 'At least '.self::LEAST_PHOTOS.' photos, and which one is the featured photo',
                 },
-                'The ATS file, or a note on why there is none',
+                'The ATS file and its expiration date, if the agent has them (optional)',
                 $pinned ? 'Check the map pin copied from the lead, and run the nearby places scan' : 'The map pin, and the nearby places scan',
             ],
         ];

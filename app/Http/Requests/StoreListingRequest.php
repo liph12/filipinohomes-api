@@ -68,7 +68,8 @@ class StoreListingRequest extends FormRequest
             // ATS attachments are optional (when none, agent_ats_remarks is
             // required — see withValidator). The expiration date is ALWAYS
             // required, even without an attachment.
-            'ats_expiration_date' => 'required|date',
+            // The Authority to Sell is optional: its date, its remarks and its attachments may all be left empty.
+            'ats_expiration_date' => 'nullable|date',
             'ats_attachments'              => 'nullable|array',
             'ats_attachments.photos'       => 'nullable|array',
             'ats_attachments.photos.*'     => 'string|url',
@@ -134,28 +135,12 @@ class StoreListingRequest extends FormRequest
     }
 
     /**
-     * ATS attachments are optional, but if the listing has NO ATS attachment
-     * (no photos and no documents) the agent must explain why in
-     * agent_ats_remarks. Enforced here so the rule reads off the actual payload.
+     * What the rules above cannot say on their own: the Assume Balance terms. (The ATS has no such rule any more:
+     * a listing may be made with no attachment and no remarks.)
      */
     public function withValidator($validator): void
     {
         $validator->after(function ($v) {
-            $atts   = $this->input('ats_attachments', []);
-            $photos = is_array($atts) ? ($atts['photos'] ?? []) : [];
-            $docs   = is_array($atts) ? ($atts['documents'] ?? []) : [];
-            $hasAttachment = (is_array($photos) && count($photos) > 0)
-                || (is_array($docs) && count($docs) > 0);
-
-            $remarks = trim((string) $this->input('agent_ats_remarks', ''));
-
-            if (!$hasAttachment && $remarks === '') {
-                $v->errors()->add(
-                    'agent_ats_remarks',
-                    'ATS remarks are required when there is no ATS attachment.',
-                );
-            }
-
             // ── For Assume ───────────────────────────────────────────────
             // A pasalo listing's price is only the CASH-OUT. Without the
             // balance the buyer takes over we cannot show the true cost, which

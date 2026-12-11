@@ -239,11 +239,20 @@ return [
     'seller' => [
         'steps' => [
             ['id' => 'details', 'title' => 'Your details', 'keys' => ['relation', 'residence']],
-            ['id' => 'property', 'title' => 'The property', 'keys' => ['property_type', 'area', 'bedrooms', 'bathrooms', 'parking', 'furnishing', 'features']],
-            ['id' => 'status', 'title' => 'Status & price', 'keys' => ['completion', 'ownership', 'paid_percent', 'turnover', 'occupancy', 'tenancy_ends', 'valuation', 'title']],
+            // The property step is the create-listing form's own first three steps (see `texts` below: the
+            // category, type, subtype, project, counts, furnishing, turnover, amenities, price and the place by
+            // id). The choice questions under it are no longer asked: the website fills them in from those
+            // answers, so everything that reads a brief (the email, the dashboard, the lead readers, the listing
+            // made from it) still finds the property type, bedrooms and the rest where it always did.
+            ['id' => 'property', 'title' => 'The property', 'keys' => ['property_type', 'bedrooms', 'bathrooms', 'parking', 'furnishing']],
+            // "Where is it?" (the region) and the highlights are what the listing form does not ask. They moved
+            // here from the property step, to be looked over later.
+            ['id' => 'status', 'title' => 'Status & price', 'keys' => ['area', 'features', 'completion', 'ownership', 'paid_percent', 'turnover', 'occupancy', 'tenancy_ends', 'valuation', 'title']],
             ['id' => 'plans', 'title' => 'Your plans', 'keys' => ['sell_timeline', 'reason', 'listed', 'also_rent']],
         ],
-        'required' => ['property_type', 'completion', 'sell_timeline'],
+        // `completion` (built or pre-selling) is not required: the Sellers Link no longer asks it. It is filled
+        // in from the listing form's Turnover card when that is picked, which is optional there too.
+        'required' => ['property_type', 'sell_timeline'],
         'questions' => [
             'relation' => [
                 'label' => 'Are you the owner?',
@@ -417,6 +426,22 @@ return [
             'barangay_id' => ['max' => 12, 'digits' => true],
             'geo_lat' => ['max' => 20],
             'geo_lng' => ['max' => 20],
+            // What the create-listing form asks, as it asks it: ids from the site's own lists (each checked,
+            // and its name written beside it, by Briefs::cleanListing), counts that may be 0 (a studio, no
+            // parking), and the amenities picked. A listing made from the brief starts from exactly these.
+            'category_id' => ['max' => 6, 'digits' => true],
+            'type_id' => ['max' => 6, 'digits' => true],
+            'subtype_id' => ['max' => 6, 'digits' => true],
+            'project_id' => ['max' => 12, 'digits' => true],
+            'project_name' => ['max' => 150],
+            'bedroom_count' => ['max' => 2, 'digits' => true, 'zero' => true],
+            'bathroom_count' => ['max' => 2, 'digits' => true, 'zero' => true],
+            'garage_count' => ['max' => 2, 'digits' => true, 'zero' => true],
+            'furnishing_id' => ['max' => 6, 'digits' => true],
+            'turnover_status' => ['max' => 20, 'in' => ['pre_selling', 'under_construction', 'rfo']],
+            'amenity_ids' => ['max' => 6, 'digits' => true, 'list' => 80],
+            'province_id' => ['max' => 12, 'digits' => true],
+            'postal_code' => ['max' => 10],
         ],
     ],
 ];
