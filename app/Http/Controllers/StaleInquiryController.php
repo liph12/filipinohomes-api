@@ -13,10 +13,12 @@ use Illuminate\Validation\Rule;
  * Stale inquiries: the approved listing inquiries nobody has answered, with the agent not seen for 14 days or no reply in
  * 24 hours. For an admin (every region) and a secretary (their regions). See App\Services\Inquiry\StaleInquiryService.
  *
- *   GET  /inquiries/stale?filter=&region=&q=&page=
+ *   GET  /inquiries/stale?filter=&region=&q=&age=&team=&sort=&agent=&page=
+ *   GET  /inquiries/stale/agents                        the same, grouped by the agent who holds them
  *   GET  /inquiries/stale/{conversation}               the whole chat, read-only, with the client's contact details
  *   GET  /inquiries/stale/{conversation}/candidates    the agents it can go to
  *   POST /inquiries/stale/{conversation}/reassign
+ *   POST /inquiries/stale/reassign-bulk                 up to 25 at once, one new agent
  */
 class StaleInquiryController extends Controller
 {
@@ -25,19 +27,52 @@ class StaleInquiryController extends Controller
         private readonly InquiryReassignmentService $reassignments,
     ) {}
 
-    public function index(Request $request): JsonResponse
+    /** @return array<string, mixed> the filters every list and facet call shares */
+    private function options(Request $request): array
     {
-        $regions = $this->stale->regionsFor($request->user());
-
         $v = $request->validate([
             'filter' => ['sometimes', Rule::in(StaleInquiryService::FILTERS)],
             'region' => 'sometimes|nullable|string|max:32',
             'q' => 'sometimes|nullable|string|max:100',
-            'per_page' => 'sometimes|integer|min:5|max:100',
+            'age' => ['sometimes', 'nullable', Rule::in(StaleInquiryService::AGES)],
+            'team' => ['sometimes', 'nullable', 'regex:/^(none|\d{1,10})$/'],
+            'sort' => ['sometimes', 'nullable', Rule::in(StaleInquiryService::SORTS)],
+            'agent' => 'sometimes|nullable|integer',
         ]);
 
-        $region = $v['region'] ?? null;
-        $page = $this->stale->paginate($regions, $v['filter'] ?? 'stale', $region, $v['q'] ?? null, (int) ($v['per_page'] ?? 25));
+        return [
+            'filter' => $v['filter'] ?? 'stale',
+            'region' => $v['region'] ?? null,
+            'q' => $v['q'] ?? null,
+            'age' => $v['age'] ?? 'all',
+            'team' => $v['team'] ?? null,
+            'sort' => $v['sort'] ?? 'newest',
+            'agent' => isset($v['agent']) ? (int) $v['agent'] : null,
+        ];
+    }
+
+    /**
+     * @param  list<string>|null  $regions
+     * @param  array<string, mixed>  $o
+     * @return array<string, mixed>
+     */
+    private function around(?array $regions, array $o): array
+    {
+        return $this->stale->facets($regions, $o) + [
+            'thresholds' => $this->stale->thresholds(),
+            // The regions the person may narrow to (an admin: all of them, so the list is [] and the page uses its own).
+            'regions' => $regions ?? [],
+        ];
+    }
+
+    /** The inquiries one by one (GET /inquiries/stale). */
+    public function index(Request $request): JsonResponse
+    {
+        $regions = $this->stale->regionsFor($request->user());
+        $o = $this->options($request);
+        $request->validate(['per_page' => 'sometimes|integer|min:5|max:100']);
+
+        $page = $this->stale->paginate($regions, $o, (int) $request->query('per_page', 25));
 
         return response()->json([
             'data' => $page->items(),
@@ -47,11 +82,27 @@ class StaleInquiryController extends Controller
                 'per_page' => $page->perPage(),
                 'total' => $page->total(),
             ],
-            'counts' => $this->stale->counts($regions, $region, $v['q'] ?? null),
-            'thresholds' => $this->stale->thresholds(),
-            // The regions the person may narrow to (an admin: all of them, so the list is [] and the page uses its own).
-            'regions' => $regions ?? [],
-        ]);
+        ] + $this->around($regions, $o));
+    }
+
+    /** The same inquiries grouped by the agent who holds them (GET /inquiries/stale/agents). */
+    public function agents(Request $request): JsonResponse
+    {
+        $regions = $this->stale->regionsFor($request->user());
+        $o = $this->options($request);
+        $request->validate(['per_page' => 'sometimes|integer|min:5|max:50']);
+
+        $page = $this->stale->paginateGroups($regions, $o, (int) $request->query('per_page', 10));
+
+        return response()->json([
+            'data' => $page->items(),
+            'meta' => [
+                'current_page' => $page->currentPage(),
+                'last_page' => $page->lastPage(),
+                'per_page' => $page->perPage(),
+                'total' => $page->total(),
+            ],
+        ] + $this->around($regions, $o));
     }
 
     public function show(Request $request, int $conversation): JsonResponse
@@ -74,6 +125,33 @@ class StaleInquiryController extends Controller
         $request->validate(['q' => 'sometimes|nullable|string|max:100']);
 
         return response()->json(['data' => $this->stale->candidates($regions, $row, $request->query('q'))]);
+    }
+
+    public function reassignMany(Request $request): JsonResponse
+    {
+        $regions = $this->stale->regionsFor($request->user());
+
+        $v = $request->validate([
+            'agent_user_id' => 'required|integer',
+            'items' => 'required|array|min:1|max:'.InquiryReassignmentService::MAX_BATCH,
+            'items.*.conversation_id' => 'required|integer',
+            'items.*.from_agent_user_id' => 'required|integer',
+        ]);
+
+        try {
+            $result = $this->reassignments->reassignMany($request->user(), $v['items'], (int) $v['agent_user_id']);
+        } catch (InquiryReassignmentException $e) {
+            return response()->json(['message' => $e->getMessage()], $e->status);
+        }
+
+        $moved = count($result['moved']);
+        $skipped = count($result['skipped']);
+
+        return response()->json($result + [
+            'message' => $moved === 0
+                ? 'Nothing was moved.'
+                : "{$moved} moved".($skipped > 0 ? ", {$skipped} skipped." : '.'),
+        ]);
     }
 
     public function reassign(Request $request, int $conversation): JsonResponse

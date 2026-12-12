@@ -2,9 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Exceptions\InquiryReassignmentException;
+use App\Mail\InquiriesAssignedMailer;
 use App\Mail\InquiryReassignedMailer;
 use App\Mail\MessageNotificationMailer;
 use App\Models\User;
+use App\Services\Inquiry\InquiryReassignmentService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -172,7 +175,7 @@ class StaleInquiryTest extends TestCase
         $this->assertSame('Ivan Idle', $rows[$this->id['i1']]['agent']['name']);
         $this->assertSame('Cebu', $rows[$this->id['i1']]['agent']['region_label']);
 
-        $response->assertJsonPath('thresholds', ['inactive_days' => 14, 'reply_hours' => 24]);
+        $response->assertJsonPath('thresholds', ['inactive_days' => 14, 'reply_hours' => 24, 'recent_days' => 30]);
         $this->assertSame(5, $response->json('counts.stale'));
         $this->assertSame(1, $response->json('counts.inactive_agent'));
         $this->assertSame(3, $response->json('counts.no_reply')); // i2, i6, i9
@@ -398,5 +401,222 @@ class StaleInquiryTest extends TestCase
         $mine = DB::table('conversation_users')->where('user_id', $this->id['activeU'])->pluck('conversation_id')->all();
         $this->assertNotContains($this->id['i2'], $mine);
         $this->assertContains($this->id['i3'], $mine);
+    }
+
+    // ── Teams, age, sort, groups ────────────────────────────────────────────
+
+    private function teams(array $json): array
+    {
+        return collect($json['teams']['teams'])->pluck('count', 'name')->all();
+    }
+
+    public function test_an_agent_is_counted_filtered_and_labelled_under_one_active_team(): void
+    {
+        $alpha = $this->makeTeam('Alpha', [$this->id['active'], $this->id['target']]);
+        $beta = $this->makeTeam('Beta', [$this->id['active']]);                       // a second team for the same agent: lowest id wins
+        $gamma = $this->makeTeam('Gamma', [$this->id['idle']], status: 'inactive');   // an inactive team is no team
+
+        $this->as('sec');
+        $json = $this->list()->assertOk()->json();
+
+        // Ana (i2, i6) are Alpha's; Ivan (inactive Gamma), the resigned agent and Bohol's are no team.
+        $this->assertSame(['Alpha' => 2], $this->teams($json));
+        $this->assertSame(3, $json['teams']['no_team']);
+        $this->assertSame(5, $json['teams']['total']);
+        $this->assertSame($json['counts']['stale'], $json['teams']['total']);
+
+        $this->assertEqualsCanonicalizing([$this->id['i2'], $this->id['i6']], $this->ids($this->list(['team' => $alpha])));
+        $this->assertEqualsCanonicalizing([$this->id['i1'], $this->id['i7'], $this->id['i9']], $this->ids($this->list(['team' => 'none'])));
+        $this->assertSame([], $this->ids($this->list(['team' => $beta])));   // she is Alpha's, not Beta's
+        $this->assertSame([], $this->ids($this->list(['team' => $gamma])));
+
+        $row = collect($this->list()->json('data'))->firstWhere('conversation_id', $this->id['i2']);
+        $this->assertSame('Alpha', $row['agent']['team']);
+
+        // The strip ignores the team that is picked, so it stays a menu; the tabs follow it.
+        $picked = $this->list(['team' => $alpha])->json();
+        $this->assertSame(['Alpha' => 2], $this->teams($picked));
+        $this->assertSame(2, $picked['counts']['stale']);
+    }
+
+    public function test_the_age_buttons_split_at_thirty_days_and_a_hand_over_list_has_no_age(): void
+    {
+        DB::table('conversations')->where('id', $this->id['i2'])->update(['reviewed_at' => now()->subDays(40)->toDateTimeString()]);
+        $this->as('sec');
+
+        $this->assertNotContains($this->id['i2'], $this->ids($this->list(['age' => 'recent'])));
+        $this->assertSame([$this->id['i2']], $this->ids($this->list(['age' => 'older'])));
+        $this->assertContains($this->id['i2'], $this->ids($this->list(['age' => 'all'])));
+
+        $json = $this->list(['age' => 'recent'])->json();
+        $this->assertSame(['recent' => 4, 'older' => 1, 'all' => 5], $json['ages']);
+        $this->assertSame(5, $json['summary']['waiting']);
+        $this->assertSame(4, $json['summary']['recent']);
+        $this->assertSame(4, $json['summary']['agents']);   // Ivan, Ana, Rae and Bo hold the five
+    }
+
+    public function test_an_inquiry_that_has_waited_exactly_thirty_days_is_older(): void
+    {
+        $this->as('sec');
+
+        DB::table('conversations')->where('id', $this->id['i2'])->update(['reviewed_at' => now()->subDays(30)->toDateTimeString()]);
+        $this->assertNotContains($this->id['i2'], $this->ids($this->list(['age' => 'recent'])));
+        $this->assertContains($this->id['i2'], $this->ids($this->list(['age' => 'older'])));
+
+        DB::table('conversations')->where('id', $this->id['i2'])->update(['reviewed_at' => now()->subDays(30)->addMinute()->toDateTimeString()]);
+        $this->assertContains($this->id['i2'], $this->ids($this->list(['age' => 'recent'])));
+    }
+
+    public function test_it_sorts_newest_first_by_default_and_oldest_first_on_request(): void
+    {
+        $this->as('sec');
+
+        $newest = $this->ids($this->list());
+        $this->assertEqualsCanonicalizing([$this->id['i1'], $this->id['i7']], array_slice($newest, 0, 2));   // 2 hours
+        $this->assertEqualsCanonicalizing([$this->id['i2'], $this->id['i6'], $this->id['i9']], array_slice($newest, 2));  // 30 hours
+
+        $oldest = $this->ids($this->list(['sort' => 'oldest']));
+        $this->assertEqualsCanonicalizing([$this->id['i2'], $this->id['i6'], $this->id['i9']], array_slice($oldest, 0, 3));
+    }
+
+    public function test_agent_away_is_not_seen_or_cannot_sign_in_and_nothing_else(): void
+    {
+        $this->as('sec');
+        $json = $this->list(['filter' => 'agent_away'])->json();
+
+        $this->assertEqualsCanonicalizing([$this->id['i1'], $this->id['i7']], array_column($json['data'], 'conversation_id'));
+        $this->assertSame(2, $json['counts']['agent_away']);
+    }
+
+    public function test_the_reassigned_tab_says_whether_the_new_agent_has_replied(): void
+    {
+        $this->as('sec');
+        $this->reassign('i2', 'activeU', 'targetU')->assertOk();
+
+        $row = fn () => collect($this->list(['filter' => 'reassigned'])->json('data'))->firstWhere('conversation_id', $this->id['i2']);
+        $this->assertFalse($row()['answered']);
+
+        DB::table('messages')->insert(['conversation_id' => $this->id['i2'], 'user_id' => $this->id['targetU'], 'body' => 'Yes', 'created_at' => now(), 'updated_at' => now()]);
+        $this->assertTrue($row()['answered']);
+    }
+
+    public function test_the_list_can_be_grouped_by_agent_with_the_newest_rows_and_the_rest_on_request(): void
+    {
+        foreach (range(1, 6) as $n) {
+            $this->inquiry("x{$n}", 'activeU', 30 * 60 + $n);
+        }
+
+        $this->as('sec');
+        $json = $this->getJson('/api/inquiries/stale/agents?'.http_build_query(['age' => 'all']))->assertOk()->json();
+
+        // Ana holds 2 + 6, Ivan 1, Rae 1, Bo 1: four agents, one card each.
+        $groups = collect($json['data'])->keyBy(fn ($g) => $g['agent']['user_id']);
+        $this->assertCount(4, $groups);
+        $ana = $groups[$this->id['activeU']];
+        $this->assertSame(8, $ana['total']);
+        $this->assertCount(5, $ana['rows']);
+        $this->assertTrue($ana['has_more']);
+        $this->assertSame('Ana Active', $ana['agent']['name']);
+        $this->assertFalse($groups[$this->id['idleU']]['has_more']);
+        $this->assertSame(4, $json['meta']['total']);
+        $this->assertArrayHasKey('counts', $json);
+        $this->assertArrayHasKey('teams', $json);
+
+        // The rest of her pile is the same list, narrowed to her.
+        $all = $this->list(['agent' => $this->id['activeU']])->json('data');
+        $this->assertCount(8, $all);
+    }
+
+    public function test_the_groups_follow_the_same_scope_as_the_list(): void
+    {
+        $this->as('sec');
+        $users = collect($this->getJson('/api/inquiries/stale/agents')->json('data'))->pluck('agent.user_id')->all();
+
+        $this->assertNotContains($this->id['davaoU'], $users);   // Davao is not hers
+        $this->assertContains($this->id['boholU'], $users);      // Bohol is, by assignment
+
+        $this->as('activeU');
+        $this->getJson('/api/inquiries/stale/agents')->assertForbidden();
+    }
+
+    public function test_candidates_put_the_same_team_first_and_suggest_the_first(): void
+    {
+        $this->makeTeam('Alpha', [$this->id['active'], $this->id['target']]);
+        $this->inquiry('w1', 'targetU', 120);   // Tess already has one waiting
+        // Ned is in the same region with nothing waiting but is not on Ana's team: Tess still comes first.
+        $this->makeAgent(['region' => 'cebu', 'first_name' => 'Ned', 'last_name' => 'Nobody'], ['last_online_at' => now()->subHour()->toDateTimeString()]);
+
+        $this->as('sec');
+        $people = $this->getJson("/api/inquiries/stale/{$this->id['i2']}/candidates")->assertOk()->json('data');
+
+        $this->assertSame('Tess Target', $people[0]['name']);
+        $this->assertTrue($people[0]['same_team']);
+        $this->assertTrue($people[0]['suggested']);
+        $this->assertSame(1, $people[0]['waiting']);
+        $this->assertSame('Alpha', $people[0]['team']);
+        $this->assertFalse($people[1]['suggested'] ?? false);
+        $this->assertContains('Ned Nobody', array_column($people, 'name'));
+    }
+
+    // ── Several at once ─────────────────────────────────────────────────────
+
+    private function bulk(array $items, string $to): TestResponse
+    {
+        return $this->postJson('/api/inquiries/stale/reassign-bulk', [
+            'agent_user_id' => $this->id[$to],
+            'items' => array_map(fn (array $i) => ['conversation_id' => $this->id[$i[0]], 'from_agent_user_id' => $this->id[$i[1]]], $items),
+        ]);
+    }
+
+    public function test_a_batch_moves_what_it_can_skips_the_rest_and_tells_each_person_once(): void
+    {
+        DB::table('users')->where('id', $this->id['activeU'])->update(['email' => 'ana@example.com']);
+        $this->as('sec');
+        $before = DB::table('messages')->count();
+
+        $response = $this->bulk([['i1', 'idleU'], ['i2', 'activeU'], ['i6', 'activeU'], ['i4', 'activeU'], ['i5', 'davaoU'], ['i1', 'idleU']], 'targetU')->assertOk();
+
+        $this->assertEqualsCanonicalizing([$this->id['i1'], $this->id['i2'], $this->id['i6']], $response->json('moved'));
+        $this->assertEqualsCanonicalizing([$this->id['i4'], $this->id['i5']], array_column($response->json('skipped'), 'conversation_id'));
+        $response->assertJsonPath('message', '3 moved, 2 skipped.');
+
+        foreach (['i1', 'i2', 'i6'] as $k) {
+            $this->assertSame($this->id['targetU'], (int) DB::table('conversations')->find($this->id[$k])->agent_user_id);
+        }
+        $this->assertSame($this->id['davaoU'], (int) DB::table('conversations')->find($this->id['i5'])->agent_user_id);
+        $this->assertSame(3, DB::table('inquiry_reassignments')->count());
+        $this->assertSame($before, DB::table('messages')->count());   // nothing in any chat
+
+        // One email to the new agent, one to each agent something was taken from (Ana had two, Ivan one), no per-inquiry mail.
+        Mail::assertSent(InquiriesAssignedMailer::class, 1);
+        Mail::assertSent(InquiriesAssignedMailer::class, fn ($m) => $m->hasTo('tess@example.com') && $m->count === 3);
+        Mail::assertSent(InquiryReassignedMailer::class, 2);
+        Mail::assertSent(InquiryReassignedMailer::class, fn ($m) => $m->hasTo('ana@example.com') && $m->count === 2);
+        Mail::assertSent(InquiryReassignedMailer::class, fn ($m) => $m->hasTo('ivan@example.com') && $m->count === 1);
+        Mail::assertNotSent(MessageNotificationMailer::class);
+    }
+
+    public function test_a_batch_is_capped_and_needs_an_agent_it_may_give_them_to(): void
+    {
+        $this->as('sec');
+
+        $too = array_map(fn ($n) => ['i1', 'idleU'], range(1, 26));
+        $this->bulk($too, 'targetU')->assertStatus(422);
+        $this->bulk([], 'targetU')->assertStatus(422);
+
+        // Davao's agent is not in her regions: every one is skipped, nothing moves.
+        $none = $this->bulk([['i1', 'idleU']], 'davao2U')->assertOk();
+        $this->assertSame([], $none->json('moved'));
+        $this->assertSame('Nothing was moved.', $none->json('message'));
+        $this->assertSame(0, DB::table('inquiry_reassignments')->count());
+        Mail::assertNothingSent();
+
+        $this->as('activeU');
+        $this->bulk([['i1', 'idleU']], 'targetU')->assertForbidden();
+
+        // The service holds the cap on its own, whoever calls it.
+        $this->expectException(InquiryReassignmentException::class);
+        app(InquiryReassignmentService::class)->reassignMany(User::query()->findOrFail($this->id['sec']), array_map(fn ($n) => ['conversation_id' => $this->id['i1'], 'from_agent_user_id' => $this->id['idleU']], range(1, 26)), $this->id['targetU']);
+
     }
 }

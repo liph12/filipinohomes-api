@@ -705,6 +705,8 @@ Route::middleware('strip.tags')->group(function () {
             // Stale inquiries (approved, unanswered, agent not seen for 14 days or no reply in 24 hours): an admin reads every
             // region, a secretary their own, and either can hand one to another active agent. Role is checked in the service.
             Route::get('/inquiries/stale', [\App\Http\Controllers\StaleInquiryController::class, 'index']);
+            Route::get('/inquiries/stale/agents', [\App\Http\Controllers\StaleInquiryController::class, 'agents']);
+            Route::post('/inquiries/stale/reassign-bulk', [\App\Http\Controllers\StaleInquiryController::class, 'reassignMany']);
             Route::get('/inquiries/stale/{conversation}', [\App\Http\Controllers\StaleInquiryController::class, 'show'])->whereNumber('conversation');
             Route::get('/inquiries/stale/{conversation}/candidates', [\App\Http\Controllers\StaleInquiryController::class, 'candidates'])->whereNumber('conversation');
             Route::post('/inquiries/stale/{conversation}/reassign', [\App\Http\Controllers\StaleInquiryController::class, 'reassign'])->whereNumber('conversation');

@@ -18,11 +18,17 @@ class InquiryReassignedMailer extends Mailable
 {
     use Queueable, SerializesModels, TagsFhMailerHeader;
 
-    /** @param  list<string>  $reasons  no_reply, inactive_agent, agent_unavailable */
+    /**
+     * @param  list<string>  $reasons  no_reply, inactive_agent, agent_unavailable
+     * @param  list<string>  $listings  the listings of a batch (the first is $listingName)
+     * @param  int  $count  how many inquiries were taken: 1 for a single hand-over
+     */
     public function __construct(
         public string $agentName,
         public ?string $listingName,
         public array $reasons,
+        public array $listings = [],
+        public int $count = 1,
     ) {
         $this->tagFhMailerHeader();
     }
@@ -31,7 +37,7 @@ class InquiryReassignedMailer extends Mailable
     {
         return new Envelope(
             from: new Address(env('MAIL_FROM_ADDRESS', 'info@filipinohomes.com'), env('MAIL_FROM_NAME', 'Filipinohomes')),
-            subject: 'An inquiry on your listing was passed to another agent',
+            subject: $this->count > 1 ? "{$this->count} inquiries on your listings were passed to another agent" : 'An inquiry on your listing was passed to another agent',
         );
     }
 

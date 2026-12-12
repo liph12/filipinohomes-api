@@ -9,5 +9,7 @@ return [
     'stale' => [
         'inactive_days' => (int) env('INQUIRY_STALE_INACTIVE_DAYS', 14),
         'reply_hours' => (int) env('INQUIRY_STALE_REPLY_HOURS', 24),
+        // The page opens on inquiries that have waited this long or less; older ones are one click away.
+        'recent_days' => (int) env('INQUIRY_STALE_RECENT_DAYS', 30),
     ],
 ];

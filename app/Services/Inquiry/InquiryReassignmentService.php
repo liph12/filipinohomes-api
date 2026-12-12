@@ -4,6 +4,7 @@ namespace App\Services\Inquiry;
 
 use App\Exceptions\InquiryReassignmentException;
 use App\Jobs\SendInquiryReviewNotification;
+use App\Mail\InquiriesAssignedMailer;
 use App\Mail\InquiryReassignedMailer;
 use App\Mail\MessageNotificationMailer;
 use App\Models\Audit;
@@ -37,9 +38,76 @@ class InquiryReassignmentService
      */
     public function reassign(User $actor, int $conversationId, int $fromAgentUserId, int $toAgentUserId): void
     {
+        $moved = $this->move($actor, $conversationId, $fromAgentUserId, $toAgentUserId);
+
+        // Everything below leaves the database (email, push): it waits for the commit, and never undoes the hand-over.
+        $this->notify($actor, $conversationId, $fromAgentUserId, $toAgentUserId, $moved['reasons'], $moved['listing']);
+    }
+
+    /** The most inquiries one batch may move: a person confirms what they can see, and no agent is buried in one action. */
+    public const MAX_BATCH = 25;
+
+    /**
+     * Hand several inquiries to one agent. Each is its own locked transaction through the same checks as a single hand-over, so
+     * one that was answered meanwhile, or is outside the person's regions, is skipped and the rest still go: the answer says
+     * which. People are told once, not once per inquiry: the new agent gets one email, and each agent something was taken from
+     * gets one.
+     *
+     * @param  list<array{conversation_id: int, from_agent_user_id: int}>  $items
+     * @return array{moved: list<int>, skipped: list<array{conversation_id: int, reason: string}>}
+     */
+    public function reassignMany(User $actor, array $items, int $toAgentUserId): array
+    {
+        if (count($items) > self::MAX_BATCH) {
+            throw new InquiryReassignmentException('Move at most '.self::MAX_BATCH.' inquiries at a time.', 422);
+        }
+
+        $moved = [];
+        $skipped = [];
+        $taken = [];   // from agent => [listing names] (by moved inquiry)
+        $reasons = [];
+        $seen = [];
+
+        foreach ($items as $item) {
+            $id = (int) $item['conversation_id'];
+
+            if (isset($seen[$id])) {
+                continue; // the same inquiry twice in one request
+            }
+
+            $seen[$id] = true;
+
+            try {
+                $done = $this->move($actor, $id, (int) $item['from_agent_user_id'], $toAgentUserId);
+            } catch (InquiryReassignmentException $e) {
+                $skipped[] = ['conversation_id' => $id, 'reason' => $e->getMessage()];
+
+                continue;
+            }
+
+            $moved[] = $id;
+            $taken[(int) $item['from_agent_user_id']][] = $done['listing'];
+            $reasons[(int) $item['from_agent_user_id']] = array_values(array_unique([...($reasons[(int) $item['from_agent_user_id']] ?? []), ...$done['reasons']]));
+        }
+
+        if ($moved !== []) {
+            $this->notifyBatch($toAgentUserId, $moved, $taken, $reasons);
+        }
+
+        return ['moved' => $moved, 'skipped' => $skipped];
+    }
+
+    /**
+     * One inquiry: re-check everything under a lock, then change it. Throws InquiryReassignmentException (404/409/422) when it
+     * cannot be moved.
+     *
+     * @return array{reasons: list<string>, listing: ?string, chat_id: int}
+     */
+    private function move(User $actor, int $conversationId, int $fromAgentUserId, int $toAgentUserId): array
+    {
         $regions = $this->stale->regionsFor($actor);
 
-        $moved = DB::transaction(function () use ($actor, $regions, $conversationId, $fromAgentUserId, $toAgentUserId): array {
+        return DB::transaction(function () use ($actor, $regions, $conversationId, $fromAgentUserId, $toAgentUserId): array {
             // Two people moving the same inquiry at once: the second waits here, then finds it already moved.
             $locked = DB::table('conversations')->where('id', $conversationId)->lockForUpdate()->first();
 
@@ -98,9 +166,45 @@ class InquiryReassignmentService
 
             return ['reasons' => $reasons, 'listing' => $row->listing_name, 'chat_id' => (int) $row->chat_id];
         });
+    }
 
-        // Everything below leaves the database (email, push): it waits for the commit, and never undoes the hand-over.
-        $this->notify($actor, $conversationId, $fromAgentUserId, $toAgentUserId, $moved['reasons'], $moved['listing']);
+    /**
+     * One email to the new agent (how many, which listings) and one to each agent something was taken from. No push, no
+     * per-inquiry email: twenty inquiries are not twenty messages.
+     *
+     * @param  list<int>  $moved
+     * @param  array<int, list<?string>>  $taken
+     * @param  array<int, list<string>>  $reasons
+     */
+    private function notifyBatch(int $toUserId, array $moved, array $taken, array $reasons): void
+    {
+        DB::afterCommit(function () use ($toUserId, $moved, $taken, $reasons): void {
+            $names = fn (array $listings) => array_values(array_filter(array_map(fn ($n) => $n ? trim((string) $n) : null, $listings)));
+
+            try {
+                $new = User::with('agent')->find($toUserId);
+
+                if ($new && $new->email) {
+                    $all = $names(array_merge(...array_values($taken)));
+                    Mail::to($new->email)->send(new InquiriesAssignedMailer($new->agent?->first_name ?: $new->name, count($moved), array_slice($all, 0, 10)));
+                }
+            } catch (Throwable $e) {
+                Log::warning('Telling the new agent about a batch of reassignments failed', ['error' => $e->getMessage()]);
+            }
+
+            foreach ($taken as $fromId => $listings) {
+                try {
+                    $old = User::with('agent')->find($fromId);
+
+                    if ($old && $old->email) {
+                        $list = $names($listings);
+                        Mail::to($old->email)->send(new InquiryReassignedMailer($old->agent?->first_name ?: $old->name, $list[0] ?? null, $reasons[$fromId] ?? [], array_slice($list, 0, 10), count($listings)));
+                    }
+                } catch (Throwable $e) {
+                    Log::warning('Reassignment notice to an original agent failed', ['agent_user_id' => $fromId, 'error' => $e->getMessage()]);
+                }
+            }
+        });
     }
 
     /**

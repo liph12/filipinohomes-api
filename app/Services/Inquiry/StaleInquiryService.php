@@ -23,14 +23,24 @@ use Illuminate\Support\Str;
  */
 class StaleInquiryService
 {
-    public const FILTERS = ['stale', 'inactive_agent', 'no_reply', 'agent_unavailable', 'all_unanswered', 'reassigned'];
+    /** The first four are what the page offers; the rest stay valid for anything already calling with them. */
+    public const FILTERS = ['stale', 'agent_away', 'reassigned', 'inactive_agent', 'no_reply', 'agent_unavailable', 'all_unanswered'];
 
-    /** @return array{inactive_days: int, reply_hours: int} */
+    /** How old an inquiry's wait may be and still count as "recent". */
+    public const AGES = ['recent', 'older', 'all'];
+
+    public const SORTS = ['newest', 'oldest'];
+
+    /** Rows of one agent shown inside the agent's card before "show more". */
+    public const GROUP_ROWS = 5;
+
+    /** @return array{inactive_days: int, reply_hours: int, recent_days: int} */
     public function thresholds(): array
     {
         return [
             'inactive_days' => max(1, (int) config('inquiries.stale.inactive_days', 14)),
             'reply_hours' => max(1, (int) config('inquiries.stale.reply_hours', 24)),
+            'recent_days' => max(1, (int) config('inquiries.stale.recent_days', 30)),
         ];
     }
 
@@ -70,6 +80,9 @@ class StaleInquiryService
             ->leftJoin('users as au', 'au.id', '=', 'c.agent_user_id')
             // The agent's newest profile row, so two rows for one account never double a line.
             ->leftJoin('agents as a', 'a.id', '=', DB::raw('(SELECT MAX(ax.id) FROM agents ax WHERE ax.user_id = c.agent_user_id)'))
+            // One team per agent (see teamOfAgent), so a team label, a team filter and a team count always agree.
+            ->leftJoinSub($this->teamOfAgent(), 'tm', 'tm.agent_id', '=', 'a.id')
+            ->leftJoin('teams as tt', 'tt.id', '=', 'tm.team_id')
             ->where('ch.type', 'listing')
             ->whereNull('ch.deleted_at')
             ->whereNull('c.deleted_at')
@@ -121,6 +134,68 @@ class StaleInquiryService
         return "(a.id IS NULL OR a.deleted_at IS NOT NULL OR a.status <> 'active')";
     }
 
+    /**
+     * The one team an agent is counted under: the lowest id among their active memberships of active teams (the rule of
+     * TeamDirectory, used by the AI Report). An agent on two teams is therefore listed, filtered and counted once.
+     */
+    private function teamOfAgent(): Builder
+    {
+        return DB::table('team_agents as ta')
+            ->join('teams as t', 't.id', '=', 'ta.team_id')
+            ->where('ta.status', 'active')
+            ->where('t.status', 'active')
+            ->groupBy('ta.agent_id')
+            ->select('ta.agent_id', DB::raw('MIN(ta.team_id) as team_id'));
+    }
+
+    private function waitingSql(): string
+    {
+        return 'COALESCE(c.reassigned_at, c.reviewed_at, c.created_at)';
+    }
+
+    /** recent = waiting at most `recent_days`; older = longer; all = no limit. A hand-over list has no age. */
+    private function applyAge(Builder $q, string $age, string $filter): Builder
+    {
+        if ($filter === 'reassigned' || ! in_array($age, ['recent', 'older'], true)) {
+            return $q;
+        }
+
+        $cut = Carbon::now()->subDays($this->thresholds()['recent_days'])->toDateTimeString();
+
+        return $age === 'recent' ? $q->whereRaw($this->waitingSql().' > ?', [$cut]) : $q->whereRaw($this->waitingSql().' <= ?', [$cut]);
+    }
+
+    /** A team id, or "none" for agents on no active team. */
+    private function applyTeam(Builder $q, ?string $team): Builder
+    {
+        $team = trim((string) $team);
+
+        if ($team === 'none') {
+            return $q->whereNull('tm.team_id');
+        }
+
+        return ctype_digit($team) && $team !== '' ? $q->where('tm.team_id', (int) $team) : $q;
+    }
+
+    /**
+     * The queue for the page: scope, search, tab, and (each optional) age, team, one agent.
+     *
+     * @param  list<string>|null  $regions
+     * @param  array{filter?: string, region?: ?string, q?: ?string, age?: ?string, team?: ?string, agent?: ?int}  $o
+     */
+    private function queue(?array $regions, array $o, bool $withTeam = true): Builder
+    {
+        $filter = in_array($o['filter'] ?? 'stale', self::FILTERS, true) ? $o['filter'] ?? 'stale' : 'stale';
+        $q = $this->applyFilter($this->applySearch($this->common($regions, $o['region'] ?? null), $o['q'] ?? null), $filter);
+        $q = $this->applyAge($q, (string) ($o['age'] ?? 'all'), $filter);
+
+        if (! empty($o['agent'])) {
+            $q->where('c.agent_user_id', (int) $o['agent']);
+        }
+
+        return $withTeam ? $this->applyTeam($q, $o['team'] ?? null) : $q;
+    }
+
     private function applyFilter(Builder $q, string $filter): Builder
     {
         if ($filter === 'reassigned') {
@@ -132,6 +207,10 @@ class StaleInquiryService
 
         return match ($filter) {
             'inactive_agent' => $q->whereRaw(...$this->inactiveSql()),
+            // The agent is not around: not seen for the window, or cannot sign in at all.
+            'agent_away' => $q->where(function ($w) {
+                $w->whereRaw(...$this->inactiveSql())->orWhereRaw($this->unavailableSql());
+            }),
             'no_reply' => $q->whereRaw(...$this->noReplySql()),
             'agent_unavailable' => $q->whereRaw($this->unavailableSql()),
             'all_unanswered' => $q,
@@ -166,37 +245,115 @@ class StaleInquiryService
     }
 
     /**
-     * Counts for the filter chips, with the same region and search as the list.
+     * The numbers around the list, for the same scope as the list: the tabs (under the chosen age and team), the age buttons
+     * (under the chosen tab and team), the teams strip (under the chosen tab and age, ignoring the team itself so it stays a
+     * menu), and the summary line (the region only).
      *
      * @param  list<string>|null  $regions
-     * @return array<string, int>
+     * @param  array<string, mixed>  $o
+     * @return array{counts: array<string, int>, ages: array<string, int>, teams: array<string, mixed>, summary: array<string, int>}
      */
-    public function counts(?array $regions, ?string $region, ?string $search): array
+    public function facets(?array $regions, array $o): array
     {
-        $out = [];
+        $filter = in_array($o['filter'] ?? 'stale', self::FILTERS, true) ? $o['filter'] ?? 'stale' : 'stale';
+        $count = fn (Builder $q) => (int) $q->count(DB::raw('DISTINCT c.id'));
 
-        foreach (self::FILTERS as $filter) {
-            $out[$filter] = (int) $this->applyFilter($this->applySearch($this->common($regions, $region), $search), $filter)
-                ->count(DB::raw('DISTINCT c.id'));
+        $counts = [];
+        foreach (self::FILTERS as $f) {
+            $counts[$f] = $count($this->queue($regions, ['filter' => $f] + $o));
         }
 
-        return $out;
+        $ages = [];
+        foreach (self::AGES as $age) {
+            $ages[$age] = $count($this->queue($regions, ['age' => $age] + $o));
+        }
+
+        $rows = $this->queue($regions, $o, withTeam: false)
+            ->groupBy('tm.team_id', 'tt.name')
+            ->selectRaw('tm.team_id as id, tt.name as name, COUNT(DISTINCT c.id) as c')
+            ->get();
+
+        $teams = $rows->filter(fn ($r) => $r->id !== null)->map(fn ($r) => ['id' => (int) $r->id, 'name' => (string) $r->name, 'count' => (int) $r->c])
+            ->sortByDesc('count')->values()->all();
+        $noTeam = (int) ($rows->first(fn ($r) => $r->id === null)->c ?? 0);
+
+        $scope = ['filter' => 'stale', 'region' => $o['region'] ?? null];
+        $all = $this->queue($regions, $scope)->selectRaw('COUNT(DISTINCT c.id) as w, COUNT(DISTINCT c.agent_user_id) as a')->first();
+
+        return [
+            'counts' => $counts,
+            'ages' => $ages,
+            'teams' => ['teams' => $teams, 'no_team' => $noTeam, 'total' => array_sum(array_column($teams, 'count')) + $noTeam],
+            'summary' => [
+                'waiting' => (int) ($all->w ?? 0),
+                'agents' => (int) ($all->a ?? 0),
+                'recent' => $count($this->queue($regions, $scope + ['age' => 'recent'])),
+            ],
+        ];
     }
 
-    public function paginate(?array $regions, string $filter, ?string $region, ?string $search, int $perPage = 25): LengthAwarePaginator
+    private function applySort(Builder $q, ?string $sort): Builder
     {
-        $filter = in_array($filter, self::FILTERS, true) ? $filter : 'stale';
+        return $q->orderByRaw($this->waitingSql().' '.($sort === 'oldest' ? 'ASC' : 'DESC'))->orderBy('c.id');
+    }
 
-        $page = $this->applyFilter($this->applySearch($this->common($regions, $region), $search), $filter)
-            ->select($this->columns())
-            // The ones that have waited longest first.
-            ->orderByRaw('COALESCE(c.reassigned_at, c.reviewed_at, c.created_at) ASC')
-            ->orderBy('c.id')
+    /**
+     * @param  list<string>|null  $regions
+     * @param  array<string, mixed>  $o  filter, region, q, age, team, sort, agent
+     */
+    public function paginate(?array $regions, array $o, int $perPage = 25): LengthAwarePaginator
+    {
+        $page = $this->applySort($this->queue($regions, $o)->select($this->columns()), $o['sort'] ?? 'newest')->paginate($perPage);
+
+        $thresholds = $this->thresholds();
+        $page->getCollection()->transform(fn ($r) => $this->row($r, $thresholds));
+
+        return $page;
+    }
+
+    /**
+     * The same queue, grouped by the agent who holds the inquiries: one card per agent with their newest rows. Ordered by the
+     * agent's newest (or oldest) wait, ten agents a page. The rest of one agent's rows come from paginate() with ['agent' => id].
+     *
+     * @param  list<string>|null  $regions
+     * @param  array<string, mixed>  $o
+     */
+    public function paginateGroups(?array $regions, array $o, int $perPage = 10): LengthAwarePaginator
+    {
+        $sort = $o['sort'] ?? 'newest';
+        $agg = $sort === 'oldest' ? 'MIN' : 'MAX';
+
+        $page = $this->queue($regions, $o)
+            ->groupBy('c.agent_user_id')
+            ->selectRaw("c.agent_user_id as agent_user_id, COUNT(DISTINCT c.id) as total, MIN({$this->waitingSql()}) as oldest_since, MAX({$this->waitingSql()}) as newest_since")
+            ->orderByRaw("{$agg}({$this->waitingSql()}) ".($sort === 'oldest' ? 'ASC' : 'DESC'))
+            ->orderBy('c.agent_user_id')
             ->paginate($perPage);
 
-        $teams = $this->teamsFor($page->getCollection()->pluck('agent_id')->filter()->unique()->values()->all());
+        $ids = $page->getCollection()->pluck('agent_user_id')->map(fn ($id) => (int) $id)->all();
         $thresholds = $this->thresholds();
-        $page->getCollection()->transform(fn ($r) => $this->row($r, $teams, $thresholds));
+        $byAgent = [];
+
+        if ($ids !== []) {
+            $rows = $this->applySort($this->queue($regions, $o)->whereIn('c.agent_user_id', $ids)->select($this->columns()), $sort)->get();
+
+            foreach ($rows as $r) {
+                $byAgent[(int) $r->agent_user_id][] = $this->row($r, $thresholds);
+            }
+        }
+
+        $page->getCollection()->transform(function ($g) use ($byAgent) {
+            $rows = $byAgent[(int) $g->agent_user_id] ?? [];
+
+            return [
+                'agent' => $rows[0]['agent'] ?? ['user_id' => (int) $g->agent_user_id],
+                'total' => (int) $g->total,
+                'newest_minutes' => (int) Carbon::parse($g->newest_since)->diffInMinutes(now()),
+                'oldest_minutes' => (int) Carbon::parse($g->oldest_since)->diffInMinutes(now()),
+                'rows' => array_slice($rows, 0, self::GROUP_ROWS),
+                'has_more' => (int) $g->total > self::GROUP_ROWS,
+            ];
+        });
 
         return $page;
     }
@@ -207,20 +364,23 @@ class StaleInquiryService
         return [
             'c.id as conversation_id', 'c.chat_id', 'c.created_at', 'c.reviewed_at', 'c.reassigned_at',
             DB::raw('COALESCE(c.reassigned_at, c.reviewed_at, c.created_at) as waiting_since'),
-            'cu.name as client_name', 'cu.avatar as client_avatar',
+            'ch.user_id as client_id', 'cu.name as client_name', 'cu.avatar as client_avatar',
             'au.id as agent_user_id', 'au.name as agent_name', 'au.avatar as agent_avatar', 'au.last_online_at as agent_last_online_at',
-            'a.id as agent_id', 'a.first_name as agent_first_name', 'a.last_name as agent_last_name', 'a.status as agent_status', 'a.deleted_at as agent_deleted_at', 'a.region as agent_region',
+            'a.id as agent_id', 'a.first_name as agent_first_name', 'a.last_name as agent_last_name', 'a.status as agent_status', 'a.deleted_at as agent_deleted_at', 'a.region as agent_region', 'a.mobile_no as agent_mobile', 'a.whats_app_no as agent_whatsapp',
+            'tm.team_id as team_id', 'tt.name as team_name',
             DB::raw('(SELECT MAX(ll.logged_in_at) FROM login_logs ll WHERE ll.user_id = c.agent_user_id) as agent_last_login_at'),
             'l.name as listing_name', 'l.code as listing_code', 'l.price as listing_price', 'l.featured_photo as listing_photo',
             DB::raw('(SELECT m2.body FROM messages m2 WHERE m2.conversation_id = c.id AND m2.user_id = ch.user_id AND m2.automated = 0 ORDER BY m2.id ASC LIMIT 1) as first_client_message'),
             DB::raw('(SELECT COUNT(*) FROM inquiry_reassignments ir WHERE ir.conversation_id = c.id) as reassign_count'),
+            // Answered by now (matters on the Reassigned tab: did the new agent reply?).
+            DB::raw('(CASE WHEN EXISTS (SELECT 1 FROM messages ma WHERE ma.conversation_id = c.id AND ma.user_id <> ch.user_id AND ma.automated = 0) THEN 1 ELSE 0 END) as answered_flag'),
         ];
     }
 
     /**
      * The reasons an inquiry is stale, from the raw columns of one row.
      *
-     * @param  array{inactive_days: int, reply_hours: int}  $thresholds
+     * @param  array{inactive_days: int, reply_hours: int, recent_days: int}  $thresholds
      * @return list<string>
      */
     public function reasonsOf(object $r, array $thresholds): array
@@ -247,10 +407,9 @@ class StaleInquiryService
     }
 
     /**
-     * @param  array<int, string>  $teams
-     * @param  array{inactive_days: int, reply_hours: int}  $thresholds
+     * @param  array{inactive_days: int, reply_hours: int, recent_days: int}  $thresholds
      */
-    private function row(object $r, array $teams, array $thresholds): array
+    private function row(object $r, array $thresholds): array
     {
         $since = Carbon::parse($r->waiting_since);
         $agentName = trim(trim((string) $r->agent_first_name).' '.trim((string) $r->agent_last_name)) ?: $r->agent_name;
@@ -265,7 +424,8 @@ class StaleInquiryService
             'reassigned_at' => $r->reassigned_at ? Carbon::parse($r->reassigned_at)->toIso8601String() : null,
             'reassign_count' => (int) $r->reassign_count,
             'reasons' => $this->reasonsOf($r, $thresholds),
-            'client' => ['name' => $r->client_name, 'avatar' => $r->client_avatar],
+            'answered' => (bool) $r->answered_flag,
+            'client' => ['id' => (int) $r->client_id, 'name' => $r->client_name, 'avatar' => $r->client_avatar],
             'agent' => [
                 'user_id' => $r->agent_user_id !== null ? (int) $r->agent_user_id : null,
                 'name' => $agentName,
@@ -274,7 +434,10 @@ class StaleInquiryService
                 'region' => $r->agent_region,
                 'region_label' => $r->agent_region ? OfficeRegionMap::label($r->agent_region) : null,
                 'last_seen_at' => $lastSeen === [] ? null : max(array_map(fn ($t) => Carbon::parse($t), $lastSeen))->toIso8601String(),
-                'team' => $teams[(int) $r->agent_id] ?? null,
+                'team' => $r->team_name,
+                'team_id' => $r->team_id !== null ? (int) $r->team_id : null,
+                'mobile' => $r->agent_mobile,
+                'whatsapp' => $r->agent_whatsapp,
             ],
             'listing' => [
                 'name' => $r->listing_name,
@@ -284,27 +447,6 @@ class StaleInquiryService
             ],
             'first_message' => $r->first_client_message !== null ? Str::limit(trim((string) $r->first_client_message), 220) : null,
         ];
-    }
-
-    /**
-     * @param  list<int>  $agentIds
-     * @return array<int, string> the first active team's name, by agent id
-     */
-    private function teamsFor(array $agentIds): array
-    {
-        if ($agentIds === []) {
-            return [];
-        }
-
-        return DB::table('team_agents as ta')
-            ->join('teams as t', 't.id', '=', 'ta.team_id')
-            ->whereIn('ta.agent_id', $agentIds)
-            ->where('ta.status', 'active')
-            ->orderBy('ta.id')
-            ->get(['ta.agent_id', 't.name'])
-            ->unique('agent_id')
-            ->mapWithKeys(fn ($m) => [(int) $m->agent_id => (string) $m->name])
-            ->all();
     }
 
     private function firstPhoto(mixed $raw): ?string
@@ -398,8 +540,7 @@ class StaleInquiryService
                 'reasons' => array_values(array_filter(explode(',', (string) $h->reason))),
             ])->all();
 
-        $teams = $this->teamsFor($row->agent_id !== null ? [(int) $row->agent_id] : []);
-        $summary = $this->row($row, $teams, $this->thresholds());
+        $summary = $this->row($row, $this->thresholds());
 
         return $summary + [
             'client_contact' => $client ? ['name' => $client->name, 'email' => $client->email, 'mobile' => $client->mobile_no] : null,
@@ -439,30 +580,42 @@ class StaleInquiryService
         }
 
         $sameRegion = $row->agent_region ?? '';
+        $holderTeam = $row->team_id !== null ? (int) $row->team_id : 0;
+
+        // "Waiting on them": inquiries they hold that nobody has answered, which is what makes one agent a better choice than another.
+        $waiting = "(SELECT COUNT(*) FROM conversations cx JOIN chats chx ON chx.id = cx.chat_id WHERE cx.agent_user_id = u.id AND cx.status = 'accepted' AND cx.deleted_at IS NULL AND chx.type = 'listing' AND chx.deleted_at IS NULL"
+            .' AND NOT EXISTS (SELECT 1 FROM messages mx WHERE mx.conversation_id = cx.id AND mx.user_id <> chx.user_id AND mx.automated = 0))';
 
         $people = $q
+            ->leftJoinSub($this->teamOfAgent(), 'ctm', 'ctm.agent_id', '=', 'a.id')
+            ->leftJoin('teams as ctt', 'ctt.id', '=', 'ctm.team_id')
+            ->orderByRaw('CASE WHEN ctm.team_id IS NOT NULL AND ctm.team_id = ? THEN 0 ELSE 1 END', [$holderTeam])
             ->orderByRaw('CASE WHEN a.region = ? THEN 0 ELSE 1 END', [$sameRegion])
+            ->orderByRaw("{$waiting} ASC")
             ->orderByDesc('u.last_online_at')
             ->limit($limit)
             ->get([
                 'u.id as user_id', 'u.name', 'u.avatar', 'u.last_online_at', 'a.id as agent_id', 'a.first_name', 'a.last_name', 'a.region',
-                'a.median_first_response_seconds',
+                'a.median_first_response_seconds', 'ctm.team_id as team_id', 'ctt.name as team_name',
                 DB::raw("(SELECT COUNT(*) FROM conversations cx WHERE cx.agent_user_id = u.id AND cx.status = 'accepted' AND cx.deleted_at IS NULL) as open_conversations"),
+                DB::raw("{$waiting} as waiting_now"),
             ]);
 
-        $teams = $this->teamsFor($people->pluck('agent_id')->all());
-
-        return $people->map(fn ($p) => [
+        return $people->values()->map(fn ($p, $i) => [
             'user_id' => (int) $p->user_id,
             'name' => trim(trim((string) $p->first_name).' '.trim((string) $p->last_name)) ?: $p->name,
             'avatar' => $p->avatar,
             'region' => $p->region,
             'region_label' => $p->region ? OfficeRegionMap::label($p->region) : null,
             'same_region' => $p->region !== null && $p->region === $sameRegion,
+            'same_team' => $holderTeam > 0 && (int) $p->team_id === $holderTeam,
             'last_seen_at' => $p->last_online_at ? Carbon::parse($p->last_online_at)->toIso8601String() : null,
-            'team' => $teams[(int) $p->agent_id] ?? null,
+            'team' => $p->team_name,
             'open_inquiries' => (int) $p->open_conversations,
+            'waiting' => (int) $p->waiting_now,
             'median_first_reply_minutes' => $p->median_first_response_seconds !== null ? (int) round($p->median_first_response_seconds / 60) : null,
+            // The first of an unsearched list is the one to pick: same team, then same region, then the fewest waiting.
+            'suggested' => $i === 0 && trim((string) $search) === '',
         ])->all();
     }
 

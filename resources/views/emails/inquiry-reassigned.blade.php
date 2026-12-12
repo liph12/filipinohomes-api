@@ -40,7 +40,14 @@
                                             Hello {{ ucwords(strtolower($agentName)) }},
                                         </div>
                                         <span style="font-size:16px;line-height:26px;font-family:Helvetica,Arial,sans-serif;color:#475467;display:block;">
-                                            An inquiry{{ $listingName ? ' on ' . $listingName : '' }} was passed to another agent because {{ $why }}.
+                                            @if ($count > 1)
+                                                {{ $count }} inquiries on your listings were passed to another agent because {{ $why }}.
+                                            @else
+                                                An inquiry{{ $listingName ? ' on ' . $listingName : '' }} was passed to another agent because {{ $why }}.
+                                            @endif
+                                            @if (count($listings) > 1)
+                                                <br><br>@foreach ($listings as $name)&bull; {{ $name }}<br>@endforeach
+                                            @endif
                                         </span>
                                         <span style="font-size:16px;line-height:26px;font-family:Helvetica,Arial,sans-serif;color:#475467;display:block;margin-top:12px;">
                                             The listing is still yours. Signing in regularly and answering inquiries within a day keeps new ones coming to you.
