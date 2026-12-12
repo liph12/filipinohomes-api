@@ -736,8 +736,8 @@ class ListingController extends Controller
     {
         $user = $request->user();
 
-        [$isAdmin, $ledAgentIds, $secretaryRegion] = $this->resolveListingScope($request);
-        [$query, $trashed, $propHas] = $this->scopedListingQuery($request, $isAdmin, $ledAgentIds, $secretaryRegion);
+        [$isAdmin, $ledAgentIds, $secretaryRegions] = $this->resolveListingScope($request);
+        [$query, $trashed, $propHas] = $this->scopedListingQuery($request, $isAdmin, $ledAgentIds, $secretaryRegions);
         $removed = filter_var($request->input('removed'), FILTER_VALIDATE_BOOLEAN);
 
         // Optional created-at date range (used by the audit queue). Applied to
@@ -931,8 +931,8 @@ class ListingController extends Controller
      */
     public function mapMarkers(Request $request)
     {
-        [$isAdmin, $ledAgentIds, $secretaryRegion] = $this->resolveListingScope($request);
-        [$query, $trashed, $propHas] = $this->scopedListingQuery($request, $isAdmin, $ledAgentIds, $secretaryRegion);
+        [$isAdmin, $ledAgentIds, $secretaryRegions] = $this->resolveListingScope($request);
+        [$query, $trashed, $propHas] = $this->scopedListingQuery($request, $isAdmin, $ledAgentIds, $secretaryRegions);
 
         $c = $this->listingFilterClosures($request, $propHas);
         foreach (['status', 'visibility', 'category', 'featured', 'subtypes', 'verification', 'ats', 'date', 'price', 'beds', 'baths', 'area', 'furnishings', 'heatmap_area'] as $k) {
@@ -1022,7 +1022,8 @@ class ListingController extends Controller
      * Resolve who can see what: admin sees all; a secretary sees listings whose
      * agent is in their office region; a team leader sees only their team's
      * listings; anyone else is rejected. Returns
-     * [bool $isAdmin, int[] $ledAgentIds, ?string $secretaryRegion].
+     * [bool $isAdmin, int[] $ledAgentIds, ?string[] $secretaryRegions] — the last
+     * is null for everyone but a secretary, whose regions are never empty here.
      */
     private function resolveListingScope(Request $request): array
     {
@@ -1041,12 +1042,14 @@ class ListingController extends Controller
         if ($scopeRole === 'secretary') {
             // An admin previewing the secretary view is scoped to the region on
             // their own agent profile, exactly as a secretary would be.
-            $region = $user->isSecretary() ? $user->secretaryRegion() : $user->agent?->region;
-            if ($region === null) {
+            $regions = $user->isSecretary()
+                ? $user->secretaryRegions()
+                : array_values(array_filter([$user->agent?->region]));
+            if ($regions === []) {
                 abort(403);
             }
 
-            return [false, [], $region];
+            return [false, [], $regions];
         }
 
         $ledAgentIds = app(TeamLeadershipService::class)->getLedAgentIds($user->id);
@@ -1059,7 +1062,7 @@ class ListingController extends Controller
 
     /**
      * Per-listing access for the audit/verify surfaces (updateVerification +
-     * activity): admin → any; secretary → listings whose agent is in their region;
+     * activity): admin → any; secretary → listings whose agent is in their regions;
      * team leader → listings owned by their led agents; everyone else → 403.
      */
     private function authorizeListingAudit($user, Listing $listing): void
@@ -1069,8 +1072,7 @@ class ListingController extends Controller
         }
 
         if ($user->isSecretary()) {
-            $region = $user->secretaryRegion();
-            if ($region === null || optional($listing->loadMissing('agent')->agent)->region !== $region) {
+            if (! $user->coversRegion(optional($listing->loadMissing('agent')->agent)->region)) {
                 abort(403);
             }
 
@@ -1089,13 +1091,13 @@ class ListingController extends Controller
      * $propHas helper (opts trashed property rows back in). Returns
      * [Builder $query, bool $trashed, callable $propHas].
      */
-    private function scopedListingQuery(Request $request, bool $isAdmin, array $ledAgentIds, ?string $secretaryRegion = null): array
+    private function scopedListingQuery(Request $request, bool $isAdmin, array $ledAgentIds, ?array $secretaryRegions = null): array
     {
         $query = Listing::query();
-        if ($secretaryRegion !== null) {
+        if ($secretaryRegions !== null) {
             // Region scope keyed on the indexed agents.region — an EXISTS on the
             // agent PK + region index, NOT a giant whereIn of agent ids.
-            $query->whereHas('agent', fn ($q) => $q->where('region', $secretaryRegion));
+            $query->whereHas('agent', fn ($q) => $q->whereIn('region', $secretaryRegions));
         } elseif (! $isAdmin) {
             $query->whereIn('agent_id', $ledAgentIds);
         }
@@ -1103,8 +1105,8 @@ class ListingController extends Controller
         // Optional single-agent filter (Agents directory "View Listings").
         if ($request->filled('agent_id')) {
             $aid = (int) $request->input('agent_id');
-            if ($secretaryRegion !== null) {
-                if (! Agent::whereKey($aid)->where('region', $secretaryRegion)->exists()) {
+            if ($secretaryRegions !== null) {
+                if (! Agent::whereKey($aid)->whereIn('region', $secretaryRegions)->exists()) {
                     abort(403);
                 }
             } elseif (! $isAdmin && ! in_array($aid, $ledAgentIds, true)) {
@@ -2625,7 +2627,7 @@ class ListingController extends Controller
     {
         $user = $request->user();
 
-        [$isAdmin, $ledAgentIds, $secretaryRegion] = $this->resolveListingScope($request);
+        [$isAdmin, $ledAgentIds, $secretaryRegions] = $this->resolveListingScope($request);
 
         $perPage = (int) $request->input('per_page', 20);
         $perPage = max(1, min(100, $perPage));
@@ -2645,8 +2647,8 @@ class ListingController extends Controller
                 'category',
             ]);
 
-        if ($secretaryRegion !== null) {
-            $query->whereHas('agent', fn ($q) => $q->where('region', $secretaryRegion));
+        if ($secretaryRegions !== null) {
+            $query->whereHas('agent', fn ($q) => $q->whereIn('region', $secretaryRegions));
         } elseif (! $isAdmin) {
             $query->whereIn('agent_id', $ledAgentIds);
         }
@@ -2674,10 +2676,8 @@ class ListingController extends Controller
             $canView = $user && (
                 $user->role->name === 'admin'
                 || $listing->agent_id === ($user->agent->id ?? null)
-                // Secretary may view a private listing whose agent is in their region.
-                || ($user->isSecretary()
-                    && $user->secretaryRegion() !== null
-                    && optional($listing->agent)->region === $user->secretaryRegion())
+                // Secretary may view a private listing whose agent is in their regions.
+                || $user->coversRegion(optional($listing->agent)->region)
             );
             if (! $canView) {
                 abort(403, 'This listing is private. Only the owner or admin can view it.');
@@ -2693,9 +2693,7 @@ class ListingController extends Controller
             $canView = $user && (
                 $user->role->name === 'admin'
                 || $listing->agent_id === ($user->agent->id ?? null)
-                || ($user->isSecretary()
-                    && $user->secretaryRegion() !== null
-                    && optional($listing->agent)->region === $user->secretaryRegion())
+                || $user->coversRegion(optional($listing->agent)->region)
             );
             if (! $canView) {
                 abort(404);

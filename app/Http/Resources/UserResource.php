@@ -4,6 +4,7 @@ use App\Services\TeamLeadershipService;
 use App\Support\AvatarUrl;
 use App\Support\Impersonation;
 use App\Support\OfficeRegionMap;
+use App\Support\SecretaryRegions;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Carbon\Carbon;
@@ -92,6 +93,11 @@ class UserResource extends JsonResource
             // no agent profile / no region.
             'region'       => $this->agent?->region,
             'region_label' => $this->agent?->region ? OfficeRegionMap::label($this->agent->region) : null,
+            // Every region a secretary oversees: the Leuterio Realty one (source "lr") and the ones an
+            // admin added (source "admin"). Empty for everyone else.
+            'regions'      => $this->role?->name === 'secretary'
+                ? SecretaryRegions::describe($this->agent?->region, SecretaryRegions::extrasFor((int) $this->id))
+                : [],
             'is_team_leader' => $isTeamLeader,
             'led_member_user_ids' => $isTeamLeader ? $teamService->getLedTeamMemberUserIds($this->id) : [],
             // Team IDs the user leads — used client-side to filter /agents

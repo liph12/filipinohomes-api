@@ -4,6 +4,7 @@ namespace App\Services\Reports;
 
 use App\Services\McpInquiries\InquiryFacts;
 use App\Support\OfficeRegionMap;
+use App\Support\SecretaryRegions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -184,7 +185,6 @@ class InquiryDigestService
             ->join('agents as a', fn ($join) => $join->on('a.user_id', '=', 'u.id')->whereNull('a.deleted_at'))
             ->where('r.name', 'secretary')
             ->whereNotNull('u.email')->where('u.email', '!=', '')
-            ->whereNotNull('a.region')->where('a.region', '!=', '')
             ->orderBy('u.id')
             ->get(['u.id', 'u.name', 'u.email', 'a.region']);
 
@@ -192,12 +192,23 @@ class InquiryDigestService
             return [];
         }
 
-        $byRegion = [];
+        // The regions a secretary covers: the one Leuterio Realty gives them plus the ones an admin added.
+        $extras = SecretaryRegions::allExtras($secretaries->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $regionsOf = [];
 
-        foreach (DB::table('agents')->whereNull('deleted_at')->whereNotNull('user_id')
-            ->whereIn('region', $secretaries->pluck('region')->unique()->all())
-            ->get(['user_id', 'region']) as $agent) {
-            $byRegion[(string) $agent->region][] = (int) $agent->user_id;
+        foreach ($secretaries as $secretary) {
+            $regionsOf[(int) $secretary->id] ??= SecretaryRegions::merge((string) $secretary->region, $extras[(int) $secretary->id] ?? []);
+        }
+
+        $byRegion = [];
+        $wanted = array_values(array_unique(array_merge([], ...array_values($regionsOf))));
+
+        if ($wanted !== []) {
+            foreach (DB::table('agents')->whereNull('deleted_at')->whereNotNull('user_id')
+                ->whereIn('region', $wanted)
+                ->get(['user_id', 'region']) as $agent) {
+                $byRegion[(string) $agent->region][] = (int) $agent->user_id;
+            }
         }
 
         $out = [];
@@ -209,15 +220,19 @@ class InquiryDigestService
             }
 
             $seen[(int) $secretary->id] = true;
-            $region = (string) $secretary->region;
+            $regions = $regionsOf[(int) $secretary->id];
+
+            if ($regions === []) {
+                continue; // no region at all: nothing to report on
+            }
 
             $out[] = [
                 'user_id' => (int) $secretary->id,
                 'name' => self::oneLine($secretary->name, 80) ?? 'Secretary',
                 'email' => (string) $secretary->email,
                 'role' => self::SECRETARY,
-                'scope' => 'Agents under '.(OfficeRegionMap::isValid($region) ? OfficeRegionMap::label($region) : ucfirst($region)),
-                'agent_user_ids' => array_values(array_unique($byRegion[$region] ?? [])),
+                'scope' => 'Agents under '.SecretaryRegions::labels($regions),
+                'agent_user_ids' => array_values(array_unique(array_merge([], ...array_map(fn (string $r) => $byRegion[$r] ?? [], $regions)))),
             ];
         }
 

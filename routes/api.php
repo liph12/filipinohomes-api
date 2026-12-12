@@ -702,6 +702,12 @@ Route::middleware('strip.tags')->group(function () {
             Route::post('/admin/impersonate/stop', [ImpersonationController::class, 'stop']);
             Route::get('/my-listings', [ListingController::class, 'myListings']);
             Route::get('/all-listings', [ListingController::class, 'allListings']);
+            // Stale inquiries (approved, unanswered, agent not seen for 14 days or no reply in 24 hours): an admin reads every
+            // region, a secretary their own, and either can hand one to another active agent. Role is checked in the service.
+            Route::get('/inquiries/stale', [\App\Http\Controllers\StaleInquiryController::class, 'index']);
+            Route::get('/inquiries/stale/{conversation}', [\App\Http\Controllers\StaleInquiryController::class, 'show'])->whereNumber('conversation');
+            Route::get('/inquiries/stale/{conversation}/candidates', [\App\Http\Controllers\StaleInquiryController::class, 'candidates'])->whereNumber('conversation');
+            Route::post('/inquiries/stale/{conversation}/reassign', [\App\Http\Controllers\StaleInquiryController::class, 'reassign'])->whereNumber('conversation');
             // Reel Maker usage tracking (video is built client-side; this only
             // records open/preview/generate/share into the audit trail).
             Route::post('/reels/events', [ReelController::class, 'logEvent']);
@@ -1376,6 +1382,13 @@ Route::middleware('strip.tags')->group(function () {
                 Route::post('/admin/analytics/report-test', [AnalyticsController::class, 'sendTestReport'])
                     ->middleware('throttle:3,1'); // GA + Claude + SMTP per click
                 // Daily inquiry summary to each office region's secretaries and each team leader: settings, and a sample to the calling admin.
+                // Which office regions each secretary looks after (System Users > Secretary): the Leuterio Realty one plus
+                // the ones an admin adds.
+                // Inactive agents: a dry run of what hiding them would take off the site. Changes nothing.
+                Route::get('/admin/inactive-agents/preview', [\App\Http\Controllers\Admin\InactiveAgentsPreviewController::class, 'show']);
+                Route::get('/admin/inactive-agents/export', [\App\Http\Controllers\Admin\InactiveAgentsPreviewController::class, 'export']);
+                Route::get('/admin/secretaries', [\App\Http\Controllers\Admin\SecretaryRegionController::class, 'index']);
+                Route::put('/admin/secretaries/{user}/regions', [\App\Http\Controllers\Admin\SecretaryRegionController::class, 'update']);
                 Route::get('/admin/inquiry-summary/settings', [\App\Http\Controllers\Admin\InquirySummaryController::class, 'show']);
                 Route::put('/admin/inquiry-summary/settings', [\App\Http\Controllers\Admin\InquirySummaryController::class, 'update'])
                     ->middleware('throttle:20,1');

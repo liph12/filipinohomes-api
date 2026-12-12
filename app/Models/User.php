@@ -146,19 +146,52 @@ class User extends Authenticatable implements Auditable
         return $this->role?->name === 'admin';
     }
 
-    /** A secretary (FH role 5) — admin-like, but scoped to one office region. */
+    /** A secretary (FH role 5) — admin-like, but scoped to their office regions. */
     public function isSecretary(): bool
     {
         return $this->role?->name === 'secretary';
     }
 
     /**
-     * The single office region a secretary oversees (reuses their agent profile's
-     * region), or null when the user isn't a secretary / has no region assigned.
+     * The office region Leuterio Realty gives a secretary (their agent profile's
+     * region), or null when the user isn't a secretary / has none. This is the
+     * "home" region only — for what a secretary may see, ask secretaryRegions()
+     * or coversRegion(), which add the regions an admin assigned.
      */
     public function secretaryRegion(): ?string
     {
         return $this->isSecretary() ? ($this->agent?->region) : null;
+    }
+
+    /** @var list<string>|null */
+    private ?array $secretaryRegionsMemo = null;
+
+    /**
+     * Every office region a secretary oversees: the Leuterio Realty one first,
+     * then the ones an admin added in System Users. Empty for anyone who isn't
+     * a secretary and for a secretary with no region at all (who sees nothing).
+     *
+     * @return list<string>
+     */
+    public function secretaryRegions(): array
+    {
+        if (! $this->isSecretary()) {
+            return [];
+        }
+
+        return $this->secretaryRegionsMemo ??= \App\Support\SecretaryRegions::forUser($this);
+    }
+
+    /** True when this secretary oversees $region (an agent's agents.region). */
+    public function coversRegion(?string $region): bool
+    {
+        return $region !== null && $region !== '' && in_array($region, $this->secretaryRegions(), true);
+    }
+
+    /** Drop the remembered regions after they were changed in this request. */
+    public function forgetSecretaryRegions(): void
+    {
+        $this->secretaryRegionsMemo = null;
     }
 
     public function chats()

@@ -55,6 +55,10 @@ class AgentResource extends JsonResource
             // human form; lr_state is the raw LR state it was derived from.
             'region' => $this->region,
             'region_label' => $this->region ? OfficeRegionMap::label($this->region) : null,
+            // A secretary's full coverage (Leuterio Realty region + admin-added ones); empty for everyone else.
+            'regions' => $user?->role?->name === 'secretary'
+                ? \App\Support\SecretaryRegions::describe($this->region, \App\Support\SecretaryRegions::extrasFor((int) $user->id))
+                : [],
             'lr_state' => $this->lr_state,
             'mobile_no' => $this->mobile_no ?? $user?->mobile_no,
             'whats_app_no' => $this->whats_app_no,

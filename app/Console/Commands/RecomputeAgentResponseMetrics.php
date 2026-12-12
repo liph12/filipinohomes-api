@@ -7,6 +7,7 @@ use App\Services\Agent\AgentCachePurger;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class RecomputeAgentResponseMetrics extends Command
 {
@@ -50,18 +51,22 @@ class RecomputeAgentResponseMetrics extends Command
     {
         $userId = $agent->user_id;
 
+        // The agent's wait starts when the inquiry was approved, or when a secretary handed it to them: the agent who took
+        // it over is not blamed for the wait the first one caused. (A server not yet migrated has no reassigned_at.)
+        $start = Schema::hasColumn('conversations', 'reassigned_at') ? 'COALESCE(c.reassigned_at, c.reviewed_at)' : 'c.reviewed_at';
+
         $convs = DB::table('conversations as c')
-            ->leftJoin('messages as m', function ($join) {
+            ->leftJoin('messages as m', function ($join) use ($start) {
                 $join->on('m.conversation_id', '=', 'c.id')
-                    ->whereColumn('m.created_at', '>', 'c.reviewed_at')
+                    ->whereRaw("m.created_at > {$start}")
                     ->whereColumn('m.user_id', '=', 'c.agent_user_id')
                     ->whereIn('m.status', ['active', 'updated']);
             })
             ->where('c.agent_user_id', $userId)
             ->whereNotNull('c.reviewed_at')
-            ->where('c.reviewed_at', '>=', $cutoff)
-            ->select('c.id', 'c.reviewed_at', DB::raw('MIN(m.created_at) as first_reply_at'))
-            ->groupBy('c.id', 'c.reviewed_at')
+            ->whereRaw("{$start} >= ?", [$cutoff])
+            ->select('c.id', DB::raw("{$start} as reviewed_at"), DB::raw('MIN(m.created_at) as first_reply_at'))
+            ->groupBy('c.id', DB::raw($start))
             ->get();
 
         $deltas = [];

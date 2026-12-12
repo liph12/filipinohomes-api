@@ -14,10 +14,11 @@ class Conversation extends Model implements Auditable
 
     protected string $auditCategory = 'inquiries';
 
-    protected $fillable = ['chat_id', 'status', 'agent_user_id', 'reviewed_by', 'reviewed_at', 'closed_at', 'closed_by'];
+    protected $fillable = ['chat_id', 'status', 'agent_user_id', 'reviewed_by', 'reviewed_at', 'reassigned_at', 'closed_at', 'closed_by'];
 
     protected $casts = [
         'reviewed_at' => 'datetime',
+        'reassigned_at' => 'datetime',
         'closed_at' => 'datetime',
     ];
 

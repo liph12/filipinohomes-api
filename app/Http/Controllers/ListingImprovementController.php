@@ -9,8 +9,8 @@ use App\Services\Listing\ListingImprovementService;
 use App\Services\OpenAI\CacheService;
 use App\Services\OpenAI\ListingCommandService;
 use App\Services\TeamLeadershipService;
-use App\Support\OfficeRegionMap;
 use App\Support\RolePreview;
+use App\Support\SecretaryRegions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -171,11 +171,13 @@ class ListingImprovementController extends Controller
             $views['all'] = ['label' => 'All listings', 'where' => []];
         } elseif ($role === 'secretary') {
             // An admin previewing the secretary view is scoped to the region on their own agent profile.
-            $region = $user->isSecretary() ? $user->secretaryRegion() : $user->agent?->region;
-            if ($region === null || $region === '') {
+            $regions = $user->isSecretary()
+                ? $user->secretaryRegions()
+                : array_values(array_filter([(string) $user->agent?->region]));
+            if ($regions === []) {
                 abort(403);
             }
-            $views['region'] = ['label' => 'Agents under '.OfficeRegionMap::label($region), 'where' => ['region' => $region]];
+            $views['region'] = ['label' => 'Agents under '.SecretaryRegions::labels($regions), 'where' => ['regions' => $regions]];
         } elseif ($role === 'agent') {
             $led = $this->leadership->getLedAgentIds($user->id);
             if ($led !== []) {

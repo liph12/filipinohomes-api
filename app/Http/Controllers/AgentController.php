@@ -135,11 +135,17 @@ class AgentController extends Controller
         if ($request->boolean('managed')) {
             $requester = $request->user() ?? Auth::guard('sanctum')->user();
             if ($requester && $requester->isSecretary()) {
-                $region = $requester->secretaryRegion();
-                if ($region === null) {
+                $regions = $requester->secretaryRegions();
+                if ($regions === []) {
                     abort(403);
                 }
-                $query->where('agents.region', $region);
+                // A secretary with several regions may narrow to one of THEIR OWN;
+                // asking for any other region answers with nobody, never with it.
+                $asked = strtolower(trim((string) $request->query('region', '')));
+                if ($asked !== '') {
+                    $regions = in_array($asked, $regions, true) ? [$asked] : [];
+                }
+                $query->whereIn('agents.region', $regions);
             }
         }
 
@@ -411,8 +417,7 @@ class AgentController extends Controller
     {
         $requester = $request->user();
         if ($requester && $requester->isSecretary()) {
-            $region = $requester->secretaryRegion();
-            if ($region === null || $agent->region !== $region) {
+            if (! $requester->coversRegion($agent->region)) {
                 abort(403);
             }
         }
@@ -1148,13 +1153,13 @@ class AgentController extends Controller
                 $q->where('name', $request->boolean('include_admins') ? 'admin' : 'agent');
             });
 
-        // Secretary: scope to their office region (fail-closed if unassigned).
+        // Secretary: scope to their office regions (fail-closed if unassigned).
         if ($isSecretary) {
-            $region = $user->secretaryRegion();
-            if ($region === null) {
+            $regions = $user->secretaryRegions();
+            if ($regions === []) {
                 abort(403);
             }
-            $query->where('agents.region', $region);
+            $query->whereIn('agents.region', $regions);
         }
 
         WordSearch::apply(

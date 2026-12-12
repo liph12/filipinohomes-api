@@ -222,7 +222,7 @@ final class SiteKnowledge
                 'A hub page shows tiles, and each tile opens a page under the hub. Listings & Projects, then Audit Listings, is /admin/listings-projects/audit.',
                 'SEO Manage has no menu entry. It opens from System Settings, or from the search box in the top bar, which finds dashboard pages by name.',
                 'Some full-width pages hide the left menu: the inbox, auditing one listing, the page builder and the Listings Heatmap. The Mailbox swaps it for its own folders. The Dashboard link in the top bar goes back.',
-                'Agents (team leaders too), clients, editors and secretaries have their own, smaller portals: /agent, /client, /editor and /secretary. A secretary reads and verifies the agents and listings of one office region only.',
+                'Agents (team leaders too), clients, editors and secretaries have their own, smaller portals: /agent, /client, /editor and /secretary. A secretary reads and verifies the agents and listings of their office regions only (the one Leuterio Realty gives them, plus any an admin adds).',
                 'Change Role, in the profile menu at the top, previews another role\'s dashboard while the admin stays signed in as themselves. Nothing about the account changes.',
                 'AI Connections shows in the menu only while the AI switches in System Settings allow an admin to connect an AI.',
             ],

@@ -4,6 +4,7 @@ namespace App\Services\Reports\Digest;
 
 use App\Services\Reports\InquiryDigestService;
 use App\Support\OfficeRegionMap;
+use App\Support\SecretaryRegions;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -102,7 +103,6 @@ final class InquirySummaryRecipients
             ->where('r.name', 'secretary')
             ->where('a.status', 'active')
             ->whereNull('a.deleted_at')
-            ->whereNotNull('a.region')
             ->whereNotNull('u.email')
             // Nothing syncs a secretary's status from Leuterio Realty, so one who has left stays active here: someone not seen for
             // three months is not sent a list of clients. (Never seen at all is a secretary whose region was filled in by the backfill.)
@@ -112,20 +112,25 @@ final class InquirySummaryRecipients
             ->orderBy('a.id')
             ->get(['u.id as user_id', 'u.name', 'u.email', 'a.region']);
 
+        $extras = SecretaryRegions::allExtras($rows->pluck('user_id')->map(fn ($id) => (int) $id)->all());
         $out = [];
         $seen = [];
 
         foreach ($rows as $row) {
-            $region = strtolower(rtrim((string) $row->region));
             $email = strtolower(trim((string) $row->email));
 
             // The seeded staff accounts (staff.secretary@...) are for testing the roles; one user with two agent rows counts once.
-            if (! OfficeRegionMap::isValid($region) || str_starts_with($email, 'staff.') || isset($seen[$row->user_id])) {
+            if (str_starts_with($email, 'staff.') || isset($seen[$row->user_id])) {
                 continue;
             }
 
             $seen[$row->user_id] = true;
-            $out[$region][] = ['name' => trim((string) $row->name), 'email' => $email];
+
+            // One person, one email a region: a secretary who covers two regions is listed under both, and gets each region's
+            // own summary. (A secretary with no region at all has no list to be sent.)
+            foreach (SecretaryRegions::merge(strtolower(rtrim((string) $row->region)), $extras[(int) $row->user_id] ?? []) as $region) {
+                $out[$region][] = ['name' => trim((string) $row->name), 'email' => $email];
+            }
         }
 
         return $out;

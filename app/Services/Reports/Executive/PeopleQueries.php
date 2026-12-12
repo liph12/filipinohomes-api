@@ -155,13 +155,13 @@ final class PeopleQueries
     }
 
     /**
-     * Headcount agents not seen for 30 days, measured NOW — the rule of
+     * Headcount agents not seen for $days days (30 for the AI Report), measured NOW — the rule of
      * User::scopeDormantSince(): last heartbeat before the cut-off, or never
      * online and signed up before it.
      */
-    public function dormantAgents(Carbon $now): Builder
+    public function dormantAgents(Carbon $now, int $days = 30): Builder
     {
-        $cutoff = $now->copy()->subDays(30)->utc()->format('Y-m-d H:i:s');
+        $cutoff = $now->copy()->subDays($days)->utc()->format('Y-m-d H:i:s');
 
         return $this->headcount()->where(function ($q) use ($cutoff) {
             $q->where('u.last_online_at', '<', $cutoff)

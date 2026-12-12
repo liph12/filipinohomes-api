@@ -360,6 +360,27 @@ class ListingImprovementTest extends TestCase
         $this->assertSame(['mine'], array_column($this->index($this->id['miaUser'])['scope']['available'], 'key'));
     }
 
+    public function test_a_secretary_given_more_regions_sees_the_agents_of_all_of_them(): void
+    {
+        (require database_path('migrations/2026_12_12_000001_create_secretary_regions_table.php'))->up();
+
+        $bad = ['photos' => 1];
+        $lead = $this->listing($this->id['lead'], $bad);
+        $dana = $this->listing($this->id['dana'], $bad);
+        $ids = fn (array $data) => collect($data['listings']['rows'])->pluck('id')->sort()->values()->all();
+
+        // Cebu only, as Leuterio Realty has it: Dana (Davao) is not theirs.
+        $this->assertSame([$lead], array_values(array_diff($ids($this->index($this->id['secretaryUser'])), [$this->listing($this->id['adminAgent'], $bad)])));
+
+        // An admin adds Davao.
+        DB::table('secretary_regions')->insert(['user_id' => $this->id['secretaryUser'], 'region' => 'davao', 'created_at' => now(), 'updated_at' => now()]);
+
+        $both = $this->index($this->id['secretaryUser']);
+        $this->assertSame('Agents under Cebu and Davao', $both['scope']['label']);
+        $this->assertContains($lead, $ids($both));
+        $this->assertContains($dana, $ids($both));
+    }
+
     public function test_someone_with_no_listings_to_look_after_is_turned_away(): void
     {
         try {

@@ -196,9 +196,7 @@ class PageBuilderController extends Controller
         $privileged = $user && (
             $user->role?->name === 'admin'
             || ($user->agent && $user->agent->id === $page->agent_id)
-            || ($user->isSecretary()
-                && $user->secretaryRegion() !== null
-                && optional($agent)->region === $user->secretaryRegion())
+            || $user->coversRegion(optional($agent)->region)
         );
 
         if (! $privileged) {

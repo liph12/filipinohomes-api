@@ -243,8 +243,8 @@ class ListingImprovementService
         if (array_key_exists('agent_ids', $scope) && $scope['agent_ids'] !== null) {
             $query->whereIn('listings.agent_id', $scope['agent_ids'] === [] ? [0] : $scope['agent_ids']);
         }
-        if (! empty($scope['region'])) {
-            $query->where('agents.region', $scope['region']);
+        if (! empty($scope['regions'])) {
+            $query->whereIn('agents.region', $scope['regions']);
         }
 
         return $query;

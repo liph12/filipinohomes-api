@@ -33,12 +33,11 @@ class ListingPolicy
              return true;
         }
 
-        // Secretary (read + verify) can view listings whose agent is in their
-        // office region. Edit/delete stay admin-only — update()/delete() below
-        // deliberately have no secretary branch.
+        // Secretary (read + verify) can view listings whose agent is in one of
+        // their office regions. Edit/delete stay admin-only — update()/delete()
+        // below deliberately have no secretary branch.
         if ($user->isSecretary()) {
-            $region = $user->secretaryRegion();
-            return $region !== null && optional($listing->agent)->region === $region;
+            return $user->coversRegion(optional($listing->agent)->region);
         }
 
         // Default deny
