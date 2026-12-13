@@ -39,7 +39,8 @@ class StaleInquiryService
     {
         return [
             'inactive_days' => max(1, (int) config('inquiries.stale.inactive_days', 14)),
-            'reply_hours' => max(1, (int) config('inquiries.stale.reply_hours', 24)),
+            // The same wait the agent's own lock uses (InquiryExpiry).
+            'reply_hours' => InquiryExpiry::replyHours(),
             'recent_days' => max(1, (int) config('inquiries.stale.recent_days', 30)),
         ];
     }
@@ -290,6 +291,17 @@ class StaleInquiryService
                 'recent' => $count($this->queue($regions, $scope + ['age' => 'recent'])),
             ],
         ];
+    }
+
+    /**
+     * How many inquiries wait to be reassigned: the page's opening view ("To reassign", the last `recent_days`), the number a
+     * secretary sees on the menu and finds again as "To reassign · N" when they open it.
+     *
+     * @param  list<string>|null  $regions  null = every region
+     */
+    public function toReassignCount(?array $regions): int
+    {
+        return (int) $this->queue($regions, ['filter' => 'stale', 'age' => 'recent'])->count(DB::raw('DISTINCT c.id'));
     }
 
     private function applySort(Builder $q, ?string $sort): Builder

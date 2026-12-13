@@ -6,7 +6,9 @@ use App\Exceptions\InquiryReassignmentException;
 use App\Mail\InquiriesAssignedMailer;
 use App\Mail\InquiryReassignedMailer;
 use App\Mail\MessageNotificationMailer;
+use App\Models\Conversation;
 use App\Models\User;
+use App\Services\Inquiry\InquiryExpiry;
 use App\Services\Inquiry\InquiryReassignmentService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
@@ -42,6 +44,24 @@ class StaleInquiryTest extends TestCase
         $this->createExecutiveReportTables();
         (require database_path('migrations/2026_12_12_000001_create_secretary_regions_table.php'))->up();
         (require database_path('migrations/2026_12_12_000002_add_inquiry_reassignments.php'))->up();
+        // What the chat and message endpoints read and write besides the inquiry itself.
+        Schema::create('blocked_users', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('blocked_user_id');
+            $table->unsignedBigInteger('agent_user_id')->nullable();
+            $table->string('scope')->default('per_agent');
+            $table->timestamps();
+        });
+        Schema::create('message_reactions', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('message_id');
+            $table->unsignedBigInteger('user_id');
+            $table->string('emoji');
+            $table->timestamps();
+        });
+        Schema::table('messages', function (Blueprint $table) {
+            $table->unsignedBigInteger('reply_to_id')->nullable();
+        });
 
         Schema::create('conversation_users', function (Blueprint $table) {
             $table->id();
@@ -337,30 +357,16 @@ class StaleInquiryTest extends TestCase
     {
         // The tables the "Contacted client" endpoint writes to.
         (require database_path('migrations/2026_12_13_000004_add_contact_method_to_messages.php'))->up();
-        Schema::create('blocked_users', function (Blueprint $table) {
-            $table->id();
-            $table->unsignedBigInteger('blocked_user_id');
-            $table->unsignedBigInteger('agent_user_id')->nullable();
-            $table->string('scope')->default('per_agent');
-            $table->timestamps();
-        });
-        Schema::create('message_reactions', function (Blueprint $table) {
-            $table->id();
-            $table->unsignedBigInteger('message_id');
-            $table->unsignedBigInteger('user_id');
-            $table->string('emoji');
-            $table->timestamps();
-        });
-        Schema::table('messages', function (Blueprint $table) {
-            $table->unsignedBigInteger('reply_to_id')->nullable();
-        });
 
         $this->as('sec');
         $this->assertContains($this->id['i2'], $this->ids($this->list()));   // 30 hours with no reply
 
-        // Ana phoned the client: the note is a message from our side, so the wait is answered.
+        // Ana phoned the client while it was still hers (23 hours in; after 24 it is locked to her): the note is a message
+        // from our side, so the wait is answered.
         $this->as('activeU');
+        Carbon::setTestNow(Carbon::parse(self::NOW, 'UTC')->subHours(7));
         $this->postJson("/api/conversations/{$this->id['i2']}/contacted", ['method' => 'call'])->assertCreated();
+        Carbon::setTestNow(Carbon::parse(self::NOW, 'UTC'));
 
         $this->as('sec');
         $this->assertNotContains($this->id['i2'], $this->ids($this->list()));
@@ -674,5 +680,123 @@ class StaleInquiryTest extends TestCase
         $this->expectException(InquiryReassignmentException::class);
         app(InquiryReassignmentService::class)->reassignMany(User::query()->findOrFail($this->id['sec']), array_map(fn ($n) => ['conversation_id' => $this->id['i1'], 'from_agent_user_id' => $this->id['idleU']], range(1, 26)), $this->id['targetU']);
 
+    }
+
+    // ── The menu badge ──────────────────────────────────────────────────────
+
+    public function test_the_badge_counts_what_the_page_opens_on_and_follows_the_secretarys_regions(): void
+    {
+        $this->as('sec');
+        $opening = $this->list()->json('summary.recent');
+        $this->getJson('/api/inquiries/stale/count')->assertOk()->assertJsonPath('count', $opening);
+        $this->assertSame(5, $opening); // i1, i2, i6, i7, i9: Davao's i5 is not hers
+
+        $this->as('admin');
+        $this->getJson('/api/inquiries/stale/count')->assertOk()->assertJsonPath('count', 6);
+
+        $this->as('sec');
+        $this->reassign('i2', 'activeU', 'targetU')->assertOk();
+        $this->getJson('/api/inquiries/stale/count')->assertOk()->assertJsonPath('count', 4);
+
+        $this->as('activeU');
+        $this->getJson('/api/inquiries/stale/count')->assertForbidden();
+    }
+
+    // ── The 24-hour lock ────────────────────────────────────────────────────
+
+    public function test_the_agent_an_inquiry_waited_on_for_a_day_can_no_longer_open_or_answer_it(): void
+    {
+        $this->as('activeU');
+
+        // i2 (30 h, no reply) and i6 (only the assistant replied) are theirs no more; i3 (2 h) and i4 (answered) still are.
+        foreach (['i2', 'i6'] as $key) {
+            $this->getJson("/api/chats/{$this->id[$key.'Chat']}")->assertStatus(410)->assertJsonPath('message', InquiryExpiry::EXPIRED_MESSAGE);
+            $this->getJson("/api/messages?conversation_id={$this->id[$key]}")->assertStatus(410)->assertJsonPath('message', InquiryExpiry::EXPIRED_MESSAGE);
+            $this->postJson('/api/messages', ['conversation_id' => $this->id[$key], 'body' => 'Hello'])->assertStatus(410);
+            $this->postJson("/api/conversations/{$this->id[$key]}/mark-read")->assertStatus(410);
+        }
+        $this->assertSame(0, DB::table('messages')->where('body', 'Hello')->count());
+
+        foreach (['i3', 'i4'] as $key) {
+            $this->getJson("/api/chats/{$this->id[$key.'Chat']}")->assertOk();
+            $this->getJson("/api/messages?conversation_id={$this->id[$key]}")->assertOk();
+        }
+
+        // Everyone else keeps their access: the admin, and the client who wrote.
+        $this->as('admin');
+        $this->getJson("/api/chats/{$this->id['i2Chat']}")->assertOk();
+        $this->getJson("/api/messages?conversation_id={$this->id['i2']}")->assertOk();
+        $this->as('i2Client');
+        $this->getJson("/api/chats/{$this->id['i2Chat']}")->assertOk();
+    }
+
+    public function test_the_lock_follows_the_same_day_as_the_stale_list(): void
+    {
+        $this->as('sec');
+        $late = $this->ids($this->list(['filter' => 'no_reply']));
+
+        $expired = [];
+        $service = app(InquiryExpiry::class);
+        foreach (['i1', 'i2', 'i3', 'i4', 'i6', 'i7', 'i9'] as $key) {
+            $conversation = Conversation::query()->findOrFail($this->id[$key]);
+            $agent = User::query()->findOrFail($conversation->agent_user_id);
+            if ($service->expired($conversation, $agent)) {
+                $expired[] = $this->id[$key];
+            }
+        }
+
+        $this->assertEqualsCanonicalizing($late, $expired);
+    }
+
+    public function test_a_reply_from_anyone_on_our_side_answers_it_for_good_and_a_hand_over_restarts_the_clock(): void
+    {
+        $this->as('activeU');
+        $this->getJson("/api/chats/{$this->id['i2Chat']}")->assertStatus(410);
+
+        // A team leader or an admin who answered it: it is answered, so it never locks.
+        DB::table('messages')->insert(['conversation_id' => $this->id['i2'], 'user_id' => $this->id['admin'], 'body' => 'Following up', 'created_at' => now()->toDateTimeString(), 'updated_at' => now()->toDateTimeString()]);
+        $this->getJson("/api/chats/{$this->id['i2Chat']}")->assertOk();
+
+        // i6 handed to another agent: the clock restarts for the new one, and the old one is told it was passed on.
+        $this->as('sec');
+        $this->reassign('i6', 'activeU', 'targetU')->assertOk();
+
+        $this->as('targetU');
+        $this->getJson("/api/chats/{$this->id['i6Chat']}")->assertOk();
+        $this->getJson("/api/messages?conversation_id={$this->id['i6']}")->assertOk();
+
+        $this->as('activeU');
+        $this->getJson("/api/chats/{$this->id['i6Chat']}")->assertStatus(410)->assertJsonPath('message', InquiryExpiry::MOVED_MESSAGE);
+        $this->getJson("/api/messages?conversation_id={$this->id['i6']}")->assertStatus(410)->assertJsonPath('message', InquiryExpiry::MOVED_MESSAGE);
+
+        // Not theirs and never was: the usual refusal.
+        $this->getJson("/api/chats/{$this->id['i5Chat']}")->assertForbidden();
+    }
+
+    public function test_the_inbox_marks_expired_inquiries_and_does_not_count_them_as_unread(): void
+    {
+        $this->as('activeU');
+
+        $rows = collect($this->getJson('/api/chats?type=listing&per_page=50')->assertOk()->json('data'))->keyBy('id');
+        $this->assertTrue($rows[$this->id['i2Chat']]['is_expired_for_me']);
+        $this->assertTrue($rows[$this->id['i6Chat']]['is_expired_for_me']);
+        $this->assertFalse($rows[$this->id['i3Chat']]['is_expired_for_me']);
+        $this->assertFalse($rows[$this->id['i4Chat']]['is_expired_for_me']);
+
+        // An expired row holds nothing of the client or of what they wrote; a live one still does.
+        $expired = json_encode($rows[$this->id['i2Chat']]);
+        foreach (['i2@client.test', 'Client i2', 'Is it available? i2', '09170000000'] as $client) {
+            $this->assertStringNotContainsString($client, $expired);
+        }
+        $live = json_encode($rows[$this->id['i3Chat']]);
+        $this->assertStringContainsString('i3@client.test', $live);
+        $this->assertStringContainsString('Is it available? i3', $live);
+        $this->assertSame(0, $rows[$this->id['i2Chat']]['active_conversation']['unread_count']);
+
+        // Ana's unread: i3 and i4 (the client's first message each). i2 and i6 are expired and do not count.
+        $this->getJson('/api/chats?unread_only=1')->assertOk()->assertJsonPath('inquiries', 2)->assertJsonPath('inquiries_mine', 2);
+
+        $this->as('admin');
+        $this->assertFalse(collect($this->getJson('/api/chats?type=listing&per_page=50')->json('data'))->firstWhere('id', $this->id['i2Chat'])['is_expired_for_me']);
     }
 }

@@ -12,6 +12,8 @@
     'secondaryLabel' => null,
     'title' => 'To respond to the inquiry, open it in your Filipino Homes account.',
     'note' => "Please don't reply to this email — replies here are not delivered to the client.",
+    // Open the primary link in a new tab (an email's button usually lands in the person's current browser tab).
+    'newTab' => false,
 ])
 @php $ico = fn (string $n) => \App\Support\EmailAsset::url('images/email/'.$n.'.png'); @endphp
 <tr>
@@ -35,7 +37,7 @@
         <table border="0" cellpadding="0" cellspacing="0" align="center" style="border-collapse:collapse;margin:18px auto 0;">
             <tr>
                 <td align="center" valign="middle" class="fh-btn" style="padding:0 8px;">
-                    <a href="{{ $url }}" style="display:inline-block;padding:15px 30px;font-size:16px;font-family:Helvetica,Arial,sans-serif;color:#ffffff;background-color:#245ee0;border:1px solid #245ee0;border-radius:12px;text-decoration:none;font-weight:700;line-height:20px;white-space:nowrap;">
+                    <a href="{{ $url }}" @if ($newTab) target="_blank" rel="noopener" @endif style="display:inline-block;padding:15px 30px;font-size:16px;font-family:Helvetica,Arial,sans-serif;color:#ffffff;background-color:#245ee0;border:1px solid #245ee0;border-radius:12px;text-decoration:none;font-weight:700;line-height:20px;white-space:nowrap;">
                         <img src="{{ $ico('icon-reply-white') }}" width="20" height="20" alt="" style="width:20px;height:20px;border:0;vertical-align:-4px;margin-right:10px;" />{{ $button }}
                     </a>
                 </td>

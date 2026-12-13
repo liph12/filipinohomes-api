@@ -4,8 +4,10 @@ namespace App\Policies;
 
 use App\Models\Conversation;
 use App\Models\User;
+use App\Services\Inquiry\InquiryExpiry;
 use App\Services\TeamLeadershipService;
 use Illuminate\Auth\Access\HandlesAuthorization;
+use Illuminate\Auth\Access\Response;
 
 class ConversationPolicy
 {
@@ -20,8 +22,13 @@ class ConversationPolicy
         return null;
     }
 
-    public function view(User $user, Conversation $conversation): bool
+    public function view(User $user, Conversation $conversation): bool|Response
     {
+        // An inquiry the assigned agent let sit for 24 hours is no longer theirs to open (see InquiryExpiry).
+        if ($gone = $this->unavailable($user, $conversation)) {
+            return $gone;
+        }
+
         // Standard path — anyone already in the conversation pivot can
         // view it. Covers clients (always attached on store), admins
         // (always attached), and the assigned agent / team leader once
@@ -35,22 +42,37 @@ class ConversationPolicy
         // they accept, otherwise the message list won't render and
         // they can't read the inquiry to decide. Mirrors the
         // moderate() permission so view ⊇ moderate.
-        return $this->canModerateForAgent($user, $conversation);
+        if ($this->canModerateForAgent($user, $conversation)) {
+            return true;
+        }
+
+        // The agent it was handed over from is told so, rather than "not allowed".
+        return app(InquiryExpiry::class)->movedFrom($conversation, $user)
+            ? Response::denyWithStatus(410, InquiryExpiry::MOVED_MESSAGE)
+            : false;
     }
 
-    public function moderate(User $user, Conversation $conversation): bool
+    public function moderate(User $user, Conversation $conversation): bool|Response
     {
-        return $this->canModerateForAgent($user, $conversation);
+        return $this->unavailable($user, $conversation) ?? $this->canModerateForAgent($user, $conversation);
     }
 
-    public function close(User $user, Conversation $conversation): bool
+    public function close(User $user, Conversation $conversation): bool|Response
     {
-        return $this->canModerateForAgent($user, $conversation);
+        return $this->unavailable($user, $conversation) ?? $this->canModerateForAgent($user, $conversation);
     }
 
-    public function reopen(User $user, Conversation $conversation): bool
+    public function reopen(User $user, Conversation $conversation): bool|Response
     {
-        return $this->canModerateForAgent($user, $conversation);
+        return $this->unavailable($user, $conversation) ?? $this->canModerateForAgent($user, $conversation);
+    }
+
+    /** 410 "no longer available" for the agent an expired inquiry is assigned to; null for everyone else. */
+    private function unavailable(User $user, Conversation $conversation): ?Response
+    {
+        return app(InquiryExpiry::class)->expired($conversation, $user)
+            ? Response::denyWithStatus(410, InquiryExpiry::EXPIRED_MESSAGE)
+            : null;
     }
 
     /**
@@ -70,6 +92,6 @@ class ConversationPolicy
 
         $ledIds = app(TeamLeadershipService::class)->getLedTeamMemberUserIds($user->id);
 
-        return !empty($ledIds) && in_array($conversation->agent_user_id, $ledIds, true);
+        return ! empty($ledIds) && in_array($conversation->agent_user_id, $ledIds, true);
     }
 }

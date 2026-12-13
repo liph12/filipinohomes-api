@@ -213,7 +213,7 @@ class MessageNotificationMailer extends Mailable
 
         return match ($this->perspective) {
             'admin', 'team_leader' => "[Filipino Homes] New inquiry pending review{$suffix}",
-            'agent' => "[Filipino Homes] Inquiry assigned to you{$suffix}",
+            'agent' => "[Filipino Homes] New inquiry on your listing{$suffix}",
             'agent_profile' => "[Filipino Homes] New inquiry from your agent profile{$senderSuffix}",
             'agent_page' => "[Filipino Homes] New inquiry from your agent page{$senderSuffix}",
             default => 'Filipino Homes - New message received',

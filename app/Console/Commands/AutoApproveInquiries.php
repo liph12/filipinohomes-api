@@ -2,10 +2,12 @@
 
 namespace App\Console\Commands;
 
+use App\Models\Conversation;
 use App\Services\Inquiry\InquiryAutoApprovalService;
 use App\Services\Inquiry\InquiryModerationService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -96,13 +98,23 @@ class AutoApproveInquiries extends Command
 
         foreach ($conversations as $conversation) {
             try {
-                $moderation->accept(
-                    $conversation,
-                    null,
-                    'inquiry_auto_approve',
-                    'Automatic approver',
-                );
-                $approved++;
+                // Each send takes a second or two, so a moderator may have accepted or rejected this one since the list
+                // was read: look again, under a lock, and leave it alone if it is no longer pending.
+                $took = DB::transaction(function () use ($conversation, $moderation): bool {
+                    $fresh = Conversation::query()->whereKey($conversation->id)->where('status', 'pending')->lockForUpdate()->first();
+
+                    if (! $fresh) {
+                        return false;
+                    }
+
+                    $moderation->accept($fresh, null, 'inquiry_auto_approve', 'Automatic approver');
+
+                    return true;
+                });
+
+                if ($took) {
+                    $approved++;
+                }
             } catch (Throwable $e) {
                 $failed++;
                 Log::warning('Scheduled inquiry auto-approve failed for one conversation', [
@@ -116,7 +128,7 @@ class AutoApproveInquiries extends Command
 
         $this->info(
             "Auto-approved {$approved} inquiry(ies)."
-            . ($failed ? " {$failed} failed — see the log." : ''),
+            .($failed ? " {$failed} failed — see the log." : ''),
         );
 
         return self::SUCCESS;

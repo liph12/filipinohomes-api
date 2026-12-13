@@ -85,7 +85,8 @@ class MailboxService
         // Listing inquiries in two steps: submitted (to admins / team leader, needs approval) …
         'listing' => ['label' => 'New Inquiries', 'subjects' => ['New inquiry pending review']],
         // … then, once approved, the agent's copy (MessageNotificationMailer 'agent').
-        'assigned' => ['label' => 'Forwarded to Agents', 'subjects' => ['Inquiry assigned to you']],
+        // (The subject was "Inquiry assigned to you" until 2026-12: emails already in the mailbox keep that one.)
+        'assigned' => ['label' => 'Forwarded to Agents', 'subjects' => ['New inquiry on your listing', 'Inquiry assigned to you']],
         'agent_profile' => ['label' => 'Agent Profile', 'subjects' => ['New inquiry from your agent profile']],
         'website_builder' => ['label' => 'Agent Website', 'subjects' => ['New inquiry from your agent page']],
         'messages' => ['label' => 'Messages', 'subjects' => ['Filipino Homes - New message received']],

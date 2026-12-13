@@ -1,0 +1,137 @@
+<?php
+
+namespace App\Services\Inquiry;
+
+use App\Models\Chat;
+use App\Models\Conversation;
+use App\Models\User;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * When an inquiry stops being the agent's: the 24-hour rule behind "this inquiry is not available anymore".
+ *
+ * An approved listing inquiry nobody on our side has answered goes to Stale Inquiries once it has waited `reply_hours`
+ * (StaleInquiryService, the "no_reply" reason: the same wait, from the same moment, with the same idea of "answered"). From
+ * then on the agent it was assigned to can no longer open it or reply: a secretary hands it to an active agent, and the
+ * agent who let it sit is told so instead of being shown a thread they cannot use. Only the assigned agent is ever locked
+ * out: an admin, a secretary, the agent's team leader and the client keep their access, and one reply from anyone on our
+ * side (a team leader's included) answers it for good.
+ *
+ * Read when a conversation or a chat is opened (ConversationPolicy, ChatPolicy), never stored: it follows the clock, and
+ * the Stale Inquiries list is computed the same way, so the two cannot disagree for long.
+ */
+class InquiryExpiry
+{
+    public const EXPIRED_MESSAGE = 'This inquiry is no longer available. It was not answered within 24 hours, so it has been passed on for follow-up.';
+
+    public const MOVED_MESSAGE = 'This inquiry was passed to another agent.';
+
+    /** The hours an inquiry may wait for a reply: the same setting as the Stale Inquiries list. */
+    public static function replyHours(): int
+    {
+        return max(1, (int) config('inquiries.stale.reply_hours', 24));
+    }
+
+    /** Whether the moment an inquiry has waited since is old enough: since it was approved, or last handed over. */
+    private function waitedLongEnough(Conversation $conversation): bool
+    {
+        $since = $conversation->reassigned_at ?? $conversation->reviewed_at ?? $conversation->created_at;
+
+        return $since !== null && $since->lte(Carbon::now()->subHours(self::replyHours()));
+    }
+
+    /**
+     * Has this conversation expired for $user: they are the agent it is assigned to, it is approved and has waited
+     * `reply_hours` with no answer from our side. An admin is never locked out (the policies let them through first).
+     */
+    public function expired(Conversation $conversation, User $user): bool
+    {
+        if ($conversation->agent_user_id === null || (int) $conversation->agent_user_id !== (int) $user->id) {
+            return false;
+        }
+
+        // The cheap tests first: this runs every time the assigned agent opens or polls a conversation.
+        if ($conversation->status !== 'accepted' || ! $this->waitedLongEnough($conversation)) {
+            return false;
+        }
+
+        $chat = $conversation->chat;
+
+        if ($chat === null || $chat->type !== 'listing' || (int) $chat->user_id === (int) $user->id) {
+            return false;
+        }
+
+        return ! DB::table('messages')
+            ->where('conversation_id', $conversation->id)
+            ->where('user_id', '!=', $chat->user_id)
+            ->where('automated', false)
+            ->exists();
+    }
+
+    /**
+     * Of these conversations, the ones that have expired for $user (the same test as expired(), for a whole page of an
+     * inbox at once).
+     *
+     * @param  iterable<int>  $conversationIds
+     * @return list<int>
+     */
+    public function expiredAmong(User $user, iterable $conversationIds): array
+    {
+        $ids = collect($conversationIds)->map(fn ($id) => (int) $id)->unique()->values()->all();
+
+        if ($ids === [] || $user->role?->name === 'admin') {
+            return [];
+        }
+
+        $since = Schema::hasColumn('conversations', 'reassigned_at')
+            ? 'COALESCE(c.reassigned_at, c.reviewed_at, c.created_at)'
+            : 'COALESCE(c.reviewed_at, c.created_at)';
+
+        return DB::table('conversations as c')
+            ->join('chats as ch', 'ch.id', '=', 'c.chat_id')
+            ->whereIn('c.id', $ids)
+            ->where('c.agent_user_id', $user->id)
+            ->where('c.status', 'accepted')
+            ->where('ch.type', 'listing')
+            ->whereColumn('ch.user_id', '!=', 'c.agent_user_id')
+            ->whereRaw("{$since} <= ?", [Carbon::now()->subHours(self::replyHours())->toDateTimeString()])
+            ->whereNotExists(fn ($m) => $m->select(DB::raw(1))
+                ->from('messages as m')
+                ->whereColumn('m.conversation_id', 'c.id')
+                ->whereColumn('m.user_id', '!=', 'ch.user_id')
+                ->where('m.automated', false))
+            ->pluck('c.id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    /** Was this conversation handed from $user to another agent (and is no longer theirs)? */
+    public function movedFrom(Conversation $conversation, User $user): bool
+    {
+        if ((int) $conversation->agent_user_id === (int) $user->id || ! Schema::hasTable('inquiry_reassignments')) {
+            return false;
+        }
+
+        return DB::table('inquiry_reassignments')
+            ->where('conversation_id', $conversation->id)
+            ->where('from_agent_user_id', $user->id)
+            ->exists();
+    }
+
+    /** Was any inquiry of this chat handed from $user to another agent? */
+    public function chatMovedFrom(Chat $chat, User $user): bool
+    {
+        if (! Schema::hasTable('inquiry_reassignments')) {
+            return false;
+        }
+
+        return DB::table('inquiry_reassignments as ir')
+            ->join('conversations as c', 'c.id', '=', 'ir.conversation_id')
+            ->where('c.chat_id', $chat->id)
+            ->where('ir.from_agent_user_id', $user->id)
+            ->where('c.agent_user_id', '!=', $user->id)
+            ->exists();
+    }
+}

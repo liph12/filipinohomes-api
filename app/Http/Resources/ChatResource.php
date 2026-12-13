@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Support\LeadChannel;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Auth;
@@ -60,6 +61,9 @@ class ChatResource extends JsonResource
             // team relations are eager-loaded (admin "Team" scope). Drives the
             // team-grouped inbox view. Null otherwise.
             'team' => $this->resolveAssignedAgentTeam(),
+            // The assigned agent let this inquiry sit for 24 hours (InquiryExpiry): opening it says it is no longer available.
+            // Only set on the inbox list (ChatController@index).
+            'is_expired_for_me' => (bool) $this->resource->getAttribute('is_expired_for_me'),
             'is_archived_for_me' => $isArchivedForMe,
             'is_trashed_for_me' => $isTrashedForMe,
             'is_purged_for_me' => $isPurgedForMe,
@@ -77,7 +81,7 @@ class ChatResource extends JsonResource
             // Where the client came from (google, facebook, chatgpt, direct…); null when it was not recorded or this host has
             // not run the migration. The visit details behind it (lead_detail) stay on the server.
             'lead_channel' => $this->leadChannel(),
-            'lead_channel_label' => \App\Support\LeadChannel::label($this->leadChannel()),
+            'lead_channel_label' => LeadChannel::label($this->leadChannel()),
             'created_at' => $this->created_at,
         ];
     }

@@ -18,6 +18,9 @@ use App\Services\AuditMailService;
 use App\Services\AuditSecurityService;
 use App\Services\ChatRateLimitService;
 use App\Services\Inquiry\InquiryAiReplyService;
+use App\Services\Inquiry\InquiryAutoApprovalService;
+use App\Services\Inquiry\InquiryExpiry;
+use App\Services\Inquiry\InquiryModerationService;
 use App\Services\TeamLeadershipService;
 use App\Support\RolePreview;
 use Carbon\Carbon;
@@ -271,6 +274,11 @@ class ChatController extends Controller
                 ->get(['chats.id', 'chats.type', 'chats.user_id']);
 
             $typeByConv = [];
+            // Inquiries the viewer let sit for 24 hours are no longer theirs (InquiryExpiry): they are not unread for them.
+            $expiredForViewer = array_flip(app(InquiryExpiry::class)->expiredAmong(
+                $user,
+                $visible->map(fn ($chat) => $chat->activeConversation?->id)->filter()->all(),
+            ));
             // For listing inquiries, tag each conversation mine|team so the badge
             // can split "My Inquiries" (the viewer personally drives it) from
             // "Team Inquiries" (a team member's thread a leader moderates) — the
@@ -278,7 +286,7 @@ class ChatController extends Controller
             $scopeByConv = [];
             foreach ($visible as $chat) {
                 $conv = $chat->activeConversation;
-                if (! $conv) {
+                if (! $conv || isset($expiredForViewer[$conv->id])) {
                     continue;
                 }
                 $typeByConv[$conv->id] = $chat->type;
@@ -342,6 +350,18 @@ class ChatController extends Controller
             ->values()
             ->all();
 
+        // Which of them the viewer let sit for 24 hours (InquiryExpiry): the inbox marks them "Expired" and opening one says why.
+        $expiredIds = array_flip(app(InquiryExpiry::class)->expiredAmong($user, $conversationIds));
+        foreach ($chats as $chat) {
+            $expired = isset($expiredIds[$chat->activeConversation?->id]);
+            $chat->setAttribute('is_expired_for_me', $expired);
+
+            if ($expired) {
+                // Not theirs any more: the row says so, and holds nothing of the client or what they wrote.
+                $this->hideClient($chat);
+            }
+        }
+
         if (! empty($conversationIds)) {
             $unreadByConversation = DB::table('messages')
                 ->select('messages.conversation_id', DB::raw('COUNT(*) as unread'))
@@ -362,12 +382,45 @@ class ChatController extends Controller
             foreach ($chats as $chat) {
                 $conv = $chat->activeConversation;
                 if ($conv) {
-                    $conv->setAttribute('computed_unread_count', (int) ($unreadByConversation[$conv->id] ?? 0));
+                    $conv->setAttribute('computed_unread_count', isset($expiredIds[$conv->id]) ? 0 : (int) ($unreadByConversation[$conv->id] ?? 0));
                 }
             }
         }
 
         return ChatResource::collection($chats);
+    }
+
+    /**
+     * An inquiry the assigned agent let sit for 24 hours is no longer theirs (InquiryExpiry), so the inbox row they still see
+     * carries nothing of the client: not their name, email or number, and not what they wrote. In memory only, for this
+     * response; nothing is saved.
+     */
+    private function hideClient(Chat $chat): void
+    {
+        $client = fn (?User $user): ?User => $user === null ? null : (new User)->forceFill([
+            'id' => $user->id,
+            'name' => 'A client',
+            'role_id' => $user->role_id,
+        ])->setRelation('agent', null)->setRelation('role', null);
+
+        $chat->setRelation('user', $client($chat->user));
+
+        $conversation = $chat->activeConversation;
+        if (! $conversation) {
+            return;
+        }
+
+        $latest = $conversation->latestMessage;
+        if ($latest) {
+            $latest->setRelation('user', $latest->user_id === $chat->user_id ? $client($latest->user) : $latest->user);
+            $latest->setAttribute('body', 'This inquiry is no longer available');
+            $latest->setAttribute('attachments', null);
+            $latest->setRelation('attachments', collect());
+        }
+
+        if ($conversation->relationLoaded('users')) {
+            $conversation->setRelation('users', $conversation->users->map(fn (User $member) => $member->id === $chat->user_id ? $client($member) : $member));
+        }
     }
 
     public function store(Request $request)
@@ -447,8 +500,10 @@ class ChatController extends Controller
                 // below for the same predicate + rationale).
                 $autoAccept = $isListing
                     && $this->shouldAutoAcceptListingInquiry($user, (int) $validated['target_user_id']);
+                // The Inquiries Approver is on and open right now: approved the moment it is sent, no one is asked.
+                $approveNow = $this->approvesNow($isListing, $autoAccept, (int) $validated['type_id'], (int) $validated['target_user_id']);
 
-                DB::transaction(function () use ($existing, $validated, $user, $isListing, $autoAccept) {
+                DB::transaction(function () use ($existing, $validated, $user, $isListing, $autoAccept, $approveNow) {
                     $conversation = new Conversation([
                         'chat_id' => $existing->id,
                         // Inquiries from trusted senders (admin, or a team
@@ -497,7 +552,8 @@ class ChatController extends Controller
                             $user->id => ['last_read_at' => now(), 'last_notified_at' => null],
                         ];
                         foreach ($adminUserIds as $adminId) {
-                            $attachments[$adminId] = ['last_read_at' => null, 'last_notified_at' => null];
+                            // Approved on the spot: nothing for an admin to review, so it is not unread for them.
+                            $attachments[$adminId] = ['last_read_at' => $approveNow ? now() : null, 'last_notified_at' => null];
                         }
 
                         $leaderUserId = app(TeamLeadershipService::class)
@@ -536,6 +592,12 @@ class ChatController extends Controller
                             'type' => 'text',
                         ]);
                     }
+
+                    // The same accept a moderator's click runs (agent attached, email and push after the commit, the
+                    // assistant's first reply, the audit row), with the approver as the actor.
+                    if ($approveNow) {
+                        app(InquiryModerationService::class)->accept($conversation, null, 'inquiry_auto_approve', 'Automatic approver');
+                    }
                 });
 
                 $existing->touch();
@@ -556,7 +618,8 @@ class ChatController extends Controller
                             message: $validated['message'] ?? '',
                             sender: $user,
                         );
-                    } else {
+                    } elseif (! $approveNow) {
+                        // (Approved on the spot: the agent's email went out with the accept, and no admin is asked.)
                         $this->dispatchSubmissionEmail(
                             chatId: $existing->id,
                             listingId: (int) $validated['type_id'],
@@ -609,6 +672,8 @@ class ChatController extends Controller
         //     so requiring themselves to also click Accept is busy-work)
         $autoAccept = $validated['type'] === 'listing'
             && $this->shouldAutoAcceptListingInquiry($user, (int) $validated['target_user_id']);
+        // The Inquiries Approver is on and open right now: approved the moment it is sent, no one is asked.
+        $approveNow = $this->approvesNow($validated['type'] === 'listing', $autoAccept, (int) $validated['type_id'], (int) $validated['target_user_id']);
 
         // Freeze the sender's geo at send time. Prefer the browser-supplied
         // origin (fresh ipinfo); fall back to their stored user_info (last
@@ -629,7 +694,7 @@ class ChatController extends Controller
             }
         }
 
-        $chat = DB::transaction(function () use ($validated, $user, $autoAccept, $originGeo, $isAdmin) {
+        $chat = DB::transaction(function () use ($validated, $user, $autoAccept, $approveNow, $originGeo, $isAdmin) {
             if (! $isAdmin) {
                 // Lock first: a second request from this user waits here
                 // until the first commits, then its count includes that chat.
@@ -699,7 +764,8 @@ class ChatController extends Controller
                     $user->id => ['last_read_at' => now(), 'last_notified_at' => null],
                 ];
                 foreach ($adminUserIds as $adminId) {
-                    $attachments[$adminId] = ['last_read_at' => null, 'last_notified_at' => null];
+                    // Approved on the spot: nothing for an admin to review, so it is not unread for them.
+                    $attachments[$adminId] = ['last_read_at' => $approveNow ? now() : null, 'last_notified_at' => null];
                 }
 
                 $leaderUserId = app(TeamLeadershipService::class)
@@ -742,6 +808,12 @@ class ChatController extends Controller
                     'body' => $validated['message'],
                     'type' => 'text',
                 ]);
+            }
+
+            // The same accept a moderator's click runs (agent attached, email and push after the commit, the
+            // assistant's first reply, the audit row), with the approver as the actor.
+            if ($approveNow) {
+                app(InquiryModerationService::class)->accept($conversation, null, 'inquiry_auto_approve', 'Automatic approver');
             }
 
             return $chat;
@@ -801,7 +873,8 @@ class ChatController extends Controller
                     message: $validated['message'] ?? '',
                     sender: $user,
                 );
-            } else {
+            } elseif (! $approveNow) {
+                // (Approved on the spot: the agent's email went out with the accept, and no admin is asked.)
                 $this->dispatchSubmissionEmail(
                     chatId: $chat->id,
                     listingId: (int) $validated['type_id'],
@@ -820,7 +893,7 @@ class ChatController extends Controller
             // recipients who prefer push; the rest got the email just above.
             $conversation = $chat->activeConversation;
             $firstMessage = $conversation?->latestMessage;
-            if ($conversation && $firstMessage) {
+            if ($conversation && $firstMessage && ! $approveNow) {
                 SendInquiryReviewNotification::dispatch(
                     $conversation->id,
                     $firstMessage->id,
@@ -847,6 +920,29 @@ class ChatController extends Controller
         }
 
         return new ChatResource($chat);
+    }
+
+    /**
+     * Whether this inquiry is approved the moment it is sent: the Inquiries Approver is on, has no grace period and is
+     * open now, and the inquiry is addressed to the listing's own agent.
+     */
+    private function approvesNow(bool $isListing, bool $autoAccept, int $listingId, int $targetUserId): bool
+    {
+        if (! $isListing || $autoAccept) {
+            return false;
+        }
+
+        $approval = app(InquiryAutoApprovalService::class);
+
+        if (! $approval->acceptsAtSubmit($approval->settings(), now())) {
+            return false;
+        }
+
+        // The target comes from the client's request: it is only trusted when it is the listing's own agent, or a person
+        // still checks it.
+        $owner = Agent::query()->whereKey(Listing::query()->whereKey($listingId)->value('agent_id'))->value('user_id');
+
+        return $owner !== null && (int) $owner === $targetUserId;
     }
 
     /**

@@ -65,6 +65,12 @@ class StaleInquiryController extends Controller
         ];
     }
 
+    /** How many wait to be reassigned (GET /inquiries/stale/count): the badge on the menu item. */
+    public function count(Request $request): JsonResponse
+    {
+        return response()->json(['count' => $this->stale->toReassignCount($this->stale->regionsFor($request->user()))]);
+    }
+
     /** The inquiries one by one (GET /inquiries/stale). */
     public function index(Request $request): JsonResponse
     {

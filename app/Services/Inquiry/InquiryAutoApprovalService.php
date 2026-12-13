@@ -5,9 +5,9 @@ namespace App\Services\Inquiry;
 use App\Models\Conversation;
 use App\Models\Setting;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
-use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Settings + eligibility for the automatic inquiry approver (admin-configured
@@ -25,11 +25,15 @@ use Illuminate\Database\Eloquent\Builder;
 class InquiryAutoApprovalService
 {
     public const SETTINGS_KEY = 'inquiry_auto_approval';
+
     public const LAST_RUN_KEY = 'inquiry_auto_approval_last_run';
 
     public const DAYS_WEEKDAYS = 'weekdays';
+
     public const DAYS_WEEKENDS = 'weekends';
+
     public const DAYS_ALL = 'all';
+
     public const DAYS_CUSTOM = 'custom';
 
     public const TIMEZONE = 'Asia/Manila';
@@ -137,10 +141,26 @@ class InquiryAutoApprovalService
         return $minutesNow >= $start || $minutesNow <= $end;
     }
 
-    /** Builds (does not execute) the eligible-conversation query, Manila-clocked. */
+    /**
+     * Whether an inquiry is approved the moment the client sends it: the approver is on, it has no grace period, and
+     * its days and hours are open now. Anything else waits for the 5-minute pass (a grace period) or for a person
+     * (outside the window), as before.
+     */
+    public function acceptsAtSubmit(array $settings, CarbonInterface $now): bool
+    {
+        return (bool) ($settings['enabled'] ?? false)
+            && (int) ($settings['delay_minutes'] ?? 0) === 0
+            && $this->isWindowOpen($settings, $now);
+    }
+
+    /**
+     * Builds (does not execute) the eligible-conversation query. The bounds are in the app's timezone (UTC), the one
+     * `created_at` is stored in: a Manila Carbon is written to the query as its wall clock, 8 hours ahead, which made a
+     * grace period under 8 hours do nothing and cut 8 hours off the age limit.
+     */
     public function eligibleQuery(array $settings): Builder
     {
-        $now = Carbon::now(self::TIMEZONE);
+        $now = Carbon::now();
         $oldestAllowed = $now->copy()->subHours((int) $settings['max_age_hours']);
         $newestAllowed = $now->copy()->subMinutes((int) $settings['delay_minutes']);
 
