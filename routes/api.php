@@ -656,6 +656,10 @@ Route::middleware('strip.tags')->group(function () {
             // Agent-promoted flyer capture as the listing's og:image (null = default card).
             Route::patch('/listings/{listing}/share-thumbnail', [ListingController::class, 'updateShareThumbnail']);
             Route::patch('/listings/{listing}/status', [ListingController::class, 'updateStatus']);
+            // "You replied 'sold na' on this listing. Is it sold?": the agent's own listings to ask about, and the
+            // "Still available" answer ("Mark sold" is the status route above). See ListingSoldClaimController.
+            Route::get('/my-listings/sold-claims', [\App\Http\Controllers\ListingSoldClaimController::class, 'index']);
+            Route::post('/listings/{listing}/sold-claims/dismiss', [\App\Http\Controllers\ListingSoldClaimController::class, 'dismiss']);
             Route::patch('/listings/{listing}/featured', [ListingController::class, 'updateIsFeatured']);
             Route::patch('/listings/{listing}/verify', [ListingController::class, 'updateVerification']);
             // "Price on request" prompt: an agent's listings whose price cannot be shown as an asking price,
@@ -663,6 +667,9 @@ Route::middleware('strip.tags')->group(function () {
             Route::get('/my-listings/price-issues', [ListingPriceController::class, 'issues']);
             Route::post('/listings/{listing}/price/confirm', [ListingPriceController::class, 'confirm']);
             Route::post('/listings/{listing}/price/correct', [ListingPriceController::class, 'correct']);
+            // "Does this price look right?", asked by the listing form while the agent types and again before it
+            // saves (a ₱4.5B condo, a rent typed as 25). Advice only: nothing is saved and no listing is needed.
+            Route::post('/listings/price/check', [ListingPriceController::class, 'check'])->middleware('throttle:60,1,listing-price-check');
             // "Needs improvement": listings that fall short on quality or SEO, found from their own data (no edit
             // or audit needed), and an AI-suggested title/description for one. Scoped like the audit queue, plus
             // every agent's own. See ListingImprovementController.
@@ -1251,6 +1258,7 @@ Route::middleware('strip.tags')->group(function () {
                 Route::get('/admin/inquiry-analytics/overview', [InquiryAnalyticsController::class, 'overview']);
                 Route::get('/admin/inquiry-analytics/locations', [InquiryAnalyticsController::class, 'locations']);
                 Route::get('/admin/inquiry-analytics/origins', [InquiryAnalyticsController::class, 'origins']);
+                Route::get('/admin/inquiry-analytics/channels', [InquiryAnalyticsController::class, 'channels']);
                 Route::get('/admin/inquiry-analytics/clients', [InquiryAnalyticsController::class, 'clients']);
                 Route::get('/admin/inquiry-analytics/agents', [InquiryAnalyticsController::class, 'agents']);
                 Route::get('/admin/inquiry-analytics/heatmap', [InquiryAnalyticsController::class, 'heatmap']);
@@ -1389,6 +1397,15 @@ Route::middleware('strip.tags')->group(function () {
                 // Inactive agents: a dry run of what hiding them would take off the site. Changes nothing.
                 Route::get('/admin/inactive-agents/preview', [\App\Http\Controllers\Admin\InactiveAgentsPreviewController::class, 'show']);
                 Route::get('/admin/inactive-agents/export', [\App\Http\Controllers\Admin\InactiveAgentsPreviewController::class, 'export']);
+                // LR Match: the team Leuterio Realty has each agent on, against ours, and applying what differs.
+                Route::get('/admin/lr-match/summary', [\App\Http\Controllers\Admin\LrMatchController::class, 'summary']);
+                Route::get('/admin/lr-match/differences', [\App\Http\Controllers\Admin\LrMatchController::class, 'differences']);
+                Route::post('/admin/lr-match/apply', [\App\Http\Controllers\Admin\LrMatchController::class, 'apply'])->middleware('throttle:30,1');
+                Route::get('/admin/lr-match/unknown-teams', [\App\Http\Controllers\Admin\LrMatchController::class, 'unknownTeams']);
+                Route::post('/admin/lr-match/teams', [\App\Http\Controllers\Admin\LrMatchController::class, 'team'])->middleware('throttle:30,1');
+                Route::get('/admin/lr-match/not-found', [\App\Http\Controllers\Admin\LrMatchController::class, 'notFound']);
+                Route::post('/admin/lr-match/agents/{agent}/lr-email', [\App\Http\Controllers\Admin\LrMatchController::class, 'lrEmail'])->whereNumber('agent')->middleware('throttle:20,1');
+                Route::post('/admin/lr-match/agents/{agent}/release', [\App\Http\Controllers\Admin\LrMatchController::class, 'release'])->whereNumber('agent')->middleware('throttle:30,1');
                 Route::get('/admin/secretaries', [\App\Http\Controllers\Admin\SecretaryRegionController::class, 'index']);
                 Route::put('/admin/secretaries/{user}/regions', [\App\Http\Controllers\Admin\SecretaryRegionController::class, 'update']);
                 Route::get('/admin/inquiry-summary/settings', [\App\Http\Controllers\Admin\InquirySummaryController::class, 'show']);
@@ -1438,6 +1455,9 @@ Route::middleware('strip.tags')->group(function () {
             Route::post('conversations/{conversation}/reject', [ConversationController::class, 'reject']);
             Route::post('conversations/{conversation}/close', [ConversationController::class, 'close']);
             Route::post('conversations/{conversation}/reopen', [ConversationController::class, 'reopen']);
+            // "Contacted client": a note in the chat that the agent reached the client by phone / WhatsApp / text / email /
+            // in person. Counts as a reply, and the client sees it. Limits and the accepted-only rule are in the controller.
+            Route::post('conversations/{conversation}/contacted', [ConversationController::class, 'contacted']);
             // Bulk Accept / Reject for moderators. Per-conversation
             // authorization happens inside the controller so a TL
             // submitting a chat outside their team is reported in

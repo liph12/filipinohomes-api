@@ -74,8 +74,20 @@ class ChatResource extends JsonResource
                 array_key_exists('client_last_reply_at', $this->resource->getAttributes()),
                 fn () => $this->resource->getAttribute('client_last_reply_at'),
             ),
+            // Where the client came from (google, facebook, chatgpt, direct…); null when it was not recorded or this host has
+            // not run the migration. The visit details behind it (lead_detail) stay on the server.
+            'lead_channel' => $this->leadChannel(),
+            'lead_channel_label' => \App\Support\LeadChannel::label($this->leadChannel()),
             'created_at' => $this->created_at,
         ];
+    }
+
+    private function leadChannel(): ?string
+    {
+        // Read through the attribute bag: a host that has not run the migration has no such attribute, and that is not an error.
+        $value = $this->resource->getAttributes()['lead_channel'] ?? null;
+
+        return $value === null || $value === '' ? null : (string) $value;
     }
 
     /**

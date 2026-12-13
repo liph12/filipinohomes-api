@@ -7,6 +7,7 @@ use App\Services\Listing\ListingFeedSwitch;
 use App\Services\Listing\ListingPriceRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -18,6 +19,8 @@ use Illuminate\Support\Facades\Log;
  *   POST /listings/{listing}/price/confirm  "this price is right" (only for an unusual price, for exactly this figure)
  *   POST /listings/{listing}/price/correct  "the price is X" (an ordinary price edit, which does not send a Verified
  *                                           listing back to review: this is a repair, not a re-pricing)
+ *   POST /listings/price/check              "does this price look right?" for a price that is still being typed in
+ *                                           the listing form: ok, unusual (ask the agent) or impossible. Advice only.
  */
 class ListingPriceController extends Controller
 {
@@ -56,6 +59,60 @@ class ListingPriceController extends Controller
         })->values();
 
         return response()->json(['data' => $data, 'meta' => ['count' => $data->count()]]);
+    }
+
+    /**
+     * What the listing form asks before a price is saved, and while it is typed. The answer is the same judgement the
+     * save itself makes (PlausibleListingPrice, ListingPriceRules::entryVerdict), given in every mode of the
+     * `listings.price_validation` switch: the form can question a ₱4.5B condo while the server still only logs it.
+     * `mode` is that switch, so the form can stay silent when the check has been turned off altogether, and
+     * `enforced` says whether a save would really be refused.
+     *
+     * With `listing_id` (an edit): a price and category the listing already has are not questioned, exactly as the
+     * save does not question them, so an agent fixing a title is not asked about a price they did not touch.
+     *
+     * Nothing is read from the listing but its public price and category, and nothing is written.
+     */
+    public function check(Request $request): JsonResponse
+    {
+        $v = $request->validate([
+            'price' => 'required|numeric|min:0',
+            'category_id' => 'required|integer',
+            'property_type_id' => 'nullable|integer',
+            'property_subtype_id' => 'nullable|integer',
+            'floor_area' => 'nullable|numeric|min:0',
+            'lot_area' => 'nullable|numeric|min:0',
+            'listing_id' => 'nullable|integer',
+        ]);
+
+        $mode = ListingFeedSwitch::priceValidation();
+        $answer = fn (array $verdict, bool $unchanged = false): JsonResponse => response()->json($verdict + [
+            'mode' => $mode,
+            'enforced' => $mode === 'enforce',
+            'unchanged' => $unchanged,
+        ]);
+        $price = (float) $v['price'];
+
+        if (! empty($v['listing_id'])) {
+            $existing = DB::table('listings')->where('id', $v['listing_id'])->whereNull('deleted_at')->first(['price', 'category_id']);
+
+            if ($existing !== null && (int) $existing->category_id === (int) $v['category_id'] && abs((float) $existing->price - $price) < 0.005) {
+                return $answer(['verdict' => ListingPriceRules::VERDICT_OK, 'reason' => null, 'message' => null, 'suggested_price' => null], true);
+            }
+        }
+
+        $typeId = $v['property_type_id'] ?? null;
+        if (! $typeId && ! empty($v['property_subtype_id'])) {
+            $typeId = DB::table('property_subtypes')->where('id', $v['property_subtype_id'])->value('property_type_id');
+        }
+
+        return $answer(ListingPriceRules::entryVerdict(
+            $price,
+            DB::table('categories')->where('id', $v['category_id'])->value('name'),
+            $typeId ? DB::table('property_types')->where('id', $typeId)->value('name') : null,
+            $v['floor_area'] ?? null,
+            $v['lot_area'] ?? null,
+        ));
     }
 
     public function confirm(Request $request, Listing $listing): JsonResponse

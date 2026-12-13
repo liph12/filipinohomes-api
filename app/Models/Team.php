@@ -18,6 +18,12 @@ class Team extends Model implements Auditable
         'name',
         'status',
         'logo',
+        // Leuterio Realty's id of this team, when an admin has linked it (LrTeamReconciler matches on it before the name).
+        'lr_team_id',
+    ];
+
+    protected $casts = [
+        'lr_team_id' => 'integer',
     ];
 
     public function leader()

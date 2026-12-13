@@ -2,10 +2,12 @@
 
 namespace App\Services\Reports\Executive\SoldClaims;
 
+use App\Services\Listing\SoldClaimPrompts;
 use App\Services\Reports\Executive\MetricEngine;
 use App\Services\Reports\Executive\ReportQueries;
 use App\Services\Reports\Executive\ReportRange;
 use App\Services\Reports\Executive\RowHydrator;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 
 /**
@@ -18,12 +20,20 @@ use Illuminate\Support\Carbon;
  * shows the latest claim, the conversations it was said in (opened in a new
  * tab from the page) and the leads that still arrived after it. Read-only:
  * nothing here changes a listing.
+ *
+ * The agent can answer My Listings' "is it sold?" with "Still available"
+ * (SoldClaimPrompts). An answered claim leaves the count and the rows above,
+ * but not the page: `answered` lists those listings with who answered and
+ * when, so an agent's own answer can never make a claim simply disappear.
  */
 final class SoldClaimReport
 {
     public const MAX_PER_PAGE = 200;
 
     private const CONVERSATIONS = 5;
+
+    /** The most "Agent says still available" rows shown under the list. */
+    private const ANSWERED = 25;
 
     public function __construct(
         private readonly MetricEngine $engine,
@@ -109,6 +119,7 @@ final class SoldClaimReport
                 'inquiries_after' => $this->engine->value('claims.inquiries_after', $range, $now, $filters),
             ],
             'rows' => $rows,
+            'answered' => $this->answered($range, $tier, $filters, $base),
             'meta' => [
                 'total' => $total,
                 'page' => $page,
@@ -116,5 +127,60 @@ final class SoldClaimReport
                 'last_page' => max(1, (int) ceil($total / $perPage)),
             ],
         ];
+    }
+
+    /**
+     * Listings whose claim (said in the dates, this tier) the agent answered "Still available" about, and that have
+     * no claim still standing: newest answer first.
+     *
+     * @return array{total: int, rows: list<array<string, mixed>>}
+     */
+    private function answered(ReportRange $range, string $tier, array $filters, Builder $open): array
+    {
+        // The answer's columns come with a migration run by hand after the code is live: until then, no answers.
+        if (! SoldClaimPrompts::canDismiss()) {
+            return ['total' => 0, 'rows' => []];
+        }
+
+        $claims = $this->q->applyFilters($this->q->claims($range, $tier, answered: true), $filters)
+            ->leftJoin('users as sc_by', 'sc_by.id', '=', 'sc.dismissed_by')
+            ->orderByDesc('sc.dismissed_at')
+            ->orderByDesc('sc.id')
+            ->limit(500)
+            ->get(['sc.listing_id', 'sc.phrase', 'sc.snippet', 'sc.said_at', 'sc.dismissed_at', 'sc_by.name as answered_by'])
+            ->unique('listing_id');
+
+        if ($claims->isEmpty()) {
+            return ['total' => 0, 'rows' => []];
+        }
+
+        $ids = $claims->pluck('listing_id')->map(fn ($id) => (int) $id)->all();
+        // Said sold AGAIN after the answer: that listing is back in the rows above, not here.
+        $stillOpen = (clone $open)->whereIn('listings.id', $ids)->distinct()->pluck('listings.id')->map(fn ($id) => (int) $id)->all();
+        $claims = $claims->reject(fn ($c) => in_array((int) $c->listing_id, $stillOpen, true))->values();
+        $shown = $claims->take(self::ANSWERED);
+        $details = $this->q->listingDetails($shown->pluck('listing_id')->map(fn ($id) => (int) $id)->all());
+
+        $rows = [];
+        foreach ($shown as $c) {
+            $d = $details->get((int) $c->listing_id);
+            if ($d === null) {
+                continue;
+            }
+            $rows[] = [
+                'listing' => $this->rows->listingCell($d->id, $d->name, $d->slug, $d->code, $d->featured_photo),
+                'agent' => $this->rows->agentCell($d->agent_id, $d->agent_first_name, $d->agent_last_name, $d->agent_user_name, $d->agent_avatar, $d->agent_user_avatar),
+                'status' => $d->status,
+                'claim' => [
+                    'said_at' => Carbon::parse((string) $c->said_at, 'UTC')->setTimezone(ReportRange::TZ)->toIso8601String(),
+                    'phrase' => $c->phrase,
+                    'snippet' => $c->snippet,
+                ],
+                'answered_at' => Carbon::parse((string) $c->dismissed_at, 'UTC')->setTimezone(ReportRange::TZ)->toIso8601String(),
+                'answered_by' => $c->answered_by,
+            ];
+        }
+
+        return ['total' => $claims->count(), 'rows' => $rows];
     }
 }

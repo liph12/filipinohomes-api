@@ -33,6 +33,9 @@ class MessageResource extends JsonResource
             'status' => $this->status,
             // Sent by the Inquiry Filipinohomes Assistant — the chat UI labels it "Automated".
             'automated' => (bool) ($this->automated ?? false),
+            // "Contacted client" note (call, whatsapp, sms, email, in_person): shown as a centred note, not a bubble. Null
+            // on every normal message, and on a server whose database has not got the column yet.
+            'contact_method' => $this->contact_method ?? null,
             'reply_to' => $this->whenLoaded('replyTo', function () {
                 if (!$this->replyTo) return null;
                 return [

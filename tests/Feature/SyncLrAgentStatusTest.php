@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\Concerns\CreatesAuthTables;
+use Tests\Concerns\CreatesLrTeamColumns;
 use Tests\Concerns\FakesLrAgentStatus;
 use Tests\TestCase;
 
@@ -21,7 +22,7 @@ use Tests\TestCase;
  */
 class SyncLrAgentStatusTest extends TestCase
 {
-    use CreatesAuthTables, FakesLrAgentStatus;
+    use CreatesAuthTables, CreatesLrTeamColumns, FakesLrAgentStatus;
 
     protected function setUp(): void
     {
@@ -388,5 +389,62 @@ class SyncLrAgentStatusTest extends TestCase
         }
 
         Http::assertNothingSent();
+    }
+
+    // ── the team ───────────────────────────────────────────────────────────
+
+    public function test_it_records_the_team_lr_names_and_changes_nobodys_team(): void
+    {
+        $this->createLrTeamColumns();
+        $team = $this->fhTeam('LR Fantastic');
+        $leader = $this->agent('lead@example.test');
+        $member = $this->agent('member@example.test');
+        $this->lr([
+            'lead@example.test' => $this->lrHit('active', team: ['name' => 'LR Fantastic', 'id' => 42, 'leader' => true]),
+            'member@example.test' => $this->lrHit('active', team: ['name' => 'G-Force']),
+        ]);
+
+        $this->artisan('agents:sync-lr-status')->assertSuccessful();
+
+        $row = $this->row($leader);
+        $this->assertSame('LR Fantastic', $row->lr_team_name);
+        $this->assertSame(42, (int) $row->lr_team_id);
+        $this->assertSame(1, (int) $row->lr_is_leader);
+        $this->assertSame('G-Force', $this->row($member)->lr_team_name);
+        $this->assertSame(0, DB::table('team_agents')->count(), 'recording is not applying');
+        $this->assertSame($team, (int) DB::table('teams')->value('id'));
+    }
+
+    public function test_agents_lr_knows_but_whose_team_was_never_recorded_are_asked_again_now(): void
+    {
+        $this->createLrTeamColumns();
+        $recently = Carbon::now()->subHours(3);
+        // Found two hours ago, before the team columns existed: not due by the week rule, but the team is missing.
+        $this->agent('noteam@example.test', ['lr_employment_lookup' => 'found', 'lr_employment_status' => 'active', 'lr_employment_checked_at' => $recently]);
+        // Found recently WITH a team recorded: left alone until its week is up.
+        $this->agent('hasteam@example.test', ['lr_employment_lookup' => 'found', 'lr_employment_status' => 'active', 'lr_employment_checked_at' => $recently, 'lr_team_name' => 'LR Fantastic']);
+        // LR answered "no team" for them: '' is an answer, not a gap.
+        $this->agent('emptyteam@example.test', ['lr_employment_lookup' => 'found', 'lr_employment_status' => 'active', 'lr_employment_checked_at' => $recently, 'lr_team_name' => '']);
+        // An agent LR does not know has no team to record: not asked again early.
+        $this->agent('unknown@example.test', ['lr_employment_lookup' => 'not_found', 'lr_employment_checked_at' => $recently]);
+        $this->lr(['noteam@example.test' => $this->lrHit('active', team: ['name' => 'G-Force'])]);
+
+        $this->artisan('agents:sync-lr-status')->assertSuccessful();
+
+        $this->assertSame(['noteam@example.test'], $this->asked());
+        $this->assertSame('G-Force', DB::table('agents')->where('lr_employment_checked_at', '>=', now()->subMinute())->value('lr_team_name'));
+    }
+
+    public function test_before_the_migration_the_due_list_is_what_it_was_and_the_status_is_still_recorded(): void
+    {
+        // No team columns: the sync neither selects on them nor writes to them.
+        $this->agent('found@example.test', ['lr_employment_lookup' => 'found', 'lr_employment_status' => 'active', 'lr_employment_checked_at' => Carbon::now()->subHours(3)]);
+        $new = $this->agent('new@example.test');
+        $this->lr(['new@example.test' => $this->lrHit('terminated', team: ['name' => 'G-Force'])]);
+
+        $this->artisan('agents:sync-lr-status')->assertSuccessful();
+
+        $this->assertSame(['new@example.test'], $this->asked());
+        $this->assertSame('terminated', $this->row($new)->lr_employment_status);
     }
 }

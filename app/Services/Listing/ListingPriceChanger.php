@@ -54,12 +54,14 @@ class ListingPriceChanger
      * loading writes (an Authority to Sell that ran out is flipped and saved when a Property is read). The listing built
      * here is never read from the database and never saved: it only carries what the rule asks of it.
      *
-     * @param  object{id: mixed, category_id: mixed, price: mixed, lot_area: mixed, property_type_id: mixed}  $row
+     * `floor_area` is read when the row has it: the price per sqm is judged on it for everything but land.
+     *
+     * @param  object{id: mixed, category_id: mixed, price: mixed, lot_area: mixed, floor_area?: mixed, property_type_id: mixed}  $row
      */
     public function refusalFor(object $row, mixed $price): ?string
     {
         $subtype = (new PropertySubtype)->setRawAttributes(['property_type_id' => $row->property_type_id]);
-        $attribute = (new PropertyAttribute)->setRawAttributes(['lot_area' => $row->lot_area])->setRelation('subtype', $subtype);
+        $attribute = (new PropertyAttribute)->setRawAttributes(['lot_area' => $row->lot_area, 'floor_area' => $row->floor_area ?? null])->setRelation('subtype', $subtype);
         $property = (new Property)->setRelation('propertyAttribute', $attribute);
         $listing = (new Listing)->setRawAttributes(['id' => $row->id, 'category_id' => $row->category_id, 'price' => $row->price])->setRelation('property', $property);
 

@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class Message extends Model
 {
 
-    protected $fillable = ['conversation_id', 'user_id', 'reply_to_id', 'type', 'body', 'attachments', 'read_at', 'status', 'automated'];
+    protected $fillable = ['conversation_id', 'user_id', 'reply_to_id', 'type', 'body', 'attachments', 'read_at', 'status', 'automated', 'contact_method'];
 
     protected function casts(): array
     {

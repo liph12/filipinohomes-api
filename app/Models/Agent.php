@@ -66,6 +66,13 @@ class Agent extends Model implements Auditable
         'lr_employment_status',
         'lr_employment_checked_at',
         'lr_employment_changed_at',
+        // The team LR has the agent on, and whether an admin set their FH team
+        // by hand (LrTeamReconciler). Bookkeeping, like the four above.
+        'lr_team_id',
+        'lr_team_name',
+        'lr_is_leader',
+        'lr_team_changed_at',
+        'team_admin_set_at',
     ];
 
     protected $casts = [
@@ -77,6 +84,9 @@ class Agent extends Model implements Auditable
         'birthdate_checked_at' => 'datetime',
         'lr_employment_checked_at' => 'datetime',
         'lr_employment_changed_at' => 'datetime',
+        'lr_is_leader' => 'boolean',
+        'lr_team_changed_at' => 'datetime',
+        'team_admin_set_at' => 'datetime',
         'response_metrics_updated_at' => 'datetime',
         'within_1h_response_pct' => 'float',
         'unanswered_response_pct' => 'float',

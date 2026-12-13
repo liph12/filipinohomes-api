@@ -273,6 +273,21 @@ class InquiryAiReplyTest extends TestCase
         expect($this->automated($id))->toHaveCount(0);
     }
 
+    public function test_does_not_chase_once_the_agent_has_marked_the_inquiry_as_contacted(): void
+    {
+        // A "Contacted client" note is a message from our side, so the assistant treats it as an answer and stays quiet,
+        // even three hours on when it would give the office numbers.
+        (require base_path('database/migrations/2026_12_13_000004_add_contact_method_to_messages.php'))->up();
+        $this->enable();
+        $id = $this->inquiry(185);
+        DB::table('messages')->insert(['conversation_id' => $id, 'user_id' => $this->agent->id, 'body' => 'Reached out by phone.', 'contact_method' => 'call', 'created_at' => now(), 'updated_at' => now()]);
+
+        $out = $this->run_();
+
+        expect($out['escalations'])->toBe(0)
+            ->and($this->automated($id))->toHaveCount(0);
+    }
+
     public function test_each_message_is_sent_only_once(): void
     {
         $this->enable();

@@ -33,16 +33,35 @@ trait FakesLrAgentStatus
         });
     }
 
-    /** LR knows the agent and says `$status` (null = it has none). */
-    protected function lrHit(?string $status, int $remaining = 50): Closure
+    /**
+     * LR knows the agent and says `$status` (null = it has none).
+     *
+     * @param  array{name: string, id?: int, leader?: bool}|null  $team  the sales team LR has them on (null = the payload
+     *                                                                   has no team block at all)
+     */
+    protected function lrHit(?string $status, int $remaining = 50, ?array $team = null): Closure
     {
-        return fn (string $email) => $this->lrReply($email, $status, $remaining);
+        return fn (string $email) => $this->lrReply($email, $status, $remaining, $team);
     }
 
-    /** The response to a request for `$email` that LR knows — for a hand-written Http::fake closure. */
-    protected function lrReply(string $email, ?string $status, int $remaining = 50): PromiseInterface
+    /**
+     * The response to a request for `$email` that LR knows — for a hand-written Http::fake closure.
+     *
+     * @param  array{name: string, id?: int, leader?: bool}|null  $team
+     */
+    protected function lrReply(string $email, ?string $status, int $remaining = 50, ?array $team = null): PromiseInterface
     {
-        return Http::response(['id' => 1, 'email' => $email, 'status' => $status], 200, ['X-RateLimit-Remaining' => (string) $remaining]);
+        $payload = ['id' => 1, 'email' => $email, 'status' => $status];
+
+        if ($team !== null) {
+            // The shape of LR's login payload: team.isleader, and the team itself under team.sales_team.
+            $payload['team'] = [
+                'isleader' => ! empty($team['leader']) ? 1 : 0,
+                'sales_team' => ['teamname' => $team['name']] + (isset($team['id']) ? ['id' => $team['id']] : []),
+            ];
+        }
+
+        return Http::response($payload, 200, ['X-RateLimit-Remaining' => (string) $remaining]);
     }
 
     /** LR doesn't know the address: HTTP 403 "User not found.". */

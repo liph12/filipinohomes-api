@@ -32,6 +32,8 @@ class Property extends Model implements Auditable
         'status',
         'status_change_date',
         'status_remark',
+        // What it actually sold for, when the agent says (ListingStatusChanger). Hidden below.
+        'sold_price',
         'ats_expiration_date',
         'ats_attachments',
         'ats_remarks',
@@ -51,6 +53,12 @@ class Property extends Model implements Auditable
         'created_at',
         'photos_variants_generated_at',
     ];
+
+    /**
+     * A closing price is between the agent and the company. No resource lists it; this keeps it out too if a
+     * Property is ever serialized whole.
+     */
+    protected $hidden = ['sold_price'];
 
     protected $casts = [
         'photos'     => 'array',
@@ -179,6 +187,74 @@ class Property extends Model implements Auditable
                 }
             }
         });
+    }
+
+    /**
+     * A VALID Authority to Sell, the one definition: a file is on record
+     * (has_ats_files — the status alone says nothing, every property starts
+     * as "approve"), an admin approved it, and its expiry date has not come.
+     * The date itself already counts as expired, the same rule as the saving /
+     * retrieved hooks above and listings:review-expired-ats, so the date is
+     * checked here directly: the "expired" status flip is lazy and may not
+     * have been written yet.
+     */
+    public function scopeWithValidAts($query)
+    {
+        $today = \Illuminate\Support\Carbon::today()->toDateString();
+
+        return $query
+            ->where($query->qualifyColumn('has_ats_files'), 1)
+            ->where($query->qualifyColumn('ats_status'), 'approve')
+            ->where(fn ($q) => $q->whereNull($q->qualifyColumn('ats_expiration_date'))
+                ->orWhereDate($q->qualifyColumn('ats_expiration_date'), '>', $today));
+    }
+
+    /** The same rule as scopeWithValidAts(), for a property already loaded with those columns. */
+    public function hasValidAts(): bool
+    {
+        if (! (bool) $this->has_ats_files || $this->ats_status !== 'approve') {
+            return false;
+        }
+
+        return empty($this->ats_expiration_date)
+            || \Illuminate\Support\Carbon::parse($this->ats_expiration_date)->startOfDay()->gt(\Illuminate\Support\Carbon::today());
+    }
+
+    /** How far ahead the "Expiring soon" ATS filter looks (My Listings, All Listings). */
+    public const ATS_EXPIRING_DAYS = 30;
+
+    /**
+     * Whether the generated has_ats_files column is there. It has been for months, so this is a guard for the lists'
+     * two new ATS counts: a database that does not have it counts them as 0 instead of failing the whole page.
+     */
+    public static function hasAtsFilesColumn(): bool
+    {
+        // Remembered for this application instance (one request), not for the process: the answer must follow the
+        // database it is asked about.
+        $key = 'properties.has_ats_files';
+
+        if (! app()->bound($key)) {
+            app()->instance($key, \Illuminate\Support\Facades\Schema::hasColumn('properties', 'has_ats_files'));
+        }
+
+        return (bool) app($key);
+    }
+
+    /** A valid Authority to Sell that runs out within $days: the "Expiring in 30 days" filter. */
+    public function scopeAtsExpiringWithin($query, int $days = self::ATS_EXPIRING_DAYS)
+    {
+        $until = \Illuminate\Support\Carbon::today()->addDays($days)->toDateString();
+
+        return $query->withValidAts()
+            ->whereNotNull($query->qualifyColumn('ats_expiration_date'))
+            ->whereDate($query->qualifyColumn('ats_expiration_date'), '<=', $until);
+    }
+
+    /** No Authority to Sell file on record, whatever the status says: the "No ATS on file" filter. */
+    public function scopeWithoutAtsFile($query)
+    {
+        return $query->where(fn ($q) => $q->where($q->qualifyColumn('has_ats_files'), 0)
+            ->orWhereNull($q->qualifyColumn('has_ats_files')));
     }
 
     public function creator()

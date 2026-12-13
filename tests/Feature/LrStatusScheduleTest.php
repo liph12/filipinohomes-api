@@ -100,4 +100,23 @@ class LrStatusScheduleTest extends TestCase
             $this->assertSame($minutes, $event->expiresAt, $command);
         }
     }
+
+    public function test_the_team_report_is_scheduled_as_a_report_only_behind_the_same_flag(): void
+    {
+        $event = $this->event('agents:apply-lr-teams');
+        $command = (string) $event->command;
+
+        $this->assertStringNotContainsString('--force', $command);
+        $this->assertStringNotContainsString('--only', $command);
+        $this->assertSame('50 2 * * *', $event->expression);
+        $this->assertSame('Asia/Manila', (string) $event->timezone);
+        $this->assertTrue($event->withoutOverlapping);
+        $this->assertSame(30, $event->expiresAt);
+
+        config(['lr_status.enabled' => false]);
+        $this->assertFalse($event->filtersPass($this->app), 'it ran while disabled');
+
+        config(['lr_status.enabled' => true]);
+        $this->assertTrue($event->filtersPass($this->app));
+    }
 }

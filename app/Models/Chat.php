@@ -13,6 +13,10 @@ class Chat extends Model
     // user_info fallback) — read by the Inquiry Analytics origin views.
     protected $fillable = ['type', 'user_id', 'type_id', 'source', 'origin_country', 'origin_region', 'origin_city'];
 
+    // lead_* = where the inquiring client came from (App\Support\LeadChannel). Deliberately NOT fillable: they are
+    // written in a separate guarded step after the chat exists, so a host whose migration has not run never fails an inquiry.
+    protected $casts = ['lead_detail' => 'array'];
+
     public function user()
     {
         return $this->belongsTo(User::class);

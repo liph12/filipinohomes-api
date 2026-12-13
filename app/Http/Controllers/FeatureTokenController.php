@@ -5,7 +5,9 @@ namespace App\Http\Controllers;
 use App\Models\Agent;
 use App\Models\FeatureToken;
 use App\Models\Listing;
+use App\Services\Listing\ListingFeaturing;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class FeatureTokenController extends Controller
@@ -105,15 +107,25 @@ class FeatureTokenController extends Controller
             ->where('agent_id', $agent->id)
             ->firstOrFail();
 
-        $token->update([
-            'used_at'    => now(),
-            'listing_id' => $listing->id,
-        ]);
+        // No featuring without a valid Authority to Sell. Asked BEFORE the token is touched, so a refusal never
+        // spends it: the agent keeps the token for when the ATS is approved.
+        $refusal = ListingFeaturing::refusal($listing);
+        if ($refusal !== null) {
+            return response()->json(['message' => $refusal], 422);
+        }
 
-        $listing->update([
-            'is_featured'    => true,
-            'featured_until' => $token->expires_at,
-        ]);
+        // Together or not at all: a token marked used with the listing left unfeatured would be a token lost.
+        DB::transaction(function () use ($token, $listing) {
+            $token->update([
+                'used_at'    => now(),
+                'listing_id' => $listing->id,
+            ]);
+
+            $listing->update([
+                'is_featured'    => true,
+                'featured_until' => $token->expires_at,
+            ]);
+        });
 
         return response()->json([
             'message'       => 'Listing featured successfully.',

@@ -206,7 +206,7 @@ class ClientInsightsService
      *   - no_reply      : it reached the agent and nobody but the client has written
      *   - pending       : waiting for review (listing inquiries), the agent hasn't received it yet
      *   - other         : closed / rejected before a reply
-     * Replies by phone / WhatsApp happen outside the chat and can't be seen here.
+     * Replies by phone / WhatsApp happen outside the chat: they show here only as a "Contacted client" note the agent left.
      */
     private function replies($inquiries): array
     {

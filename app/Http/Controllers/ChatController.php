@@ -580,6 +580,9 @@ class ChatController extends Controller
                 }
             }
 
+            // An older chat that never had a channel gets one now; one that has keeps the first (a re-inquiry is the same lead).
+            \App\Support\LeadChannel::stamp($existing, $request->input('lead'), $user->id);
+
             return new ChatResource($existing);
         }
 
@@ -770,6 +773,10 @@ class ChatController extends Controller
                 'remaining' => 0,
             ], 429);
         }
+
+        // Where the client came from, saved in a step of its own AFTER the chat exists: a host whose migration has not run, a
+        // malformed `lead` and any database error all end inside stamp() and can never fail the inquiry itself.
+        \App\Support\LeadChannel::stamp($chat, $request->input('lead'), $user->id);
 
         $chat->load(['user', 'listing', 'activeConversation.latestMessage.user', 'activeConversation.users', 'activeConversation.agentUser']);
 
@@ -1571,7 +1578,20 @@ class ChatController extends Controller
                 DB::raw("SUM(CASE WHEN c.status = 'accepted' THEN 1 ELSE 0 END) as s_accepted"),
                 DB::raw("SUM(CASE WHEN c.status = 'rejected' THEN 1 ELSE 0 END) as s_rejected"),
                 DB::raw("SUM(CASE WHEN c.status = 'closed'   THEN 1 ELSE 0 END) as s_closed"),
-                DB::raw("SUM(CASE WHEN {$agentRepliedExists} THEN 1 ELSE 0 END) as agent_replied")
+                DB::raw("SUM(CASE WHEN {$agentRepliedExists} THEN 1 ELSE 0 END) as agent_replied"),
+                // "Contacted outside chat only": the agent left a "Contacted client" note and never wrote a reply here. It
+                // counts as a reply above; this column lets an admin see who leans on it. 0 until the database has the column.
+                DB::raw(\App\Support\ContactNote::columnExists()
+                    ? "SUM(CASE WHEN EXISTS (
+                            SELECT 1 FROM messages mc
+                            WHERE mc.conversation_id = c.id AND mc.user_id = c.agent_user_id
+                              AND mc.contact_method IS NOT NULL AND mc.status NOT IN ('deleted', 'unsent')
+                        ) AND NOT EXISTS (
+                            SELECT 1 FROM messages mr
+                            WHERE mr.conversation_id = c.id AND mr.user_id = c.agent_user_id
+                              AND mr.contact_method IS NULL AND mr.status NOT IN ('deleted', 'unsent')
+                        ) THEN 1 ELSE 0 END) as contacted_only"
+                    : '0 as contacted_only')
             )
             ->get();
 
@@ -1611,6 +1631,7 @@ class ChatController extends Controller
                 'team_name' => $info?->team_name,
                 'total' => $total,
                 'agent_replied' => $replied,
+                'contacted_only' => (int) ($row->contacted_only ?? 0),
                 'not_replied' => max(0, $total - $replied),
                 'by_status' => [
                     'pending' => (int) $row->s_pending,

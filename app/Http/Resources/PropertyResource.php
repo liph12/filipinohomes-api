@@ -31,6 +31,9 @@ class PropertyResource extends JsonResource
             'ats_remarks'            => $this->ats_remarks,
             'agent_ats_remarks'      => $this->agent_ats_remarks,
             'ats_status'            => $this->ats_status,
+            // A file on record, approved, and not past its expiry date (Property::hasValidAts):
+            // what featuring a listing needs. The status alone is not enough — it starts as "approve".
+            'ats_valid'             => $this->resource->hasValidAts(),
             'reviewed_by'           => $this->reviewed_by,
             'address'               => $this->address,
             'photos'                => $this->photos,       

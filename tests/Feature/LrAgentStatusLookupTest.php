@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Services\LeuterioreRealty\LrApiService;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -26,11 +27,12 @@ use Tests\TestCase;
 class LrAgentStatusLookupTest extends TestCase
 {
     private const URL = 'https://api.leuteriorealty.com/lr/v1/public/api/agent/*';
+
     private const EMAIL = 'agent@example.test';
 
     private function lookup(string $email = self::EMAIL): array
     {
-        return (new LrApiService())->lookupAgentStatus($email);
+        return (new LrApiService)->lookupAgentStatus($email);
     }
 
     /** A payload as LR returns it for a hit: the agent's own id and email, plus `status`. */
@@ -191,6 +193,78 @@ class LrAgentStatusLookupTest extends TestCase
         // new method is tri-state.
         Http::fake([self::URL => Http::response(['message' => 'User not found.', 'success' => false], 403)]);
 
-        $this->assertNull((new LrApiService())->fetchAgentByEmail('agent@example.test'));
+        $this->assertNull((new LrApiService)->fetchAgentByEmail('agent@example.test'));
+    }
+
+    // ── the team block ──────────────────────────────────────────────────────
+
+    public function test_a_hit_carries_the_sales_team_and_whether_the_agent_leads_it(): void
+    {
+        Http::fake([self::URL => Http::response($this->payload('active', ['team' => ['isleader' => 1, 'sales_team' => ['id' => 42, 'teamname' => ' LR   Fantastic ']]]), 200)]);
+
+        $this->assertSame(['id' => 42, 'name' => 'LR Fantastic', 'is_leader' => true], $this->lookup()['team']);
+    }
+
+    public function test_the_team_name_is_one_line_with_single_spaces(): void
+    {
+        Http::fake([self::URL => Http::response($this->payload('active', ['team' => ['isleader' => 0, 'sales_team' => ['teamname' => "LR Champ\n"]]]), 200)]);
+
+        $team = $this->lookup()['team'];
+
+        $this->assertSame('LR Champ', $team['name']);
+        $this->assertNull($team['id'], 'no id from LR is null, not 0');
+        $this->assertFalse($team['is_leader']);
+    }
+
+    public function test_a_leader_flag_comes_in_more_than_one_shape(): void
+    {
+        foreach ([1, '1', true] as $flag) {
+            Http::fake([self::URL => Http::response($this->payload('active', ['team' => ['isleader' => $flag, 'sales_team' => ['teamname' => 'A']]]), 200)]);
+            $this->assertTrue($this->lookup()['team']['is_leader'], var_export($flag, true));
+            Http::swap(new Factory);
+        }
+    }
+
+    public function test_anything_missing_from_the_team_block_means_no_team_never_an_error(): void
+    {
+        $noTeam = ['id' => null, 'name' => '', 'is_leader' => false];
+
+        $cases = [
+            'no team key' => [],
+            'null team' => ['team' => null],
+            'a string' => ['team' => 'LR Fantastic'],
+            'no sales_team' => ['team' => ['isleader' => 1]],
+            'null sales_team' => ['team' => ['isleader' => 1, 'sales_team' => null]],
+            'an empty name' => ['team' => ['isleader' => 1, 'sales_team' => ['teamname' => '  ']]],
+            'a name that is not text' => ['team' => ['isleader' => 1, 'sales_team' => ['teamname' => ['x']]]],
+        ];
+
+        foreach ($cases as $label => $extra) {
+            Http::swap(new Factory);
+            Http::fake([self::URL => Http::response($this->payload('active', $extra), 200)]);
+
+            $result = $this->lookup();
+
+            $this->assertSame('found', $result['result'], $label);
+            // An agent with no team cannot lead it, whatever the flag says.
+            $this->assertSame($noTeam, $result['team'], $label);
+        }
+    }
+
+    public function test_an_oversized_team_name_is_cut_to_the_column_width(): void
+    {
+        Http::fake([self::URL => Http::response($this->payload('active', ['team' => ['isleader' => 0, 'sales_team' => ['teamname' => str_repeat('Team ', 80)]]]), 200)]);
+
+        $this->assertLessThanOrEqual(191, mb_strlen($this->lookup()['team']['name']));
+    }
+
+    public function test_a_miss_or_an_error_has_no_team(): void
+    {
+        Http::fake([self::URL => Http::response(['message' => 'User not found.', 'success' => false], 403)]);
+        $this->assertNull($this->lookup()['team']);
+
+        Http::swap(new Factory);
+        Http::fake([self::URL => Http::response('', 500)]);
+        $this->assertNull($this->lookup()['team']);
     }
 }

@@ -184,7 +184,7 @@ final class AgentInbox
         $whose = $scope->team ? 'the people you lead' : 'you';
 
         return match ($view) {
-            'needs_reply' => "Approved listing inquiries sent to {$whose} that nobody on our side has answered: no message in the thread from the agent, a team leader or an admin (the assistant's automatic messages do not count, and neither do calls, texts or WhatsApp, which cannot be seen, so the client may have been reached outside the chat). It is the Unanswered Inquiries page's rule, for {$whose}.",
+            'needs_reply' => "Approved listing inquiries sent to {$whose} that nobody on our side has answered: no message in the thread from the agent, a team leader or an admin (the assistant's automatic messages do not count, and neither do calls, texts or WhatsApp unless the agent marked the inquiry as contacted, so the client may have been reached outside the chat). It is the Unanswered Inquiries page's rule, for {$whose}.",
             'unread' => 'Inquiries with something you have not opened: messages written by somebody else after the last time you opened the thread, or in a thread you never opened. It is what the website\'s unread badge counts for you'.($scope->team ? ' (your own, not the members\')' : '').'. Looking at it here does not change it.',
             default => "Every listing inquiry in the inbox of {$whose}: ".($scope->team ? 'waiting to be accepted, accepted, and closed' : 'accepted, and closed').', one row for each client\'s inquiry on a listing, leaving out the ones deleted from your own inbox.',
         };

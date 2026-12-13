@@ -170,6 +170,12 @@ class MessageController extends Controller
         $this->authorize('update', $message);
 
         $isAdmin = Auth::user()->role?->name === 'admin';
+
+        // A "Contacted client" note is a fixed sentence that counts as a reply: whoever left it cannot rewrite it.
+        if ($message->contact_method && !$isAdmin) {
+            abort(403, 'A contact note cannot be edited.');
+        }
+
         if (!$isAdmin && $message->created_at->addMinutes(15)->isPast()) {
             abort(403, 'Messages can only be edited within 15 minutes of sending.');
         }
@@ -191,6 +197,12 @@ class MessageController extends Controller
     public function destroy(Message $message)
     {
         $this->authorize('delete', $message);
+
+        // The same note cannot be unsent: it would be pressed, unsent, and still counted as a reply (a reply is counted
+        // whatever its status) with nothing left for the client to see. An admin can still remove one, as any message.
+        if ($message->contact_method && Auth::user()->role?->name !== 'admin') {
+            abort(403, 'A contact note cannot be unsent.');
+        }
 
         $isOwner = $message->user_id === Auth::id();
         $status = $isOwner ? 'unsent' : 'deleted';

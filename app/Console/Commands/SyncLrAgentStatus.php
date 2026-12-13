@@ -6,6 +6,7 @@ use App\Console\Commands\Concerns\PacesLrCalls;
 use App\Models\Agent;
 use App\Services\LeuterioreRealty\LrApiService;
 use App\Services\LeuterioreRealty\LrEmploymentRecorder;
+use App\Support\LrTeamSchema;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +21,10 @@ use Illuminate\Support\Facades\Log;
  * writes that into agents.lr_employment_*. It NEVER changes agents.status —
  * that is agents:apply-lr-status, behind a review — so it is safe to leave
  * running while nobody has decided what to do with the answers.
+ *
+ * The same payload names the agent's sales team and whether they lead it; that
+ * is written into agents.lr_team_* by the same recorder. It changes nobody's
+ * team either (agents:apply-lr-teams compares and reports).
  *
  * ─── Shape of the run ───────────────────────────────────────────────────────
  * One call per agent; no bulk endpoint. A hit takes 2–12 s and a miss ~0.3 s,
@@ -202,6 +207,7 @@ class SyncLrAgentStatus extends Command
     private function due(int $limit)
     {
         $cutoff = fn (string $kind) => now()->subDays((int) config("lr_status.recheck_days.{$kind}"));
+        $teamColumns = LrTeamSchema::ready();
 
         return Agent::query() // SoftDeletes: removed agents are excluded
             ->join('users', 'users.id', '=', 'agents.user_id')
@@ -219,7 +225,7 @@ class SyncLrAgentStatus extends Command
                             ->whereRaw('LOWER(other.lr_email) = LOWER(users.email)');
                     });
             })
-            ->where(function ($q) use ($cutoff) {
+            ->where(function ($q) use ($cutoff, $teamColumns) {
                 $q->whereNull('agents.lr_employment_checked_at')
                     // Agents FH has already switched off: the sync can't demote them.
                     ->orWhere(fn ($q) => $q->where('agents.status', '!=', 'active')
@@ -230,6 +236,15 @@ class SyncLrAgentStatus extends Command
                                 ->where('agents.lr_employment_checked_at', '<', $cutoff($kind)));
                         }
                     }));
+
+                // Agents LR knows whose TEAM was never written down (the columns are newer than their last lookup): asked
+                // again now rather than when their week is up, so the first team report is not a week away. They keep
+                // their place in the order below, behind anyone never asked at all.
+                if ($teamColumns) {
+                    $q->orWhere(fn ($q) => $q->where('agents.status', 'active')
+                        ->where('agents.lr_employment_lookup', LrApiService::LOOKUP_FOUND)
+                        ->whereNull('agents.lr_team_name'));
+                }
             })
             ->orderByRaw('CASE WHEN agents.lr_employment_checked_at IS NULL THEN 0 ELSE 1 END')
             ->orderByRaw("CASE WHEN agents.status = 'active' THEN 0 ELSE 1 END")

@@ -180,7 +180,7 @@ final class ExecutiveReportService
             ['key' => 'occupation', 'title' => 'Client occupation', 'text' => 'Only buyer briefs (since Nov 4, 2026) ask for a client\'s occupation, so it is not reported yet.'],
             ['key' => 'prices', 'title' => 'Prices', 'text' => 'All prices are asking prices; FH records no closing price. ₱/sqm uses the floor area (the lot area for land) and skips listings under 10 sqm or with an unbelievable price.'],
             ['key' => 'places', 'title' => 'Places', 'text' => 'A listing is placed by its project\'s location first, then its barangay — the Listings Heatmap\'s rule, so town figures match the map. Inquiry Analytics places inquiries by map pin, so its regional split can differ slightly.'],
-            ['key' => 'replies', 'title' => 'Replies', 'text' => 'Only replies in the FH chat are seen. Calls, texts and messenger apps are not, so "never answered" can include clients the agent reached another way.'],
+            ['key' => 'replies', 'title' => 'Replies', 'text' => 'Only replies in the FH chat are seen, and calls, texts and messenger contacts the agent marked as contacted. Other contacts are not, so "never answered" can include clients the agent reached another way.'],
             ['key' => 'logins', 'title' => 'Sign-ins', 'text' => 'Agents who stay signed in are not logged again, so sign-in counts undercount. "Active" also counts messages, listings and edits.'],
             ['key' => 'teams', 'title' => 'Teams', 'text' => 'Each agent counts for one team: their current team (the lowest-numbered one when they are in several). Past activity follows the agent to their team today.'],
             ['key' => 'claims', 'title' => 'Said sold, still listed', 'text' => $scan['scanned_at'] === null

@@ -3,16 +3,22 @@
 namespace App\Http\Controllers;
 
 use App\Http\Resources\ConversationResource;
+use App\Http\Resources\MessageResource;
+use App\Models\BlockedUser;
 use App\Models\Chat;
 use App\Models\Conversation;
+use App\Models\Message;
 use App\Services\Inquiry\InquiryModerationService;
 use App\Services\ReviewEligibilityService;
 use App\Services\TeamLeadershipService;
+use App\Support\ContactNote;
 use App\Support\Impersonation;
 use App\Support\RolePreview;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
 use Throwable;
 
 class ConversationController extends Controller
@@ -217,6 +223,100 @@ class ConversationController extends Controller
         $conversation->load(['latestMessage.user', 'users', 'closedBy']);
 
         return new ConversationResource($conversation);
+    }
+
+    /**
+     * "Contacted client": the agent (or a team leader or admin) says they reached the client another way. It is saved as a normal
+     * message from our side with a fixed sentence, so the unanswered and stale lists, the assistant's chasing and the agent's
+     * response time all count it as a reply, and the client sees it in their chat.
+     *
+     * POST /conversations/{conversation}/contacted  {method: call|whatsapp|sms|email|in_person}
+     * 201 the message; 403 not allowed or the client; 422 not an accepted inquiry; 429 too many; 503 database not updated yet.
+     */
+    public function contacted(Request $request, Conversation $conversation)
+    {
+        $validated = $request->validate([
+            'method' => ['required', 'string', Rule::in(ContactNote::methods())],
+        ]);
+
+        // Same rule as reading or sending in the thread: someone in it, the assigned agent, their team leader, or an admin.
+        $this->authorize('view', $conversation);
+
+        $conversation->loadMissing('chat');
+        $chat = $conversation->chat;
+        $user = Auth::user();
+
+        // The person who made the inquiry cannot report that "we" contacted them.
+        if (! $chat || (int) $chat->user_id === (int) $user->id) {
+            abort(403, 'Only the agent handling this inquiry can mark it as contacted.');
+        }
+
+        if (! in_array($chat->type, ['listing', 'agent'], true)) {
+            abort(422, 'This conversation is not an inquiry.');
+        }
+
+        if ($conversation->status !== 'accepted') {
+            return response()->json(['message' => 'Only an accepted inquiry can be marked as contacted.'], 422);
+        }
+
+        // A person blocked from this agent is refused as in MessageController::store (listing chats name the agent on the
+        // conversation; "Message me" chats have none and the agent is the chat's target).
+        $agentUserId = (int) ($conversation->agent_user_id ?? 0);
+        if (! $agentUserId && $chat->type === 'agent') {
+            $agentUserId = (int) $chat->type_id;
+        }
+        if ($agentUserId && BlockedUser::isBlocking((int) $user->id, $agentUserId)) {
+            abort(403, 'You have been blocked from this conversation.');
+        }
+
+        if (! ContactNote::columnExists()) {
+            return response()->json(['message' => 'This is not available yet. It needs a database update first.'], 503);
+        }
+
+        // The limits are counted from the notes themselves: a cache counter is per server and leaked on production.
+        $now = Carbon::now();
+        $recent = Message::query()->whereNotNull('contact_method');
+
+        if ((clone $recent)->where('conversation_id', $conversation->id)
+            ->where('created_at', '>', $now->copy()->subMinutes(ContactNote::CONVERSATION_COOLDOWN_MINUTES))->exists()) {
+            return response()->json(['message' => 'This inquiry was just marked as contacted. Please wait a few minutes before marking it again.'], 429);
+        }
+
+        if ((clone $recent)->where('user_id', $user->id)
+            ->where('created_at', '>', $now->copy()->subHour())->count() >= ContactNote::PER_PERSON_PER_HOUR) {
+            return response()->json(['message' => 'You have marked many inquiries as contacted in the last hour. Please try again later.'], 429);
+        }
+
+        $message = Message::create([
+            'conversation_id' => $conversation->id,
+            'user_id' => $user->id,
+            'body' => ContactNote::bodyFor($validated['method']),
+            'type' => 'text',
+            'contact_method' => $validated['method'],
+        ]);
+
+        // Same housekeeping as a normal send (MessageController::store) ...
+        $chat->touch();
+
+        $conversation->users()->syncWithoutDetaching([
+            $user->id => ['last_read_at' => $now],
+        ]);
+
+        $conversation->users()
+            ->newPivotStatement()
+            ->where('conversation_id', $conversation->id)
+            ->where('user_id', '!=', $user->id)
+            ->whereNotNull('archived_at')
+            ->whereNull('removed_at')
+            ->whereNull('purged_at')
+            ->update(['archived_at' => null]);
+
+        // ... but no e-mail and no push: the agent already spoke to the client, and a "new message" ping for a canned line would
+        // only be noise. The client sees the note when they open their chat.
+
+        $message->load(['user', 'replyTo.user', 'reactions.user']);
+
+        return (new MessageResource($message))->response()->setStatusCode(201);
     }
 
     public function reopen(Conversation $conversation)

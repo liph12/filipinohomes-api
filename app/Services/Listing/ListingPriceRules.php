@@ -3,6 +3,7 @@
 namespace App\Services\Listing;
 
 use App\Models\Category;
+use App\Services\Reports\Executive\PricePerSqm;
 
 /**
  * Which listings have a believable asking price, in one place for every admin
@@ -56,6 +57,55 @@ final class ListingPriceRules
     public const REASON_TOO_LOW = 'too_low';
 
     public const REASON_TOO_HIGH = 'too_high';
+
+    // ── The check at entry ──────────────────────────────────────────────────────────────────────────────────────
+    //
+    // classify() above decides whether a price can be SHOWN, with one band for every kind of property: ₱5B has to
+    // leave room for the dearest commercial lot, so a condo typed with three extra zeros (₱4.5B) sits inside it.
+    // entryVerdict() below is the question asked while the agent is still typing: is this a likely typo for THIS
+    // type of property? It never changes what classify() or believableSql() answer.
+
+    public const VERDICT_OK = 'ok';
+
+    /** Possible but out of the ordinary: the agent is asked "is this right?" and may confirm it. */
+    public const VERDICT_UNUSUAL = 'unusual';
+
+    /** Cannot be an asking price: the agent has to change it. */
+    public const VERDICT_IMPOSSIBLE = 'impossible';
+
+    public const REASON_ABOVE_TYPE_CEILING = 'above_type_ceiling';
+
+    public const REASON_PER_SQM_HIGH = 'price_per_sqm_high';
+
+    public const REASON_PER_SQM_LOW = 'price_per_sqm_low';
+
+    /**
+     * What is out of the ordinary for each type of property, keyed by the type's name in lower case. A type that is
+     * not here is held to classify() alone.
+     *
+     *   sale_max       a sale (or foreclosed, or an Assume cash-out) above this is unusual
+     *   sale_sqm       [least, most] pesos per sqm of a sale; null = no limit on that side
+     *   rent_max       a month's rent above this is unusual
+     *   rent_sqm_max   pesos per sqm a month above this is unusual
+     *
+     * Set from the public, believable listings of December 2026 (about 12,300 of them), with room above the dearest
+     * real one of each type:
+     *   Condominium  2,377 for sale: 99.9% under ₱159M, the dearest real one ₱181M (337 sqm); the ₱750M one is a
+     *                22 sqm studio.
+     *   House        4,422 for sale: 99.9% under ₱410M; every one above ₱500M reads as a typo (₱967M for 47 sqm).
+     *   Land         2,903 for sale: the dearest, ₱991M, is real (27,521 sqm). No least per sqm: farm land goes
+     *                for a few pesos a sqm.
+     *   Commercial   341 for sale: the dearest, ₱924M, is a real warehouse.
+     * Together they would have questioned at most 71 of those listings (0.6%).
+     *
+     * @var array<string, array{sale_max: int, sale_sqm: array{0: int|null, 1: int}, rent_max: int, rent_sqm_max: int}>
+     */
+    public const ENTRY_LIMITS = [
+        'condominium' => ['sale_max' => 300_000_000, 'sale_sqm' => [10_000, 1_000_000], 'rent_max' => 1_000_000, 'rent_sqm_max' => 5_000],
+        'house' => ['sale_max' => 500_000_000, 'sale_sqm' => [3_000, 1_000_000], 'rent_max' => 1_000_000, 'rent_sqm_max' => 5_000],
+        'land' => ['sale_max' => 1_000_000_000, 'sale_sqm' => [null, 1_000_000], 'rent_max' => 3_000_000, 'rent_sqm_max' => 2_000],
+        'commercial' => ['sale_max' => 1_000_000_000, 'sale_sqm' => [1_000, 1_500_000], 'rent_max' => 5_000_000, 'rent_sqm_max' => 10_000],
+    ];
 
     /** @var array{rent: list<int>, assume: list<int>}|null */
     private static ?array $kindIds = null;
@@ -177,6 +227,122 @@ final class ListingPriceRules
         }
 
         return $suspect(self::REASON_TOO_LOW, null, $p >= self::SALE_HARD_FLOOR);
+    }
+
+    /**
+     * Is this price a likely typo for this type of property? Asked where a price is entered (the listing form, the
+     * edits, what Claude prepares), before it is saved.
+     *
+     * It starts from classify(): what cannot be shown and cannot be confirmed is impossible, what the agent may
+     * confirm is unusual. On top of that, for the four types in ENTRY_LIMITS:
+     *   - a house or a condo for sale above the ₱5B ceiling is impossible (nothing that size is a home);
+     *   - a price above the type's own ceiling is unusual (a ₱4.5B condo, a ₱2M-a-month house);
+     *   - a price per sqm far outside what the type lists for is unusual. The area can be the typo as easily as the
+     *     price (a beach house entered with 1.3 sqm), so this only ever asks, never refuses, and is not asked at all
+     *     below PricePerSqm::MIN_AREA_SQM. Land is priced on its lot, everything else on its floor area.
+     * An Assume listing's price is only the cash-out: it is held to the type's sale ceiling and to nothing per sqm.
+     *
+     * A suggested figure is given only where classify() has one (25 for ₱25,000). For a price that is too high there
+     * is none: which zero to drop is a guess.
+     *
+     * Pure, like classify().
+     *
+     * @return array{verdict: 'ok'|'unusual'|'impossible', reason: string|null, message: string|null, suggested_price: float|null}
+     */
+    public static function entryVerdict(
+        mixed $price,
+        ?string $categoryName,
+        ?string $typeName = null,
+        mixed $floorArea = null,
+        mixed $lotArea = null,
+    ): array {
+        $p = is_numeric($price) ? (float) $price : 0.0;
+        $kind = self::kindOf($categoryName);
+        $type = strtolower(trim((string) $typeName));
+        $answer = fn (string $verdict, ?string $reason = null, ?float $suggested = null, ?float $perSqm = null, ?float $area = null): array => [
+            'verdict' => $verdict,
+            'reason' => $reason,
+            'message' => $reason === null ? null : self::entryMessage($verdict, $reason, $p, $kind, $type, $suggested, $perSqm, $area),
+            'suggested_price' => $suggested,
+        ];
+
+        $shown = self::classify($p, $categoryName, $typeName, $lotArea);
+
+        if ($shown['status'] !== 'ok') {
+            $aHomeAboveTheCeiling = $kind === 'sale' && $shown['reason'] === self::REASON_TOO_HIGH && in_array($type, ['house', 'condominium'], true);
+
+            return $answer(
+                $shown['confirmable'] && ! $aHomeAboveTheCeiling ? self::VERDICT_UNUSUAL : self::VERDICT_IMPOSSIBLE,
+                $shown['reason'],
+                $shown['suggested'],
+            );
+        }
+
+        $limits = self::ENTRY_LIMITS[$type] ?? null;
+        if ($limits === null) {
+            return $answer(self::VERDICT_OK);
+        }
+
+        if ($p > ($kind === 'rent' ? $limits['rent_max'] : $limits['sale_max'])) {
+            return $answer(self::VERDICT_UNUSUAL, self::REASON_ABOVE_TYPE_CEILING);
+        }
+        if ($kind === 'assume') {
+            return $answer(self::VERDICT_OK);
+        }
+
+        $area = PricePerSqm::area($type, is_numeric($floorArea) ? $floorArea : 0, is_numeric($lotArea) ? $lotArea : 0);
+        if ($area < PricePerSqm::MIN_AREA_SQM) {
+            return $answer(self::VERDICT_OK);
+        }
+
+        $perSqm = $p / $area;
+        [$least, $most] = $kind === 'rent' ? [null, $limits['rent_sqm_max']] : $limits['sale_sqm'];
+
+        if ($perSqm > $most) {
+            return $answer(self::VERDICT_UNUSUAL, self::REASON_PER_SQM_HIGH, null, $perSqm, $area);
+        }
+        if ($least !== null && $perSqm < $least) {
+            return $answer(self::VERDICT_UNUSUAL, self::REASON_PER_SQM_LOW, null, $perSqm, $area);
+        }
+
+        return $answer(self::VERDICT_OK);
+    }
+
+    /** The sentence an agent reads for an entry verdict: what looks wrong, in their own figures. */
+    private static function entryMessage(string $verdict, string $reason, float $price, string $kind, string $type, ?float $suggested, ?float $perSqm, ?float $area): string
+    {
+        $peso = fn (float $n): string => '₱'.number_format($n);
+        $amount = $peso($price).($kind === 'rent' ? ' a month' : '');
+        $thing = match ($type) {
+            'condominium' => 'a condominium',
+            'house' => 'a house',
+            'land' => 'land',
+            'commercial' => 'a commercial property',
+            default => $kind === 'rent' ? 'a rental' : 'a listing',
+        };
+        $measured = $type === 'land' ? 'lot area' : 'floor area';
+
+        return match ($reason) {
+            self::REASON_THOUSANDS => sprintf('%s a month looks like %s. Enter the full monthly rent (for example %d).', $peso($price), $peso((float) $suggested), (int) $suggested),
+            self::REASON_MILLIONS => sprintf('%s looks like %s. Enter the full price (for example %d).', $peso($price), $peso((float) $suggested), (int) $suggested),
+            self::REASON_PER_SQM => sprintf('This looks like a price per sqm. Enter the total price of the lot (about %s).', $peso((float) $suggested)),
+            self::REASON_NO_PRICE => 'Please enter a price.',
+            self::REASON_ABOVE_TYPE_CEILING => sprintf('%s is unusually high for %s. Check the number of zeros.', $amount, $thing),
+            self::REASON_PER_SQM_HIGH => sprintf('%s for %s sqm is %s per sqm, far more than %s usually lists for. Check the price and the %s.', $amount, self::plainNumber((float) $area), $peso((float) $perSqm), $thing, $measured),
+            self::REASON_PER_SQM_LOW => sprintf('%s for %s sqm is %s per sqm, far less than %s usually lists for. Check the price and the %s.', $amount, self::plainNumber((float) $area), $peso((float) $perSqm), $thing, $measured),
+            self::REASON_TOO_HIGH => $verdict === self::VERDICT_IMPOSSIBLE
+                ? sprintf('%s cannot be right for %s. Check the number of zeros.', $amount, $thing)
+                : sprintf('%s is unusually high for %s. Check the number of zeros.', $amount, $thing),
+            default => $verdict === self::VERDICT_IMPOSSIBLE
+                ? 'A price this low cannot be right. Enter the full price.'
+                : sprintf('%s is unusually low for %s. Check that no digits are missing.', $amount, $thing),
+        };
+    }
+
+    /** 50 for 50.0, 27,521 for 27521, 82.5 for 82.5. */
+    private static function plainNumber(float $n): string
+    {
+        return rtrim(rtrim(number_format($n, 2), '0'), '.');
     }
 
     /** The ids of the rent and assume categories, by name (so a renamed or added category needs no code change). */

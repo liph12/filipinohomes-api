@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Inquiry\InquiryChannelService;
 use App\Services\Inquiry\InquiryHeatmapService;
 use App\Services\Inquiry\InquiryListingsService;
 use App\Services\Inquiry\InquiryLocationService;
@@ -68,6 +69,16 @@ class InquiryAnalyticsController extends Controller
 
         return response()->json(
             (new InquiryOriginService())->configure($filters)->origins()
+        );
+    }
+
+    /** "Which channel brought them" — group by where the client came from (Google, Facebook, ChatGPT, direct…). */
+    public function channels(Request $request): JsonResponse
+    {
+        $filters = $this->validateFilters($request);
+
+        return response()->json(
+            (new InquiryChannelService())->configure($filters)->channels()
         );
     }
 
@@ -175,6 +186,8 @@ class InquiryAnalyticsController extends Controller
             'sort_by'  => 'nullable|in:date,price,client,listing',
             'sort_dir' => 'nullable|in:asc,desc',
             'search'   => 'nullable|string|max:120',
+            // One channel key (google, facebook, chatgpt…), or "unknown" for inquiries whose channel was not recorded.
+            'lead_channel' => ['nullable', 'string', 'max:32', 'regex:/^[a-z0-9-]+$/'],
         ]);
 
         return response()->json(

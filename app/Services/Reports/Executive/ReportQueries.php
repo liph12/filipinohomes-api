@@ -3,6 +3,7 @@
 namespace App\Services\Reports\Executive;
 
 use App\Services\Listing\ListingInsightsService;
+use App\Services\Listing\SoldClaimPrompts;
 use App\Support\LeftCompany;
 use App\Support\OfficeRegionMap;
 use Illuminate\Database\Query\Builder;
@@ -305,10 +306,16 @@ class ReportQueries extends ListingInsightsService
      * message must still be live (an unsent or deleted message withdraws it)
      * and its chat must still exist. One listing can carry several claims;
      * count DISTINCT listings.id.
+     *
+     * A claim the agent answered "Still available" about (SoldClaimPrompts::dismiss)
+     * is no longer "said sold, still listed" and is left out; a LATER reply
+     * that says sold again is a new claim and counts. $answered = true reads
+     * exactly the answered ones instead, for the list that shows what the
+     * agent said about them.
      */
-    public function claims(ReportRange $range, string $tier = 'strong'): Builder
+    public function claims(ReportRange $range, string $tier = 'strong', bool $answered = false): Builder
     {
-        return $this->listingBase()
+        return $this->claimAnswer($this->listingBase()
             ->join('listing_sold_claims as sc', 'sc.listing_id', '=', 'listings.id')
             ->join('messages as scm', function ($join) {
                 $join->on('scm.id', '=', 'sc.message_id')->whereIn('scm.status', ['active', 'updated']);
@@ -319,7 +326,27 @@ class ReportQueries extends ListingInsightsService
             ->where('sc.tier', $tier)
             ->where('sc.said_at', '>=', $range->fromUtc())
             ->where('sc.said_at', '<', $range->toUtc())
-            ->whereNotIn('properties.status', self::DEAL_STATUSES);
+            ->whereNotIn('properties.status', self::DEAL_STATUSES), 'sc.dismissed_at', $answered);
+    }
+
+    /** Whether claims can carry an answer yet: null = not looked at in this request. */
+    private ?bool $claimsAnswerable = null;
+
+    /**
+     * Keeps the claims without an answer ($answered = false) or only those with
+     * one. The answer's columns come with a migration that is run by hand after
+     * the code is live: until then nothing has been answered, so every claim is
+     * open and the answered list is empty.
+     */
+    private function claimAnswer(Builder $query, string $column, bool $answered): Builder
+    {
+        $this->claimsAnswerable ??= SoldClaimPrompts::canDismiss();
+
+        if (! $this->claimsAnswerable) {
+            return $answered ? $query->whereRaw('1 = 0') : $query;
+        }
+
+        return $answered ? $query->whereNotNull($column) : $query->whereNull($column);
     }
 
     /**
@@ -330,8 +357,9 @@ class ReportQueries extends ListingInsightsService
      */
     public function inquiriesAfterClaims(ReportRange $range): Builder
     {
-        $firstClaim = DB::table('listing_sold_claims')
-            ->where('tier', 'strong')
+        // The first claim still standing: one the agent answered "Still available"
+        // about no longer starts the clock.
+        $firstClaim = $this->claimAnswer(DB::table('listing_sold_claims')->where('tier', 'strong'), 'dismissed_at', false)
             ->groupBy('listing_id')
             ->select('listing_id', DB::raw('MIN(said_at) as first_at'));
 

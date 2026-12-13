@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Agent;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -131,5 +132,61 @@ class TeamWritesAdminOnlyTest extends TestCase
 
         $this->getJson('/api/teams')->assertUnauthorized();
         $this->postJson('/api/team-agents', ['team_id' => $this->id['alpha'], 'agent_id' => $this->id['a3']])->assertUnauthorized();
+    }
+
+    // ── an admin's hand-made choice is held against the Leuterio Realty sync ──
+
+    private function stamped(int $agent): ?string
+    {
+        $value = DB::table('agents')->where('id', $agent)->value('team_admin_set_at');
+
+        return $value === null ? null : (string) $value;
+    }
+
+    public function test_an_admins_team_change_stamps_the_agents_concerned_and_a_refused_one_does_not(): void
+    {
+        (require database_path('migrations/2026_12_13_000006_add_lr_team_to_agents_and_teams.php'))->up();
+
+        // A plain agent trying is refused and stamps nobody.
+        $this->as($this->id['u3']);
+        $this->postJson('/api/team-agents', ['team_id' => $this->id['alpha'], 'agent_id' => $this->id['a3']])->assertForbidden();
+        $this->assertNull($this->stamped($this->id['a3']));
+
+        $this->as($this->id['admin']);
+
+        // Adding a member.
+        $row = (int) $this->postJson('/api/team-agents', ['team_id' => $this->id['charlie'], 'agent_id' => $this->id['a3']])->assertSuccessful()->json('data.id');
+        $this->assertNotNull($this->stamped($this->id['a3']));
+        $this->assertNull($this->stamped($this->id['a1']), 'only the agent concerned');
+
+        // Changing one: the leader flag.
+        DB::table('agents')->update(['team_admin_set_at' => null]);
+        $leaderRow = $this->rowOf($this->id['a1'], $this->id['alpha']);
+        $this->patchJson('/api/team-agents/'.$leaderRow, ['is_leader' => false])->assertSuccessful();
+        $this->assertNotNull($this->stamped($this->id['a1']));
+
+        // Handing the row to another agent holds both.
+        DB::table('agents')->update(['team_admin_set_at' => null]);
+        $this->patchJson('/api/team-agents/'.$row, ['agent_id' => $this->id['a4']])->assertSuccessful();
+        $this->assertNotNull($this->stamped($this->id['a3']));
+        $this->assertNotNull($this->stamped($this->id['a4']));
+
+        // Removing someone: the row is gone, the choice is remembered on the agent.
+        DB::table('agents')->update(['team_admin_set_at' => null]);
+        $this->deleteJson('/api/team-agents/'.$row)->assertSuccessful();
+        $this->assertNotNull($this->stamped($this->id['a4']));
+        $this->assertNull($this->stamped($this->id['a1']));
+    }
+
+    public function test_the_stamp_does_not_touch_updated_at_and_writes_no_audit_row(): void
+    {
+        (require database_path('migrations/2026_12_13_000006_add_lr_team_to_agents_and_teams.php'))->up();
+        $before = DB::table('agents')->where('id', $this->id['a3'])->value('updated_at');
+
+        $this->as($this->id['admin']);
+        $this->postJson('/api/team-agents', ['team_id' => $this->id['charlie'], 'agent_id' => $this->id['a3']])->assertSuccessful();
+
+        $this->assertSame($before, DB::table('agents')->where('id', $this->id['a3'])->value('updated_at'), 'agent pages and sitemaps read updated_at');
+        $this->assertSame(0, DB::table('audits')->where('auditable_type', Agent::class)->count(), 'the stamp is not an agent edit');
     }
 }

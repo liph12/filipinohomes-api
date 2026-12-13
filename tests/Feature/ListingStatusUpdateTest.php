@@ -10,6 +10,7 @@ use App\Services\Listing\ListingStatusChanger;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\Sanctum;
 use Mockery;
 use RuntimeException;
@@ -184,19 +185,139 @@ class ListingStatusUpdateTest extends TestCase
 
     // ── What it checks ──────────────────────────────────────────────────────
 
-    public function test_a_status_that_is_not_one_of_the_four_and_a_missing_or_wrong_day_are_refused(): void
+    public function test_a_status_that_is_not_one_of_the_four_and_a_wrong_or_future_day_are_refused(): void
     {
         $this->expectNoPush();
         $this->as($this->id['maria_user']);
 
         $this->mark(['status' => 'deleted', 'status_change_date' => '2026-12-01'])->assertStatus(422)->assertJsonValidationErrors('status');
         $this->mark(['status_change_date' => '2026-12-01'])->assertStatus(422)->assertJsonValidationErrors('status');
-        $this->mark(['status' => 'sold'])->assertStatus(422)->assertJsonValidationErrors('status_change_date');
         $this->mark(['status' => 'sold', 'status_change_date' => 'last friday-ish'])->assertStatus(422)->assertJsonValidationErrors('status_change_date');
+        // Today is Dec 3: a day still to come is a typo. (Dec 4 is let through: the server's day starts 8 hours after Manila's.)
+        $this->mark(['status' => 'sold', 'status_change_date' => '2026-12-05'])->assertStatus(422)->assertJsonValidationErrors('status_change_date');
+        $this->mark(['status' => 'sold', 'status_change_date' => '2027-01-01'])->assertStatus(422)->assertJsonValidationErrors('status_change_date');
+        $this->mark(['status' => 'sold', 'sold_price' => 0])->assertStatus(422)->assertJsonValidationErrors('sold_price');
+        $this->mark(['status' => 'sold', 'sold_price' => -5])->assertStatus(422)->assertJsonValidationErrors('sold_price');
+        $this->mark(['status' => 'sold', 'sold_price' => 'a lot'])->assertStatus(422)->assertJsonValidationErrors('sold_price');
+        $this->mark(['status' => 'sold', 'sold_price' => 10_000_000_000_000])->assertStatus(422)->assertJsonValidationErrors('sold_price');
         $this->mark(['status' => 'sold', 'status_change_date' => '2026-12-01', 'status_remark' => ['a']])->assertStatus(422)->assertJsonValidationErrors('status_remark');
 
         $this->assertSame('active', $this->property()->status);
         $this->assertSame([], $this->auditRows(Property::class));
+    }
+
+    // ── One tap: no day, and what it sold for ───────────────────────────────
+
+    private function withSoldPrice(): void
+    {
+        (require database_path('migrations/2026_12_13_000001_add_sold_price_to_properties.php'))->up();
+    }
+
+    public function test_a_change_that_names_no_day_is_today_in_manila(): void
+    {
+        $this->expectNoPush();
+        $this->as($this->id['maria_user']);
+
+        // 10 AM on Dec 3 in Manila.
+        $response = $this->mark(['status' => 'sold'])->assertOk()->assertJsonPath('status', 'sold');
+        $this->assertStringStartsWith('2026-12-03', (string) $response->json('status_change_date'));
+        $this->assertStringStartsWith('2026-12-03', (string) $this->property()->status_change_date);
+
+        // 2 AM on Dec 5 in Manila is still Dec 4 for the server (UTC): the day is Manila's.
+        Carbon::setTestNow(Carbon::parse('2026-12-05 02:00', 'Asia/Manila')->utc());
+        $this->mark(['status' => 'rented', 'status_change_date' => null])->assertOk();
+        $this->assertStringStartsWith('2026-12-05', (string) $this->property()->status_change_date);
+
+        // And a day the agent picks then, Manila's "today", is not refused as a day still to come.
+        $this->mark(['status' => 'sold', 'status_change_date' => '2026-12-05'])->assertOk();
+    }
+
+    public function test_the_answer_carries_what_the_listing_was_before_so_the_website_can_undo(): void
+    {
+        $this->withSoldPrice();
+        $this->expectNoPush();
+        $this->as($this->id['maria_user']);
+
+        $this->mark(['status' => 'sold'])
+            ->assertOk()
+            ->assertJsonPath('previous', ['status' => 'active', 'status_change_date' => null, 'status_remark' => null, 'sold_price' => null]);
+
+        $this->mark(['status' => 'sold', 'status_change_date' => '2026-12-01', 'status_remark' => 'Cash buyer', 'sold_price' => 4_250_000])->assertOk();
+
+        $this->mark(['status' => 'active'])
+            ->assertOk()
+            ->assertJsonPath('status', 'active')
+            ->assertJsonPath('sold_price', null)
+            ->assertJsonPath('previous.status', 'sold')
+            ->assertJsonPath('previous.status_change_date', '2026-12-01')
+            ->assertJsonPath('previous.status_remark', 'Cash buyer')
+            ->assertJsonPath('previous.sold_price', 4250000);
+    }
+
+    public function test_what_it_sold_for_is_kept_for_a_sold_listing_only(): void
+    {
+        $this->withSoldPrice();
+        $this->expectNoPush();
+        $this->as($this->id['maria_user']);
+
+        $this->mark(['status' => 'sold', 'sold_price' => 4_250_000.50])->assertOk()->assertJsonPath('sold_price', 4250000.5);
+        $this->assertEquals(4250000.50, (float) $this->property()->sold_price);
+
+        // Saved again as sold without the figure (the Manage Listing form): the figure stays.
+        $this->mark(['status' => 'sold', 'status_change_date' => '2026-12-02'])->assertOk()->assertJsonPath('sold_price', 4250000.5);
+        // Sent empty: cleared.
+        $this->mark(['status' => 'sold', 'sold_price' => null])->assertOk()->assertJsonPath('sold_price', null);
+        $this->assertNull($this->property()->sold_price);
+
+        // Only a sold listing has one: a rented listing never keeps it, and going back to active clears it.
+        $this->mark(['status' => 'rented', 'sold_price' => 25_000])->assertOk()->assertJsonPath('sold_price', null);
+        $this->assertNull($this->property()->sold_price);
+
+        $this->mark(['status' => 'sold', 'sold_price' => 3_000_000])->assertOk();
+        $this->mark(['status' => 'active'])->assertOk()->assertJsonPath('sold_price', null);
+        $this->assertNull($this->property()->sold_price);
+    }
+
+    public function test_the_sold_price_migration_can_be_run_twice_and_undone(): void
+    {
+        $migration = require database_path('migrations/2026_12_13_000001_add_sold_price_to_properties.php');
+
+        $migration->up();
+        $migration->up(); // guarded: a second run changes nothing
+        $this->assertTrue(Schema::hasColumn('properties', 'sold_price'));
+
+        $migration->down();
+        $migration->down();
+        $this->assertFalse(Schema::hasColumn('properties', 'sold_price'));
+    }
+
+    public function test_the_figure_is_never_on_the_property_a_page_is_given(): void
+    {
+        $this->withSoldPrice();
+        $this->expectNoPush();
+        $this->as($this->id['maria_user']);
+        $this->mark(['status' => 'sold', 'sold_price' => 4_250_000])->assertOk();
+
+        $property = Property::query()->findOrFail($this->property()->id);
+
+        $this->assertArrayNotHasKey('sold_price', $property->toArray());
+        $this->assertStringNotContainsString('sold_price', $property->toJson());
+    }
+
+    public function test_before_the_column_exists_the_status_is_still_saved_and_the_figure_is_let_go(): void
+    {
+        // The fixture has no properties.sold_price, as a server has before its migration is run.
+        $this->expectNoPush();
+        $this->as($this->id['maria_user']);
+
+        $this->mark(['status' => 'sold', 'sold_price' => 4_250_000])
+            ->assertOk()
+            ->assertJsonPath('status', 'sold')
+            ->assertJsonPath('sold_price', null)
+            ->assertJsonPath('previous.sold_price', null);
+        $this->assertSame('sold', $this->property()->status);
+
+        $this->mark(['status' => 'active'])->assertOk()->assertJsonPath('status', 'active');
     }
 
     // ── The push to the owning agent ────────────────────────────────────────

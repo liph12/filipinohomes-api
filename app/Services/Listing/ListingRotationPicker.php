@@ -340,9 +340,14 @@ final class ListingRotationPicker
             return [];
         }
 
+        // A claim the agent answered "Still available" about (SoldClaimPrompts::dismiss) no longer holds the listing
+        // back. The answer's column comes with a migration run by hand: without it, every claim still counts.
+        $answerable = Schema::hasColumn('listing_sold_claims', 'dismissed_at');
+
         $out = [];
         foreach (array_chunk($ids, 1000) as $chunk) {
             foreach (DB::table('listing_sold_claims')->whereIn('listing_id', $chunk)->where('tier', 'strong')
+                ->when($answerable, fn ($q) => $q->whereNull('dismissed_at'))
                 ->where('said_at', '>=', now()->subDays(30))->pluck('listing_id') as $id) {
                 $out[(int) $id] = true;
             }

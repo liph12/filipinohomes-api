@@ -2,6 +2,7 @@
 
 namespace App\Services\Inquiry;
 
+use App\Support\LeadChannel;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -228,6 +229,8 @@ class InquiryListingsService extends InquiryInsightsService
                 DB::raw('property_types.name as property_type'),
                 DB::raw($this->cityNameExpr() . ' as city_name'),
                 DB::raw($this->provinceNameExpr() . ' as province_name'),
+                // Where the client came from; null until this host has the column.
+                DB::raw(LeadChannel::ready() ? 'chats.lead_channel as lead_channel' : 'NULL as lead_channel'),
             ]);
 
         $agentInfo = $this->agentInfoForAgents($rows->pluck('agent_id')->all());
@@ -254,6 +257,8 @@ class InquiryListingsService extends InquiryInsightsService
                 'agent_photo'   => $agent['photo'] ?? null,
                 'agent_role'    => $aid ? (($agent['is_leader'] ?? false) ? 'Team Leader' : 'Agent') : null,
                 'team_name'     => $agent['team_name'] ?? null,
+                'lead_channel'  => $r->lead_channel !== null && $r->lead_channel !== '' ? (string) $r->lead_channel : null,
+                'lead_channel_label' => LeadChannel::label($r->lead_channel),
             ];
         })->all();
 

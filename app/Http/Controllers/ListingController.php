@@ -549,6 +549,13 @@ class ListingController extends Controller
             if (strtolower((string) $atsStatus) === 'not_approved') {
                 return $propHas($q, fn ($sub) => $sub->whereIn('ats_status', ['pending', 'expired', 'rejected']));
             }
+            // Two views that cut across the status buckets: a valid ATS about to run out, and no file at all.
+            if (strtolower((string) $atsStatus) === 'expiring') {
+                return $propHas($q, fn ($sub) => $sub->atsExpiringWithin());
+            }
+            if (strtolower((string) $atsStatus) === 'none') {
+                return $propHas($q, fn ($sub) => $sub->withoutAtsFile());
+            }
             $dbVal = strtolower((string) $atsStatus) === 'approved' ? 'approve' : strtolower((string) $atsStatus);
 
             return $propHas($q, fn ($sub) => $sub->where('ats_status', $dbVal));
@@ -622,6 +629,9 @@ class ListingController extends Controller
             'approved' => $propHas(clone $atsBase, fn ($q) => $q->where('ats_status', 'approve'))->count(),
             'expired' => $propHas(clone $atsBase, fn ($q) => $q->where('ats_status', 'expired'))->count(),
             'rejected' => $propHas(clone $atsBase, fn ($q) => $q->where('ats_status', 'rejected'))->count(),
+            // Across the buckets above (they overlap "approved"): a valid ATS running out soon, and no file on record.
+            'expiring' => Property::hasAtsFilesColumn() ? $propHas(clone $atsBase, fn ($q) => $q->atsExpiringWithin())->count() : 0,
+            'none' => Property::hasAtsFilesColumn() ? $propHas(clone $atsBase, fn ($q) => $q->withoutAtsFile())->count() : 0,
         ];
 
         // ── Verification counts: respect all other filters, NOT verification ──
@@ -813,6 +823,9 @@ class ListingController extends Controller
                 'approved' => $propHas(clone $atsBase, fn ($q) => $q->where('ats_status', 'approve'))->count(),
                 'expired' => $propHas(clone $atsBase, fn ($q) => $q->where('ats_status', 'expired'))->count(),
                 'rejected' => $propHas(clone $atsBase, fn ($q) => $q->where('ats_status', 'rejected'))->count(),
+                // Across the buckets above (they overlap "approved"): a valid ATS running out soon, and no file on record.
+                'expiring' => Property::hasAtsFilesColumn() ? $propHas(clone $atsBase, fn ($q) => $q->atsExpiringWithin())->count() : 0,
+                'none' => Property::hasAtsFilesColumn() ? $propHas(clone $atsBase, fn ($q) => $q->withoutAtsFile())->count() : 0,
             ];
 
             // ── Verification counts (independent of verification_status filter) ──
@@ -1276,6 +1289,13 @@ class ListingController extends Controller
                 // "not_approved" = pending + expired + rejected (the cards' "Not Approved" total).
                 if ($atsStatus === 'not_approved') {
                     return $propHas($q, fn ($sub) => $sub->whereIn('ats_status', ['pending', 'expired', 'rejected']));
+                }
+                // Two views that cut across the status buckets: a valid ATS about to run out, and no file at all.
+                if ($atsStatus === 'expiring') {
+                    return $propHas($q, fn ($sub) => $sub->atsExpiringWithin());
+                }
+                if ($atsStatus === 'none') {
+                    return $propHas($q, fn ($sub) => $sub->withoutAtsFile());
                 }
 
                 return $propHas($q, fn ($sub) => $sub->where('ats_status', $atsStatus === 'approved' ? 'approve' : $atsStatus));
@@ -2342,9 +2362,22 @@ class ListingController extends Controller
 
         $data = $request->validate([
             'status' => 'required|in:active,rented,sold,leased',
-            'status_change_date' => 'required|date',
+            // The one-tap "Mark sold" button sends no day: it is then today (ListingStatusChanger). A day still to
+            // come is a typo; "tomorrow" is let through because the server's day (UTC) starts 8 hours after Manila's.
+            'status_change_date' => 'nullable|date|before_or_equal:tomorrow',
             'status_remark' => 'nullable|string',
+            // What it sold for, when the agent says. Kept only for a sold listing (ListingStatusChanger).
+            'sold_price' => 'nullable|numeric|gt:0|lt:10000000000000',
         ]);
+
+        // What the listing was a moment ago, so the website can offer "Undo" right after a one-tap change.
+        $before = $listing->property;
+        $previous = [
+            'status' => $before->status,
+            'status_change_date' => $before->status_change_date?->toDateString(),
+            'status_remark' => $before->status_remark,
+            'sold_price' => $before->sold_price !== null ? (float) $before->sold_price : null,
+        ];
 
         app(ListingStatusChanger::class)->change($listing, $data, $request->user());
 
@@ -2352,6 +2385,8 @@ class ListingController extends Controller
             'status' => $listing->property->status,
             'status_change_date' => $listing->property->status_change_date,
             'status_remark' => $listing->property->status_remark,
+            'sold_price' => $listing->property->sold_price !== null ? (float) $listing->property->sold_price : null,
+            'previous' => $previous,
         ]);
     }
 
@@ -2362,6 +2397,11 @@ class ListingController extends Controller
         $data = $request->validate([
             'is_featured' => 'required|boolean',
         ]);
+
+        // No featuring without a valid Authority to Sell (ListingFeaturing). Un-featuring is never refused.
+        if ($data['is_featured'] && ($refusal = \App\Services\Listing\ListingFeaturing::refusal($listing)) !== null) {
+            return response()->json(['message' => $refusal], 422);
+        }
 
         $actor = $request->user()?->name ?? 'Someone';
         $listing->auditSource = 'featured_toggle';
@@ -2710,6 +2750,9 @@ class ListingController extends Controller
             ->where(function ($q) {
                 $q->whereNull('featured_until')->orWhere('featured_until', '>=', now());
             })
+            // No featuring without a valid Authority to Sell, checked when the rail is READ: a listing whose ATS
+            // lapsed, or that was sold or rented, drops off by itself (and comes back when the ATS is renewed).
+            ->whereHas('property', fn ($q) => $q->withValidAts()->where('status', 'active'))
             ->with([
                 'property.propertyAttribute.subtype',
                 // nearbyFacility omitted — whenLoaded() in PropertyResource and the
@@ -2747,7 +2790,15 @@ class ListingController extends Controller
             abort(403, 'Only an admin can change those fields.');
         }
 
+        // Turning the featured flag on here answers to the same rule as the star: a valid Authority to Sell.
+        if (! empty($validated['is_featured']) && ! $listing->is_featured
+            && ($refusal = \App\Services\Listing\ListingFeaturing::refusal($listing)) !== null) {
+            abort(422, $refusal);
+        }
+
         app(ListingPriceChanger::class)->change($listing, $validated, $request->user());
+        // A price sent with `price_confirmed` is remembered as confirmed for that figure (see the rule).
+        PlausibleListingPrice::rememberConfirmed($listing, $request->all());
 
         return new ListingResource($listing);
     }

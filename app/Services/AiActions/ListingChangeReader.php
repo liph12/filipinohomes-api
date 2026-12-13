@@ -80,7 +80,7 @@ final class ListingChangeReader
             'listings.id', 'listings.name', 'listings.slug', 'listings.code', 'listings.price', 'listings.visibility',
             'listings.verification_status', 'listings.agent_id', 'listings.category_id',
             'properties.status', 'properties.status_change_date', 'properties.status_remark',
-            'pa.lot_area', 'pst.property_type_id', 'categories.name as category',
+            'pa.lot_area', 'pa.floor_area', 'pst.property_type_id', 'categories.name as category',
             'a.user_id as agent_user_id', 'a.status as agent_status', 'a.deleted_at as agent_deleted_at',
         ]);
     }

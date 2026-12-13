@@ -61,6 +61,10 @@ class FullListingController extends Controller
 
             $created = true;
 
+            // The agent said "yes, this price is right" in the form: keep that for a price the result pages would
+            // otherwise still show as "Price on request".
+            \App\Rules\PlausibleListingPrice::rememberConfirmed($listing, $request->all());
+
             return response()->json([
                 'message' => 'Listing created successfully',
                  'data' => $listing->toArray(),
@@ -235,6 +239,9 @@ class FullListingController extends Controller
                 $listing,
                 $agent
             );
+
+            // A price the agent confirmed in the form ("yes, it is correct") is remembered for that figure.
+            \App\Rules\PlausibleListingPrice::rememberConfirmed($updated, $request->all());
 
             // Check the flag we attached in the Service
             if (!$updated->was_actually_updated) {

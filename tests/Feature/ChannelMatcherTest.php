@@ -41,6 +41,11 @@ class ChannelMatcherTest extends TestCase
             'unknown tag' => ['threads', null, null, 'referral'],
             'fbclid on a bare link' => [null, 'fbclid', 'https://www.google.com/', 'facebook'],
             'nothing at all' => [null, null, null, 'direct'],
+            // The referrer must be a full address: a bare host parses as a path, which is how an inquiry's channel
+            // came out "direct" for everyone until the host was given its scheme (App\Support\LeadChannel).
+            'bare host reads as direct' => [null, null, 'chatgpt.com', 'direct'],
+            'bare host with a scheme' => [null, null, 'https://chatgpt.com', 'chatgpt'],
+            'a host and its path' => [null, null, 'https://l.facebook.com/l.php?u=x', 'facebook'],
         ];
     }
 

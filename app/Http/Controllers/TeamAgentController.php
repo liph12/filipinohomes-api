@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Resources\TeamAgentResource;
 use App\Http\Resources\TeamAgentResourceCollection;
 use App\Models\TeamAgent;
+use App\Services\LeuterioreRealty\LrTeamReconciler;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -64,6 +65,8 @@ class TeamAgentController extends Controller
             return $teamAgent;
         });
 
+        $this->heldForAdmin($teamAgent->agent_id);
+
         return new TeamAgentResource(
             $teamAgent->load(['agent.user', 'team'])
         );
@@ -87,6 +90,8 @@ class TeamAgentController extends Controller
             'status' => 'sometimes|in:active,inactive',
         ]);
 
+        $before = $teamAgent->agent_id;
+
         DB::transaction(function () use ($teamAgent, $validated) {
             $teamAgent->update($validated);
 
@@ -96,6 +101,9 @@ class TeamAgentController extends Controller
                     ->update(['is_leader' => false]);
             }
         });
+
+        // The row can be handed to another agent: both had their team set by hand.
+        $this->heldForAdmin($before, $teamAgent->agent_id);
 
         return new TeamAgentResource(
             $teamAgent->fresh()->load(['agent.user', 'team'])
@@ -107,9 +115,26 @@ class TeamAgentController extends Controller
         $teamAgent = TeamAgent::findOrFail($id);
         $teamAgent->delete();
 
+        // Removing someone from a team is a choice too, and the row that could have carried it is gone.
+        $this->heldForAdmin($teamAgent->agent_id);
+
         return response()->json([
             'message' => 'Team member deleted successfully.',
             'id' => $teamAgent->id,
         ]);
+    }
+
+    /**
+     * An admin set these agents' team by hand (this controller is admin-only): the Leuterio Realty team sync leaves them
+     * as they are until LR's own answer changes (LrTeamReconciler's hold rule). Without it the next sign-in or apply would
+     * put back what the admin just changed.
+     */
+    private function heldForAdmin(?int ...$agentIds): void
+    {
+        $reconciler = app(LrTeamReconciler::class);
+
+        foreach (array_unique(array_filter($agentIds)) as $agentId) {
+            $reconciler->markAdminSet((int) $agentId);
+        }
     }
 }

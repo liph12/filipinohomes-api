@@ -148,6 +148,36 @@ class SoldClaimScannerTest extends TestCase
         ], $this->claims());
     }
 
+    public function test_the_agents_still_available_answer_survives_reading_the_reply_again(): void
+    {
+        // The answer's two columns (My Listings' "Still available", SoldClaimPrompts::dismiss).
+        (require database_path('migrations/2026_12_13_000002_add_dismissal_to_listing_sold_claims.php'))->up();
+        $this->scanner()->run(now: $this->now);
+
+        $message = $this->msg['Sorry po, sold na po yung unit.'];
+        $answered = $this->utc('2026-11-10 13:00');
+        DB::table('listing_sold_claims')->where('message_id', $message)->update(['dismissed_at' => $answered, 'dismissed_by' => 7]);
+        $answer = fn () => DB::table('listing_sold_claims')->where('message_id', $message)->first(['dismissed_at', 'dismissed_by', 'snippet']);
+
+        // The same messages read again from the start (a second host, a new matcher version): the claim is
+        // rewritten on its message id, the answer is not part of what is rewritten.
+        $this->scanner()->run(restart: true, now: $this->now);
+        $this->assertSame($answered, $answer()->dismissed_at);
+        $this->assertSame(7, (int) $answer()->dismissed_by);
+
+        // The reply is edited and still says sold: the re-check pass refreshes the text and keeps the answer.
+        DB::table('messages')->where('id', $message)->update([
+            'body' => 'Sorry po, sold na po talaga yung unit.', 'status' => 'updated',
+            'updated_at' => $this->now->copy()->addMinute()->utc()->format('Y-m-d H:i:s'),
+        ]);
+        $this->scanner()->run(now: $this->now->copy()->addMinutes(2));
+        $this->assertSame('Sorry po, sold na po talaga yung unit.', $answer()->snippet);
+        $this->assertSame($answered, $answer()->dismissed_at);
+
+        // The other claims were never answered.
+        $this->assertSame(1, DB::table('listing_sold_claims')->whereNotNull('dismissed_at')->count());
+    }
+
     public function test_a_new_matcher_version_reads_everything_again(): void
     {
         $this->scanner()->run(now: $this->now);

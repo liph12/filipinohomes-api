@@ -258,6 +258,16 @@ Schedule::command('agents:apply-lr-status')
     ->withoutOverlapping(30)
     ->when(fn () => (bool) config('lr_status.enabled'));
 
+// Teams and team leaders against the team LR has each agent on (the status sync above records it). Scheduled as a
+// REPORT only, logged: applying is always a reviewed, by-hand batch (agents:apply-lr-teams --force --only=… --from-csv=…),
+// or the admin's LR Match page. It asks LR nothing, so it shares no budget; behind the same flag because it has nothing
+// to compare until the sync runs.
+Schedule::command('agents:apply-lr-teams')
+    ->dailyAt('02:50')
+    ->timezone('Asia/Manila')
+    ->withoutOverlapping(30)
+    ->when(fn () => (bool) config('lr_status.enabled'));
+
 // Sign-in for Claude leaves requests, spent tokens and old connections behind (docs/mcp.md). Only dead
 // rows are deleted, so it is safe on both hosts that run the scheduler.
 Schedule::command('fhmcp:prune')

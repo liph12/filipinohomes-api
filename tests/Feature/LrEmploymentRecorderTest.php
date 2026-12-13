@@ -5,7 +5,10 @@ namespace Tests\Feature;
 use App\Services\LeuterioreRealty\LrEmploymentRecorder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Tests\Concerns\CreatesAuthTables;
+use Tests\Concerns\CreatesLrTeamColumns;
 use Tests\TestCase;
 
 /**
@@ -19,7 +22,7 @@ use Tests\TestCase;
  */
 class LrEmploymentRecorderTest extends TestCase
 {
-    use CreatesAuthTables;
+    use CreatesAuthTables, CreatesLrTeamColumns;
 
     private int $agentId;
 
@@ -56,7 +59,7 @@ class LrEmploymentRecorderTest extends TestCase
 
     private function record(array $lookup): void
     {
-        (new LrEmploymentRecorder())->record($this->agentId, $lookup);
+        (new LrEmploymentRecorder)->record($this->agentId, $lookup);
     }
 
     private function at(string $when): void
@@ -144,5 +147,125 @@ class LrEmploymentRecorderTest extends TestCase
         $this->assertSame('2026-01-01 00:00:00', $this->row()->updated_at, 'agent pages and sitemaps read updated_at');
         $this->assertSame(0, DB::table('audits')->count());
         $this->assertSame('active', $this->row()->status, 'and agents.status is never touched here');
+    }
+
+    // ── the team LR names ───────────────────────────────────────────────────
+
+    private function foundWithTeam(string $name, ?int $id = null, bool $leader = false, string $status = 'active'): array
+    {
+        return ['result' => 'found', 'status' => $status, 'team' => ['id' => $id, 'name' => $name, 'is_leader' => $leader]];
+    }
+
+    public function test_the_team_is_recorded_with_the_employment_and_the_first_observation_leaves_changed_at_null(): void
+    {
+        $this->createLrTeamColumns();
+
+        $this->record($this->foundWithTeam('LR Fantastic', 42, true));
+
+        $row = $this->row();
+        $this->assertSame('active', $row->lr_employment_status);
+        $this->assertSame(42, (int) $row->lr_team_id);
+        $this->assertSame('LR Fantastic', $row->lr_team_name);
+        $this->assertSame(1, (int) $row->lr_is_leader);
+        $this->assertNull($row->lr_team_changed_at, 'a team an admin set by hand before the sync existed must still count');
+    }
+
+    public function test_a_different_team_or_leader_flag_moves_changed_at_and_the_same_answer_does_not(): void
+    {
+        $this->createLrTeamColumns();
+        $this->record($this->foundWithTeam('LR Fantastic', 42));
+
+        $this->at('2026-11-20 08:00:00');
+        $this->record($this->foundWithTeam('G-Force', 43));
+        $this->assertSame('2026-11-20 08:00:00', $this->row()->lr_team_changed_at, 'another team');
+
+        $this->at('2026-11-21 08:00:00');
+        $this->record($this->foundWithTeam('G-Force', 43));
+        $this->assertSame('2026-11-20 08:00:00', $this->row()->lr_team_changed_at, 'the same answer again, whoever asks');
+
+        $this->at('2026-11-22 08:00:00');
+        $this->record($this->foundWithTeam('G-Force', 43, true));
+        $this->assertSame('2026-11-22 08:00:00', $this->row()->lr_team_changed_at, 'a new leader flag');
+
+        // The same team, no longer its leader: LR took the flag away.
+        $this->at('2026-11-22 20:00:00');
+        $this->record($this->foundWithTeam('G-Force', 43, false));
+        $this->assertSame('2026-11-22 20:00:00', $this->row()->lr_team_changed_at, 'a leader flag taken away');
+        $this->assertSame(0, (int) $this->row()->lr_is_leader);
+
+        $this->at('2026-11-23 08:00:00');
+        $this->record($this->foundWithTeam('', null));
+        $this->assertSame('2026-11-23 08:00:00', $this->row()->lr_team_changed_at, 'LR having no team any more');
+        $this->assertSame('', $this->row()->lr_team_name);
+        $this->assertNull($this->row()->lr_team_id);
+        $this->assertSame(0, (int) $this->row()->lr_is_leader);
+    }
+
+    public function test_a_rename_under_the_same_lr_id_is_the_same_team_and_a_name_change_without_ids_is_not(): void
+    {
+        $this->createLrTeamColumns();
+        $this->record($this->foundWithTeam('LR Fantastic', 42));
+
+        $this->at('2026-11-20 08:00:00');
+        $this->record($this->foundWithTeam('LR Fantastic Four', 42));
+        $this->assertNull($this->row()->lr_team_changed_at, 'same id, new name: LR renamed the team, the agent did not move');
+
+        // Without an id to compare, the name is all there is — case aside.
+        $this->record($this->foundWithTeam('lr fantastic four'));
+        $this->assertNull($this->row()->lr_team_changed_at);
+
+        $this->at('2026-11-21 08:00:00');
+        $this->record($this->foundWithTeam('Eagle Team'));
+        $this->assertSame('2026-11-21 08:00:00', $this->row()->lr_team_changed_at);
+    }
+
+    public function test_a_miss_or_an_error_leaves_the_team_as_it_was(): void
+    {
+        $this->createLrTeamColumns();
+        $this->record($this->foundWithTeam('LR Fantastic', 42, true));
+        $this->at('2026-11-21 10:00:00');
+
+        $this->record(['result' => 'not_found', 'status' => null]);
+        $this->record(['result' => 'error', 'status' => null, 'team' => null]);
+
+        $row = $this->row();
+        $this->assertSame('LR Fantastic', $row->lr_team_name);
+        $this->assertSame(1, (int) $row->lr_is_leader);
+        $this->assertNull($row->lr_team_changed_at);
+    }
+
+    public function test_a_found_answer_without_a_team_key_leaves_the_team_alone(): void
+    {
+        $this->createLrTeamColumns();
+        $this->record($this->foundWithTeam('LR Fantastic', 42));
+
+        // The shape the old callers pass: status only.
+        $this->record(['result' => 'found', 'status' => 'inactive']);
+
+        $this->assertSame('inactive', $this->row()->lr_employment_status);
+        $this->assertSame('LR Fantastic', $this->row()->lr_team_name);
+    }
+
+    public function test_before_the_migration_the_employment_is_recorded_and_the_team_is_skipped(): void
+    {
+        // No createLrTeamColumns(): agents has no lr_team_* columns, as on a server where the migration has not run yet.
+        $this->record($this->foundWithTeam('LR Fantastic', 42, true, 'terminated'));
+
+        $this->assertSame('terminated', $this->row()->lr_employment_status);
+        $this->assertSame('found', $this->row()->lr_employment_lookup);
+    }
+
+    public function test_a_failing_team_write_never_stops_the_employment_record(): void
+    {
+        $this->createLrTeamColumns();
+        Log::spy();
+
+        // The columns are there when the check is made, then the table refuses the write (a column dropped meanwhile).
+        Schema::table('agents', fn ($table) => $table->dropColumn('lr_is_leader'));
+
+        $this->record($this->foundWithTeam('LR Fantastic', 42, true, 'inactive'));
+
+        $this->assertSame('inactive', $this->row()->lr_employment_status, 'the status is recorded whatever happens to the team');
+        Log::shouldHaveReceived('warning')->once();
     }
 }

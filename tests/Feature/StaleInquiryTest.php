@@ -59,6 +59,7 @@ class StaleInquiryTest extends TestCase
             $table->string('mobile_no')->nullable();
             $table->string('whats_app_no')->nullable();
             $table->unsignedInteger('median_first_response_seconds')->nullable();
+            $table->unsignedInteger('response_sample_size')->default(0);
         });
         Schema::table('users', function (Blueprint $table) {
             $table->string('mobile_no')->nullable();
@@ -332,6 +333,40 @@ class StaleInquiryTest extends TestCase
         Mail::assertNotSent(InquiryReassignedMailer::class, fn ($m) => $m->hasTo('i1@client.test'));
     }
 
+    public function test_an_inquiry_the_agent_marked_as_contacted_is_no_longer_stale(): void
+    {
+        // The tables the "Contacted client" endpoint writes to.
+        (require database_path('migrations/2026_12_13_000004_add_contact_method_to_messages.php'))->up();
+        Schema::create('blocked_users', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('blocked_user_id');
+            $table->unsignedBigInteger('agent_user_id')->nullable();
+            $table->string('scope')->default('per_agent');
+            $table->timestamps();
+        });
+        Schema::create('message_reactions', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('message_id');
+            $table->unsignedBigInteger('user_id');
+            $table->string('emoji');
+            $table->timestamps();
+        });
+        Schema::table('messages', function (Blueprint $table) {
+            $table->unsignedBigInteger('reply_to_id')->nullable();
+        });
+
+        $this->as('sec');
+        $this->assertContains($this->id['i2'], $this->ids($this->list()));   // 30 hours with no reply
+
+        // Ana phoned the client: the note is a message from our side, so the wait is answered.
+        $this->as('activeU');
+        $this->postJson("/api/conversations/{$this->id['i2']}/contacted", ['method' => 'call'])->assertCreated();
+
+        $this->as('sec');
+        $this->assertNotContains($this->id['i2'], $this->ids($this->list()));
+        $this->assertSame(2, $this->list(['filter' => 'no_reply'])->json('counts.no_reply'));   // i6 and i9 are left (it was 3 with i2)
+    }
+
     public function test_the_new_agent_gets_the_inquiry_and_it_goes_stale_again_if_they_too_leave_it_a_day(): void
     {
         $this->as('sec');
@@ -556,6 +591,27 @@ class StaleInquiryTest extends TestCase
         $this->assertSame('Alpha', $people[0]['team']);
         $this->assertFalse($people[1]['suggested'] ?? false);
         $this->assertContains('Ned Nobody', array_column($people, 'name'));
+    }
+
+    public function test_among_equals_the_quicker_repliers_come_first_and_an_agent_with_no_usable_figure_comes_after(): void
+    {
+        // Same region, nothing waiting on any of them, no team: only the reply figures and last-seen time differ. Slow Sam was
+        // seen most recently, so last-seen alone would put him first.
+        $at = fn (int $hours) => ['last_online_at' => now()->subHours($hours)->toDateTimeString()];
+        $this->makeAgent(['region' => 'cebu', 'first_name' => 'Fast', 'last_name' => 'Faith', 'median_first_response_seconds' => 300, 'response_sample_size' => 8], $at(5));
+        $this->makeAgent(['region' => 'cebu', 'first_name' => 'Slow', 'last_name' => 'Sam', 'median_first_response_seconds' => 3600, 'response_sample_size' => 8], $at(1));
+        // A very quick median over a single inquiry is not a figure (the public badge needs three).
+        $this->makeAgent(['region' => 'cebu', 'first_name' => 'Small', 'last_name' => 'Stan', 'median_first_response_seconds' => 60, 'response_sample_size' => 1], $at(2));
+        $this->makeAgent(['region' => 'cebu', 'first_name' => 'Unknown', 'last_name' => 'Una'], $at(4));
+
+        $this->as('sec');
+        $names = array_column($this->getJson("/api/inquiries/stale/{$this->id['i2']}/candidates")->assertOk()->json('data'), 'name');
+        $cebu = array_values(array_filter($names, fn ($n) => $n !== 'Bo Hol'));
+
+        // Measured first, fastest first; then the rest by last seen: Stan (2 h), Tess (3 h), Una (4 h).
+        $this->assertSame(['Fast Faith', 'Slow Sam', 'Small Stan', 'Tess Target', 'Unknown Una'], $cebu);
+        // The secretary's other region still comes after the holder's, whatever the figures.
+        $this->assertSame('Bo Hol', end($names));
     }
 
     // ── Several at once ─────────────────────────────────────────────────────

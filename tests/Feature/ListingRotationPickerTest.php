@@ -8,6 +8,7 @@ use App\Services\Listing\ListingFeedSwitch;
 use App\Services\Listing\ListingRotationPicker as Picker;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
 use Tests\Concerns\CreatesAuthTables;
 use Tests\Concerns\CreatesListingFeedTables;
 use Tests\TestCase;
@@ -120,6 +121,30 @@ class ListingRotationPickerTest extends TestCase
         $this->assertSame('complete', $q[$ofNever]['class']);
         $this->assertSame(['agent_unanswered'], $q[$ofUnanswered]['reasons']);
         $this->assertSame('complete', $q[$ofFew]['class']);         // four inquiries are too few to judge
+    }
+
+    public function test_a_sold_claim_the_agent_answered_still_available_no_longer_holds_the_listing_back(): void
+    {
+        // The answer's column (My Listings' "Still available"), as a server has it once its migration is run.
+        Schema::table('listing_sold_claims', fn ($t) => $t->timestamp('dismissed_at')->nullable());
+
+        [$agent] = $this->feedAgent();
+        $answered = $this->completeListing(['agent' => $agent]);
+        $open = $this->completeListing(['agent' => $agent]);
+        $saidAgain = $this->completeListing(['agent' => $agent]);
+        DB::table('listing_sold_claims')->insert([
+            ['listing_id' => $answered, 'tier' => 'strong', 'said_at' => now()->subDays(5), 'dismissed_at' => now()->subDays(4)],
+            ['listing_id' => $open, 'tier' => 'strong', 'said_at' => now()->subDays(5), 'dismissed_at' => null],
+            // Answered, then said sold again: the later claim still stands.
+            ['listing_id' => $saidAgain, 'tier' => 'strong', 'said_at' => now()->subDays(5), 'dismissed_at' => now()->subDays(4)],
+            ['listing_id' => $saidAgain, 'tier' => 'strong', 'said_at' => now()->subDays(2), 'dismissed_at' => null],
+        ]);
+
+        $q = $this->queueById();
+
+        $this->assertSame('complete', $q[$answered]['class']);
+        $this->assertSame(['sold_claim'], $q[$open]['reasons']);
+        $this->assertSame(['sold_claim'], $q[$saidAgain]['reasons']);
     }
 
     public function test_each_kind_gets_its_turn_as_often_as_its_class_says(): void

@@ -253,7 +253,7 @@ final class InquiriesService
             ->get()->all();
 
         return [
-            'meaning' => 'Approved listing inquiries that nobody on our side has answered: no message in the thread from the agent, a team leader or an admin (the assistant\'s automatic messages do not count, and neither do calls, texts or WhatsApp, which cannot be seen, so a client may have been reached outside the chat). It is the Unanswered Inquiries page\'s own queue.',
+            'meaning' => 'Approved listing inquiries that nobody on our side has answered: no message in the thread from the agent, a team leader or an admin (the assistant\'s automatic messages do not count, and neither do calls, texts or WhatsApp unless the agent marked the inquiry as contacted, so a client may have been reached outside the chat). It is the Unanswered Inquiries page\'s own queue.',
             'order' => 'The most recently approved first, as the page lists them; days narrows to the recent ones.',
             'total' => $total,
             'rows' => $this->rows($rows, 'unanswered'),

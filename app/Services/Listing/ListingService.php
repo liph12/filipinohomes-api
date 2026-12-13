@@ -117,6 +117,12 @@ class ListingService
             $data['property_type_id']
         );
 
+        // No featuring without a valid Authority to Sell, and a listing being made never has one yet: its ATS
+        // starts as pending (createProperty). Refused before anything is written.
+        if (! empty($data['is_featured'])) {
+            throw new \InvalidArgumentException(ListingFeaturing::NEW_LISTING);
+        }
+
         $listing = DB::transaction(function () use ($data, $agent, $within) {
 
             $propertyAttribute = $this->createPropertyAttribute($data);
@@ -675,7 +681,18 @@ class ListingService
                     : [$data['featured_photo']];
             }
 
+            $wasFeatured = (bool) $listing->is_featured;
+
             $listing->update($listingData);
+
+            // No featuring without a valid Authority to Sell. Asked AFTER the property and the listing are
+            // written, so it judges what this edit leaves behind (an ATS it just sent back to pending, a listing
+            // it just made private); the exception undoes the whole edit. A listing that was featured already
+            // is not re-judged here: an ordinary edit of it must still save.
+            if (! $wasFeatured && ! empty($listingData['is_featured'])
+                && ($refusal = ListingFeaturing::refusal($listing)) !== null) {
+                throw new \InvalidArgumentException($refusal);
+            }
 
             if (empty($listing->seo_tags) && empty($data['seo_tags'])) {
                 $this->syncSeoTags($listing);

@@ -48,4 +48,13 @@ return [
         // Days without signing in after which an agent's listings are held back.
         'agent_idle_days' => 45,
     ],
+
+    // How many days before an Authority to Sell runs out its agent is reminded (ats:expiry-reminders), as a
+    // comma list: "30,14,7" reminds three times. The default is the one reminder there has always been, a
+    // week ahead; the notice on the expiry day itself is always sent. An agent gets ONE email a day for all
+    // their listings, never one per listing.
+    'ats_reminder_days' => env('ATS_REMINDER_DAYS', '7'),
+
+    // Most reminder emails (agents) one run sends. The rest are picked up by the next day's run.
+    'ats_reminder_max_emails' => (int) env('ATS_REMINDER_MAX_EMAILS', 100),
 ];

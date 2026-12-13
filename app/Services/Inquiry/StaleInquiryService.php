@@ -592,6 +592,10 @@ class StaleInquiryService
             ->orderByRaw('CASE WHEN ctm.team_id IS NOT NULL AND ctm.team_id = ? THEN 0 ELSE 1 END', [$holderTeam])
             ->orderByRaw('CASE WHEN a.region = ? THEN 0 ELSE 1 END', [$sameRegion])
             ->orderByRaw("{$waiting} ASC")
+            // Then the quicker repliers, as a tiebreak only (team, region and load decide first): agents with a measured median over
+            // at least three inquiries (what the public "Replies in X" badge needs too), fastest first, then those with no usable figure.
+            ->orderByRaw('CASE WHEN a.median_first_response_seconds IS NULL OR COALESCE(a.response_sample_size, 0) < 3 THEN 1 ELSE 0 END ASC')
+            ->orderByRaw('CASE WHEN a.median_first_response_seconds IS NULL OR COALESCE(a.response_sample_size, 0) < 3 THEN 0 ELSE a.median_first_response_seconds END ASC')
             ->orderByDesc('u.last_online_at')
             ->limit($limit)
             ->get([

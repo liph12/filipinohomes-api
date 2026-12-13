@@ -130,15 +130,20 @@ if (config('app.debug')) {
             'ats-pending'  => $atsMailer('Pending'),
             'ats-expired'  => $atsMailer('Expired'),
             'ats-rejected' => $atsMailer('Rejected'),
+            // One listing, as the email looks for an agent with a single ATS due that day.
             'ats-expiring-soon', 'ats-expiry-expired' => new AtsExpiryMailer(
-                mode:          $type === 'ats-expiry-expired' ? 'expired' : 'soon',
-                agentName:     $shared['agentName'],
-                listingTitle:  $shared['listingTitle'],
-                listingCode:   $shared['listingCode'],
-                atsExpiration: 'December 25, 2026',
-                atsRemarks:    'Renew your Authority to Sell before the expiration date to avoid any listing downtime.',
-                listingUrl:    $shared['listingUrl'],
-                featuredPhoto: 'https://images.unsplash.com/photo-1568605114967-8130f3a36994?w=400',
+                agentName: $shared['agentName'],
+                items: [[
+                    'mode'      => $type === 'ats-expiry-expired' ? 'expired' : 'soon',
+                    'title'     => $shared['listingTitle'],
+                    'code'      => $shared['listingCode'],
+                    'expires'   => 'December 25, 2026',
+                    'days_left' => $type === 'ats-expiry-expired' ? 0 : 7,
+                    'url'       => $shared['listingUrl'],
+                    'photo'     => 'https://images.unsplash.com/photo-1568605114967-8130f3a36994?w=400',
+                    'remarks'   => 'Renew your Authority to Sell before the expiration date to avoid any listing downtime.',
+                ]],
+                listingsUrl: $shared['listingUrl'],
             ),
             'inquiry'  => new InquiryMailer(
                 clientName:    'Maria Santos',

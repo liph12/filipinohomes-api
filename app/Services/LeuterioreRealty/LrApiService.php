@@ -85,7 +85,15 @@ class LrApiService
      * shared with real sign-ins), so the caller can back off before it starves
      * them. Raw payloads are never returned: they carry personal data.
      *
-     * @return array{result: string, status: ?string, http_status: ?int, remaining: ?int, error: ?string}
+     * A found hit also says which sales team LR has the agent on (`team`): the
+     * same payload carries it, and the team sync reads it from here so nobody
+     * has to ask LR twice. It is null for anything but a found hit.
+     *
+     * A found hit also carries the name LR has for the person (`name`, one line, cut to a column's width): the admin LR Match
+     * page shows it before an admin links an address, so a wrong one is seen as somebody else's name. It is null for
+     * anything but a found hit, and nothing else of the payload leaves this class.
+     *
+     * @return array{result: string, status: ?string, http_status: ?int, remaining: ?int, error: ?string, team: ?array{id: ?int, name: string, is_leader: bool}, name: ?string}
      */
     public function lookupAgentStatus(string $email): array
     {
@@ -124,15 +132,16 @@ class LrApiService
             return $this->statusLookup(self::LOOKUP_ERROR, http: $code, remaining: $remaining, error: 'identity mismatch');
         }
 
-        return $this->statusLookup(
+        // array_merge, not `+`: the union keeps the LEFT value, and statusLookup() already has team => null.
+        return array_merge($this->statusLookup(
             self::LOOKUP_FOUND,
             status: LrAgentStatus::normalize($body['status']),
             http: $code,
             remaining: $remaining,
-        );
+        ), ['team' => self::teamOf($body), 'name' => self::nameOf($body)]);
     }
 
-    /** @return array{result: string, status: ?string, http_status: ?int, remaining: ?int, error: ?string} */
+    /** @return array{result: string, status: ?string, http_status: ?int, remaining: ?int, error: ?string, team: ?array{id: ?int, name: string, is_leader: bool}, name: ?string} */
     private function statusLookup(string $result, ?string $status = null, ?int $http = null, ?int $remaining = null, ?string $error = null): array
     {
         return [
@@ -141,6 +150,52 @@ class LrApiService
             'http_status' => $http,
             'remaining' => $remaining,
             'error' => $error !== null ? substr($error, 0, 500) : null,
+            'team' => null,
+            'name' => null,
+        ];
+    }
+
+    /** The person's name in an agent payload, on one line; null when LR sends none. */
+    private static function nameOf(array $body): ?string
+    {
+        $name = is_scalar($body['name'] ?? null) ? trim((string) preg_replace('/\s+/u', ' ', (string) $body['name'])) : '';
+
+        return $name === '' ? null : mb_substr($name, 0, 191);
+    }
+
+    /** The width of agents.lr_team_name; LR's name is cut to it for the same reason its status is (LrAgentStatus::MAX_LENGTH). */
+    public const TEAM_NAME_MAX_LENGTH = 191;
+
+    /**
+     * The sales team in an agent payload: `team.sales_team.teamname` (and `.id`
+     * when LR sends one) and `team.isleader`.
+     *
+     * Read defensively, because nobody has seen what LR sends for an agent with
+     * no team: a missing block, a null, an empty name or a shape we do not know
+     * all mean "LR has no team for this agent" — an answer, never an error. An
+     * agent with no team cannot be its leader, whatever the flag says.
+     *
+     * @return array{id: ?int, name: string, is_leader: bool}
+     */
+    private static function teamOf(array $body): array
+    {
+        $team = is_array($body['team'] ?? null) ? $body['team'] : [];
+        $sales = is_array($team['sales_team'] ?? null) ? $team['sales_team'] : [];
+
+        $name = is_scalar($sales['teamname'] ?? null) ? (string) $sales['teamname'] : '';
+        // One line, single spaces: LR names arrive with stray spaces and line breaks.
+        $name = mb_substr(trim((string) preg_replace('/\s+/u', ' ', $name)), 0, self::TEAM_NAME_MAX_LENGTH);
+
+        if ($name === '') {
+            return ['id' => null, 'name' => '', 'is_leader' => false];
+        }
+
+        $id = $sales['id'] ?? null;
+
+        return [
+            'id' => is_numeric($id) && (int) $id > 0 ? (int) $id : null,
+            'name' => $name,
+            'is_leader' => in_array($team['isleader'] ?? null, [1, '1', true], true),
         ];
     }
 

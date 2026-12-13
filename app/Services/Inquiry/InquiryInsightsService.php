@@ -3,6 +3,7 @@
 namespace App\Services\Inquiry;
 
 use App\Support\IslandMap;
+use App\Support\LeadChannel;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -57,6 +58,12 @@ abstract class InquiryInsightsService
     protected ?string $originCity = null;
 
     /**
+     * Marketing-channel scope (chats.lead_channel): one channel key, or 'unknown' for inquiries whose channel was not
+     * recorded. Only the endpoints that pass `lead_channel` apply it.
+     */
+    protected ?string $leadChannel = null;
+
+    /**
      * Viewport-driven mode (the map heatmap). When $levelOverride is set, the
      * cluster query groups at that admin level directly, and the bounding box
      * (set below) restricts to properties currently on screen — so panning /
@@ -92,6 +99,7 @@ abstract class InquiryInsightsService
         $this->originCountry = $filters['origin_country'] ?? null;
         $this->originRegion  = $filters['origin_region'] ?? null;
         $this->originCity    = $filters['origin_city'] ?? null;
+        $this->leadChannel   = isset($filters['lead_channel']) && $filters['lead_channel'] !== '' ? (string) $filters['lead_channel'] : null;
 
         $this->levelOverride = $filters['level'] ?? null;
         $this->minLat = isset($filters['min_lat']) ? (float) $filters['min_lat'] : null;
@@ -322,6 +330,18 @@ abstract class InquiryInsightsService
         }
         if ($this->originCity) {
             $q->whereRaw($this->originCityExpr() . ' = ?', [$this->originCity]);
+        }
+
+        // Marketing channel (where the client came from). A host that has not run the migration has no such column, so a
+        // channel filter there matches nothing rather than failing the report.
+        if ($this->leadChannel !== null) {
+            if (! LeadChannel::ready()) {
+                $q->whereRaw('1 = 0');
+            } elseif ($this->leadChannel === 'unknown') {
+                $q->whereNull('chats.lead_channel');
+            } else {
+                $q->where('chats.lead_channel', $this->leadChannel);
+            }
         }
 
         // Viewport bounding box (map heatmap) — restrict to properties whose
