@@ -7,7 +7,7 @@ use Illuminate\Support\Str;
 /**
  * The one line Recent activity (System Settings) shows for what a tool answered: "25 rows, 1,784 in all". Made from the
  * sizes of the lists in the answer and its numbers only, so it holds no names and no text, and is kept for every tool
- * (McpAudit), even one that keeps no text of its answers (McpTool::keepsAnswer).
+ * (McpAudit), next to the text of the answer itself.
  */
 final class McpAnswerSummary
 {

@@ -65,16 +65,6 @@ abstract class McpTool extends Tool
     }
 
     /**
-     * Whether the record keeps the text of what the tool answered, for the call's details in Recent activity. Yes by
-     * default; a tool whose answers hold what clients wrote (an inbox, leads, inquiries) or a credential (an upload
-     * link) says no. The one-line summary of the answer's size is kept either way: it holds no names or values.
-     */
-    protected function keepsAnswer(): bool
-    {
-        return true;
-    }
-
-    /**
      * What the record keeps of a refusal. The caller is told the message either way; a tool whose messages repeat what
      * it was sent (and so words someone wrote) keeps less than the whole of it.
      */
@@ -182,7 +172,7 @@ abstract class McpTool extends Tool
             return $this->broke($actor, $request, $e, $started);
         }
 
-        $this->record($actor, $this->kept($input), 'ok', null, $started, strlen($json), $answer, $this->keepsAnswer() ? $json : null);
+        $this->record($actor, $this->kept($input), 'ok', null, $started, strlen($json), $answer, $json);
 
         return Response::text($json);
     }

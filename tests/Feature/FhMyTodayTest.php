@@ -723,12 +723,13 @@ class FhMyTodayTest extends TestCase
         $this->today($this->leaderKey);
         $this->team();
 
-        // The only things kept are the AI Report's numbers (fhone:*, and the locks that work them out once) and the server's own
-        // per-key limiter (fhmcp-key:*); no key is named for a person, a brief or the day.
+        // The only things kept are the AI Report's numbers (fhone:*, and the locks that work them out once), the server's own
+        // per-key limiter (fhmcp-key:*) and whether the audit can keep answers (mcp_audit.*); no key is named for a person, a
+        // brief or the day.
         $this->assertNotEmpty(array_filter($keys, fn (string $key): bool => str_starts_with($key, 'fhone:')));
 
         foreach ($keys as $key) {
-            $this->assertMatchesRegularExpression('/^(fhone:|fhmcp-key:)/', $key);
+            $this->assertMatchesRegularExpression('/^(fhone:|fhmcp-key:|mcp_audit\.)/', $key);
             $this->assertStringNotContainsString('today', $key);
         }
 

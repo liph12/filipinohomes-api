@@ -86,10 +86,4 @@ abstract class LeadsTool extends ReportTool
 
         return $reader->leads($userId, $actor->agentId, $input, $page, $perPage);
     }
-
-    /** Clients' names and words are not kept: only the size of the answer is. */
-    protected function keepsAnswer(): bool
-    {
-        return false;
-    }
 }

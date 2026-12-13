@@ -214,27 +214,6 @@ final class SaveListingDraft extends McpTool
         return DraftComposer::save($actor->user, $input, $actor->key, $actor->connection);
     }
 
-    /**
-     * Which fields were given, never what they said: what is written on a flyer (names, an owner's number) does
-     * not belong in the record of who asked what.
-     *
-     * @param  array<string, mixed>  $arguments
-     * @return array<string, mixed>
-     */
-    protected function kept(array $arguments): array
-    {
-        $fields = array_keys(array_filter($arguments, fn (mixed $value): bool => $value !== null && $value !== '' && $value !== []));
-        sort($fields);
-
-        return ['fields' => implode(',', $fields)];
-    }
-
-    /** The refusals name what was sent ("the category 'X' is not one FH has"), which is the flyer's text: not kept. */
-    protected function keptError(string $message): string
-    {
-        return 'refused, nothing saved';
-    }
-
     protected function invalid(ValidationException $e): string
     {
         $mistakes = collect($e->errors())->flatten()->unique()->values();
@@ -260,11 +239,5 @@ final class SaveListingDraft extends McpTool
     protected function mishap(): string
     {
         return 'Something went wrong on our side, and the prepared listing may not have been saved. Check with my_listing_drafts before saving again; if it keeps happening, tell the FH team.';
-    }
-
-    /** What a flyer says is not kept: only the size of the answer is. */
-    protected function keepsAnswer(): bool
-    {
-        return false;
     }
 }

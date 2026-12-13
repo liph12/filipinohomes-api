@@ -332,10 +332,10 @@ class McpActivityTest extends TestCase
         McpAudit::forgetAnswersReady();
     }
 
-    /** A tool that answers with two rows of ten, and keeps its answer or not. */
-    private function answeringTool(bool $keeps): FhTool
+    /** A tool that answers with two rows of ten, or (false) with a message a client wrote. */
+    private function answeringTool(bool $rows): FhTool
     {
-        $tool = $keeps
+        $tool = $rows
             ? new #[Name('answering_tool')] #[Description('Answers.')] class extends FhTool
             {
                 public function schema(JsonSchema $schema): array
@@ -358,7 +358,7 @@ class McpActivityTest extends TestCase
                     return ['rows' => [['name' => 'Ana'], ['name' => 'Ben']], 'page' => ['total' => 10, 'page' => 1]];
                 }
             }
-        : new #[Name('private_tool')] #[Description('Answers privately.')] class extends FhTool
+        : new #[Name('inbox_like_tool')] #[Description('Answers with a message.')] class extends FhTool
         {
             public function schema(JsonSchema $schema): array
             {
@@ -378,11 +378,6 @@ class McpActivityTest extends TestCase
             protected function answer(array $input, McpActor $actor): array
             {
                 return ['messages' => [['text' => 'call me']]];
-            }
-
-            protected function keepsAnswer(): bool
-            {
-                return false;
             }
         };
 
@@ -416,7 +411,7 @@ class McpActivityTest extends TestCase
         $this->getJson('/api/admin/mcp-calls/'.$rows[0]->id)->assertForbidden();
     }
 
-    public function test_a_tool_that_holds_clients_words_keeps_only_the_size_of_its_answer(): void
+    public function test_a_tool_whose_answer_holds_what_clients_wrote_keeps_it_for_the_admins(): void
     {
         $this->withAnswers();
         Auth::setUser(User::query()->findOrFail($this->id['admin']));
@@ -425,11 +420,10 @@ class McpActivityTest extends TestCase
 
         $row = $this->calls()[0];
         $this->assertSame('1 message', $row->summary);
-        $this->assertSame(0, DB::table('mcp_call_answers')->count());
 
         $this->as($this->id['admin']);
-        $this->assertFalse($this->getJson('/api/admin/mcp-calls')->json('data.0.has_answer'));
-        $this->assertNull($this->getJson('/api/admin/mcp-calls/'.$row->id)->assertOk()->json('answer'));
+        $this->assertTrue($this->getJson('/api/admin/mcp-calls')->json('data.0.has_answer'));
+        $this->assertSame(['messages' => [['text' => 'call me']]], json_decode($this->getJson('/api/admin/mcp-calls/'.$row->id)->assertOk()->json('answer'), true));
     }
 
     public function test_a_host_that_has_not_run_the_migration_still_records_and_lists(): void

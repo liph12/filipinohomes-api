@@ -101,10 +101,4 @@ final class FhInquiries extends ReportTool
 
         return $unused === [] ? [] : [implode(', ', $unused).': not used when chat_id asks for one inquiry'];
     }
-
-    /** What clients wrote is not kept: only the size of the answer is. */
-    protected function keepsAnswer(): bool
-    {
-        return false;
-    }
 }

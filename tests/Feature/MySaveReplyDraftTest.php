@@ -471,7 +471,7 @@ class MySaveReplyDraftTest extends TestCase
         $this->assertStringNotContainsString('confirm', strtolower($raw['text']), 'a draft is not a change to confirm');
     }
 
-    public function test_the_record_of_the_call_keeps_which_arguments_were_given_and_never_the_words(): void
+    public function test_the_record_of_the_call_keeps_the_words_for_the_admins(): void
     {
         $this->saved($this->save($this->agentKey, $this->id['own'], 'A private sentence about the viewing'));
         $this->save($this->agentKey, $this->id['own'], '');
@@ -481,12 +481,11 @@ class MySaveReplyDraftTest extends TestCase
         $calls = DB::table('mcp_calls')->where('tool', 'my_save_reply_draft')->orderBy('id')->get();
         $this->assertSame(['ok', 'error', 'refused', 'refused'], $calls->pluck('outcome')->all());
 
-        foreach ($calls as $call) {
-            $this->assertStringNotContainsString('private sentence', (string) $call->arguments.(string) $call->error);
-            $this->assertStringNotContainsString('elsewhere.test', (string) $call->arguments.(string) $call->error);
-        }
-
-        $this->assertSame('chat_id,text', json_decode((string) $calls[0]->arguments, true)['fields']);
+        $this->assertSame(['chat_id' => $this->id['own'], 'text' => 'A private sentence about the viewing'], json_decode((string) $calls[0]->arguments, true));
+        $this->assertSame('Another private sentence about the viewing', json_decode((string) $calls[2]->arguments, true)['text']);
+        $this->assertStringContainsString('elsewhere.test', (string) $calls[3]->arguments);
+        // What the agent's AI was told went wrong is kept too, not a stand-in.
+        $this->assertNotSame('refused, nothing prepared', $calls[2]->error);
     }
 
     public function test_a_team_leader_may_draft_for_their_own_inquiry_and_not_for_a_members(): void

@@ -12,9 +12,9 @@ use App\Models\User;
 use App\Services\ListingDrafts\DraftOwner;
 use App\Services\ListingDrafts\DraftSwitch;
 use App\Services\McpOAuth\OAuthClients;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\RateLimiter;
@@ -928,14 +928,12 @@ class FhMcpListingDraftsTest extends TestCase
 
     // ── What is on record, and what a save touches ─────────────────────────
 
-    public function test_the_audit_keeps_which_fields_were_sent_and_never_what_they_said(): void
+    public function test_the_audit_keeps_what_was_sent_for_the_admins_with_numbers_and_emails_blanked(): void
     {
         DraftSwitch::set(DraftSwitch::ON);
 
         $this->save($this->house(['notes' => 'Owner is Juan dela Cruz, ask for Maria']));
         $this->tool('save_listing_draft', ['title' => 'Too short', 'category' => 'Villa'], $this->a1Key);
-        // A refusal repeats what it was sent, so it is the error column's turn to be checked: the whole text of what
-        // was sent can be in the message the caller is told, and none of it is in the record.
         $told = $this->tool('save_listing_draft', ['title' => 'For Sale: Townhouse in Lahug', 'category' => 'Owner Juan 0917 123 4567 call', 'furnishing' => 'juan@example.com'], $this->a1Key);
         $this->assertTrue($told['is_error']);
 
@@ -944,21 +942,27 @@ class FhMcpListingDraftsTest extends TestCase
         $this->assertCount(3, $rows);
         $this->assertSame(['ok', 'error', 'error'], $rows->pluck('outcome')->all());
         $this->assertSame('save_listing_draft', $rows[0]->tool);
+        $this->assertNull($rows[0]->error);
 
+        // What was sent is kept as it was sent, for Recent activity (System Settings, admins only).
+        $saved = json_decode((string) $rows[0]->arguments, true);
+        $this->assertSame('Owner is Juan dela Cruz, ask for Maria', $saved['notes']);
+        $this->assertSame('For Sale: 3BR Townhouse in Lahug, Cebu City', $saved['title']);
+        $this->assertSame("Three-bedroom townhouse in Lahug.\nClose to the IT Park.", $saved['description']);
+        $this->assertSame(['title' => 'Too short', 'category' => 'Villa'], json_decode((string) $rows[1]->arguments, true));
+        $this->assertSame('For Sale: Townhouse in Lahug', json_decode((string) $rows[2]->arguments, true)['title']);
+
+        // And so is what the caller was told went wrong.
+        $this->assertNotSame('refused, nothing saved', $rows[1]->error);
+        $this->assertNotSame('', (string) $rows[1]->error);
+
+        // A phone number or an email address is blanked in the record all the same.
         foreach ($rows as $row) {
-            foreach (['Townhouse', 'Lahug', 'Salinas', 'Juan', 'Maria', 'Villa', 'Too short', 'IT Park', '0917', 'example.com'] as $said) {
-                $this->assertStringNotContainsString($said, (string) $row->arguments, 'what was said stays out of the record');
-                $this->assertStringNotContainsString($said, (string) $row->error, 'and out of what the record says went wrong');
+            foreach (['0917', '123 4567', 'example.com'] as $said) {
+                $this->assertStringNotContainsString($said, (string) $row->arguments);
+                $this->assertStringNotContainsString($said, (string) $row->error);
             }
         }
-
-        $this->assertNull($rows[0]->error);
-        $this->assertSame('refused, nothing saved', $rows[1]->error);
-        $this->assertSame('refused, nothing saved', $rows[2]->error);
-        $this->assertStringContainsString('category', (string) $rows[0]->arguments);
-        $this->assertStringContainsString('notes', (string) $rows[0]->arguments);
-        $this->assertSame(['fields' => 'category,title'], json_decode((string) $rows[1]->arguments, true));
-        $this->assertSame(['fields' => 'category,furnishing,title'], json_decode((string) $rows[2]->arguments, true));
     }
 
     public function test_what_a_tool_leaves_in_the_audits_error_has_its_numbers_and_emails_blanked(): void
@@ -1222,7 +1226,7 @@ class FhMcpListingDraftsTest extends TestCase
             $this->assertDoesNotMatchRegularExpression($forbidden, (string) file_get_contents($file->getPathname()), $file->getFilename().' can write');
         }
 
-        $this->assertGreaterThanOrEqual(9, $scanned, "the scan found the drafts code");
+        $this->assertGreaterThanOrEqual(9, $scanned, 'the scan found the drafts code');
 
         // The model: nothing builds or changes one anywhere else, however the statement is put together.
         $statics = '/ListingDraft::(?:create|forceCreate|insert|insertOrIgnore|update|upsert|destroy|truncate|firstOrCreate|updateOrCreate|updateOrInsert)\(/';

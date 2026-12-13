@@ -1023,15 +1023,14 @@ class FhLeadsTest extends TestCase
         $this->assertGreaterThan(10, DB::table('mcp_calls')->where('tool', 'fh_leads')->where('outcome', 'ok')->count());
     }
 
-    public function test_the_calls_record_keeps_that_a_name_was_searched_for_and_not_the_name(): void
+    public function test_the_calls_record_keeps_the_name_that_was_searched_for_the_admins(): void
     {
         $this->leads(['search' => 'dela cruz', 'kind' => 'buyer']);
 
-        $kept = (string) DB::table('mcp_calls')->where('tool', 'fh_leads')->orderByDesc('id')->value('arguments');
+        $kept = json_decode((string) DB::table('mcp_calls')->where('tool', 'fh_leads')->orderByDesc('id')->value('arguments'), true);
 
-        $this->assertStringContainsString('(a name, 9 characters)', $kept);
-        $this->assertStringNotContainsString('cruz', $kept);
-        $this->assertStringContainsString('buyer', $kept);
+        $this->assertSame('dela cruz', $kept['search']);
+        $this->assertSame('buyer', $kept['kind']);
     }
 
     // ── What it asks of the database ───────────────────────────────────────

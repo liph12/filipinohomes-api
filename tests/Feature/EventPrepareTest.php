@@ -6,6 +6,8 @@ use App\Mcp\Apps\EventCoverApp;
 use App\Mcp\Servers\FilipinoHomesServer;
 use App\Mcp\Support\Capability;
 use App\Mcp\Support\McpKeys;
+use App\Mcp\Support\McpLinks;
+use App\Models\Agent;
 use App\Models\CompanyEvent;
 use App\Models\CompanyEventPhoto;
 use App\Models\McpPendingAction;
@@ -381,10 +383,10 @@ class EventPrepareTest extends TestCase
         $this->assertStringContainsString('Done through Claude', (string) $audit->description);
         $this->assertSame($this->id['admin'], (int) $audit->user_id);
 
-        // What the call kept of the ask: which fields were given, never what they said.
-        $kept = (string) DB::table('mcp_calls')->where('tool', 'fh_event_prepare')->value('arguments');
-        $this->assertStringNotContainsString('Radisson', $kept);
-        $this->assertStringContainsString('registration_open', $kept);
+        // What the call kept of the ask: all of it, for the admins' Recent activity.
+        $kept = json_decode((string) DB::table('mcp_calls')->where('tool', 'fh_event_prepare')->value('arguments'), true);
+        $this->assertSame('Radisson Blu Cebu', $kept['place']);
+        $this->assertTrue($kept['registration_open']);
     }
 
     public function test_an_agent_and_a_team_leader_save_their_own_hidden_events_and_are_pointed_to_their_own_dashboard(): void
@@ -961,9 +963,10 @@ class EventPrepareTest extends TestCase
         $this->assertSame('company', $kept['registration_fields'][0]['key']);
         $this->assertSame([null, '09:00', null], $kept['day_times']);
 
-        // The activity log records the fields that changed; a prepared event leaves the call's arguments as which fields were given.
-        $this->assertStringContainsString('registration_fields', (string) DB::table('mcp_calls')->where('tool', 'fh_event_prepare')->value('arguments'));
-        $this->assertStringNotContainsString('Company', (string) DB::table('mcp_calls')->where('tool', 'fh_event_prepare')->value('arguments'));
+        // The call's arguments are kept as they were sent, lists included, for the admins' Recent activity.
+        $asked = json_decode((string) DB::table('mcp_calls')->where('tool', 'fh_event_prepare')->value('arguments'), true);
+        $this->assertSame('Company', $asked['registration_fields'][0]['label']);
+        $this->assertSame([null, '09:00', null], $asked['day_times']);
     }
 
     public function test_a_new_event_with_nothing_more_says_everything_it_does_not_have_yet(): void
@@ -1477,7 +1480,7 @@ class EventPrepareTest extends TestCase
         $both = $this->agentEvent('Both Places', 'u3', 'both', ['is_public' => 1]);
         $draft = $this->agentEvent('Still Private', 'u3', 'own_page', ['is_public' => 0]);
         $company = $this->makeEvent('Company Summit', $this->id['admin'], ['is_public' => 1]);
-        $site = \App\Mcp\Support\McpLinks::site();
+        $site = McpLinks::site();
 
         $admin = collect($this->tool('fh_events', [], $this->adminKey)['data']['events'])->keyBy('id');
         // While agents do not choose, every agent event is on its agent's page only (what was chosen is kept, and comes back).
@@ -1486,7 +1489,7 @@ class EventPrepareTest extends TestCase
         $this->assertSame("{$site}/website/agent-page/events/both-places", $admin[$both]['public_page']);
         $this->assertArrayNotHasKey('also_at', $admin[$both]);
         $this->assertSame("{$site}/website/agent-page/events/still-private", $admin[$draft]['public_page_once_published'], 'an event that is not public yet has the address it will have');
-        $this->assertSame(\App\Services\Events\AgentEventPlacement::nameOf(\App\Models\Agent::query()->find($this->id['a3'])), $admin[$both]['made_by']);
+        $this->assertSame(AgentEventPlacement::nameOf(Agent::query()->find($this->id['a3'])), $admin[$both]['made_by']);
         $this->assertArrayNotHasKey('made_by', $admin[$company]);
         $this->assertSame('The Filipino Homes events page', $admin[$company]['appears_on']);
         $this->assertSame("{$site}/events/company-summit", $admin[$company]['public_page']);

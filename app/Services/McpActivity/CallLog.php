@@ -144,8 +144,8 @@ final class CallLog
     }
 
     /**
-     * The text the AI was told back for a call, or null when none was kept (an older call, a tool that keeps none:
-     * McpTool::keepsAnswer, a host that has not run the migration). Read when a call's details are opened.
+     * The text the AI was told back for a call, or null when none was kept (a call made before answers were kept for
+     * its tool, a host that has not run the migration). Read when a call's details are opened.
      */
     private function answer(int $callId): ?string
     {

@@ -83,21 +83,6 @@ final class FhLeads extends ReportTool
         ] + McpPage::rules();
     }
 
-    /**
-     * A name that was looked for is a client's; the record of the call keeps that one was, and how long, not who.
-     *
-     * @param  array<string, mixed>  $arguments
-     * @return array<string, mixed>
-     */
-    protected function kept(array $arguments): array
-    {
-        if (isset($arguments['search']) && $arguments['search'] !== '') {
-            $arguments['search'] = '(a name, '.mb_strlen(is_string($arguments['search']) ? $arguments['search'] : '').' characters)';
-        }
-
-        return $arguments;
-    }
-
     protected function answer(array $input, McpActor $actor): array
     {
         $reader = app(LeadReader::class);
@@ -115,11 +100,5 @@ final class FhLeads extends ReportTool
         [$page, $perPage] = McpPage::of($input);
 
         return $reader->leads($input, $page, $perPage);
-    }
-
-    /** Clients' names and words are not kept: only the size of the answer is. */
-    protected function keepsAnswer(): bool
-    {
-        return false;
     }
 }

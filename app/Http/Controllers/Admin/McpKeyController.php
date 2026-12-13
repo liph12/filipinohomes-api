@@ -226,7 +226,7 @@ class McpKeyController extends Controller
 
     /**
      * GET /admin/mcp-calls/{id}: one call as the list shows it, with what the AI was told back when its text was kept
-     * (McpTool::keepsAnswer). Read when a call's details are opened, so the list does not carry every answer.
+     * (every tool's, since the answers' migration). Read when a call's details are opened, so the list does not carry every answer.
      */
     public function call(int $id, CallLog $log): JsonResponse
     {

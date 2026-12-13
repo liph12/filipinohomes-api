@@ -538,14 +538,14 @@ class FhReactivationPrepareTest extends TestCase
         $this->assertSame(3, McpPendingAction::query()->count());
     }
 
-    public function test_the_call_on_record_keeps_which_arguments_were_given_and_not_the_note(): void
+    public function test_the_call_on_record_keeps_what_was_asked_with_the_note_for_the_admins(): void
     {
         $this->tool(['request_id' => $this->id['req_donita'], 'decision' => 'decline', 'note' => 'A private remark about the agent']);
 
-        $kept = (string) DB::table('mcp_calls')->where('tool', self::TOOL)->value('arguments');
+        $kept = json_decode((string) DB::table('mcp_calls')->where('tool', self::TOOL)->value('arguments'), true);
 
-        $this->assertStringNotContainsString('A private remark', $kept);
-        $this->assertStringContainsString('note', $kept);
+        $this->assertSame('A private remark about the agent', $kept['note']);
+        $this->assertSame('decline', $kept['decision']);
     }
 
     // ── What the person is shown, from live data ────────────────────────────

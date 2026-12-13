@@ -404,15 +404,14 @@ class FhMcpListingDraftLeadTest extends TestCase
         $this->assertNothingPersonal((string) json_encode(DraftPresenter::summary($this->draft($id))), 'the summary');
         $this->assertNothingPersonal((string) json_encode(DraftPresenter::row($this->draft($id))), 'the row of a list');
 
-        // The record of the calls keeps which fields were given, as for any save, and the lead's number is not even that.
+        // The record of the calls keeps what was asked, for the admins' Recent activity: the lead's number, not the lead.
         $rows = DB::table('mcp_calls')->orderBy('id')->get();
         $this->assertCount(4, $rows);
-        $this->assertSame(['fields' => 'lead_id'], json_decode((string) $rows[0]->arguments, true));
-        $this->assertSame(['fields' => 'draft_id,price'], json_decode((string) $rows[1]->arguments, true));
+        $this->assertSame(['lead_id' => $lead], json_decode((string) $rows[0]->arguments, true));
+        $this->assertSame(['draft_id' => $id, 'price' => 4000000], json_decode((string) $rows[1]->arguments, true));
 
         foreach ($rows as $row) {
             $this->assertNothingPersonal((string) json_encode($row), 'a record of a call');
-            $this->assertStringNotContainsString((string) $lead.'"', (string) $row->arguments, 'the lead\'s number is not kept');
         }
     }
 
@@ -573,8 +572,8 @@ class FhMcpListingDraftLeadTest extends TestCase
         // On record as refused, with the same words each time.
         $rows = DB::table('mcp_calls')->orderBy('id')->get();
         $this->assertSame(['refused', 'refused', 'refused'], $rows->pluck('outcome')->all());
-        $this->assertSame(['refused, nothing saved'], $rows->pluck('error')->unique()->values()->all());
-        $this->assertSame(['fields' => 'lead_id'], json_decode((string) $rows[1]->arguments, true));
+        $this->assertSame(['There is no lead with that id.'], $rows->pluck('error')->unique()->values()->all());
+        $this->assertSame(['lead_id' => $theirs], json_decode((string) $rows[1]->arguments, true));
     }
 
     public function test_the_callers_own_buyer_lead_cannot_start_a_listing_and_is_told_why(): void
