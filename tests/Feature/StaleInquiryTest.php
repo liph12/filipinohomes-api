@@ -710,8 +710,8 @@ class StaleInquiryTest extends TestCase
 
         // i2 (30 h, no reply) and i6 (only the assistant replied) are theirs no more; i3 (2 h) and i4 (answered) still are.
         foreach (['i2', 'i6'] as $key) {
-            $this->getJson("/api/chats/{$this->id[$key.'Chat']}")->assertStatus(410)->assertJsonPath('message', InquiryExpiry::EXPIRED_MESSAGE);
-            $this->getJson("/api/messages?conversation_id={$this->id[$key]}")->assertStatus(410)->assertJsonPath('message', InquiryExpiry::EXPIRED_MESSAGE);
+            $this->getJson("/api/chats/{$this->id[$key.'Chat']}")->assertStatus(410)->assertJsonPath('message', InquiryExpiry::MESSAGE);
+            $this->getJson("/api/messages?conversation_id={$this->id[$key]}")->assertStatus(410)->assertJsonPath('message', InquiryExpiry::MESSAGE);
             $this->postJson('/api/messages', ['conversation_id' => $this->id[$key], 'body' => 'Hello'])->assertStatus(410);
             $this->postJson("/api/conversations/{$this->id[$key]}/mark-read")->assertStatus(410);
         }
@@ -757,7 +757,7 @@ class StaleInquiryTest extends TestCase
         DB::table('messages')->insert(['conversation_id' => $this->id['i2'], 'user_id' => $this->id['admin'], 'body' => 'Following up', 'created_at' => now()->toDateTimeString(), 'updated_at' => now()->toDateTimeString()]);
         $this->getJson("/api/chats/{$this->id['i2Chat']}")->assertOk();
 
-        // i6 handed to another agent: the clock restarts for the new one, and the old one is told it was passed on.
+        // i6 handed to another agent: the clock restarts for the new one, and the old one gets the same "no longer available" message.
         $this->as('sec');
         $this->reassign('i6', 'activeU', 'targetU')->assertOk();
 
@@ -766,8 +766,8 @@ class StaleInquiryTest extends TestCase
         $this->getJson("/api/messages?conversation_id={$this->id['i6']}")->assertOk();
 
         $this->as('activeU');
-        $this->getJson("/api/chats/{$this->id['i6Chat']}")->assertStatus(410)->assertJsonPath('message', InquiryExpiry::MOVED_MESSAGE);
-        $this->getJson("/api/messages?conversation_id={$this->id['i6']}")->assertStatus(410)->assertJsonPath('message', InquiryExpiry::MOVED_MESSAGE);
+        $this->getJson("/api/chats/{$this->id['i6Chat']}")->assertStatus(410)->assertJsonPath('message', InquiryExpiry::MESSAGE);
+        $this->getJson("/api/messages?conversation_id={$this->id['i6']}")->assertStatus(410)->assertJsonPath('message', InquiryExpiry::MESSAGE);
 
         // Not theirs and never was: the usual refusal.
         $this->getJson("/api/chats/{$this->id['i5Chat']}")->assertForbidden();

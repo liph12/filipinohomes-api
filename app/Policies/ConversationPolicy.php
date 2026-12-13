@@ -46,9 +46,9 @@ class ConversationPolicy
             return true;
         }
 
-        // The agent it was handed over from is told so, rather than "not allowed".
+        // The agent it was handed over from gets the same message, rather than "not allowed".
         return app(InquiryExpiry::class)->movedFrom($conversation, $user)
-            ? Response::denyWithStatus(410, InquiryExpiry::MOVED_MESSAGE)
+            ? Response::denyWithStatus(410, InquiryExpiry::MESSAGE)
             : false;
     }
 
@@ -71,7 +71,7 @@ class ConversationPolicy
     private function unavailable(User $user, Conversation $conversation): ?Response
     {
         return app(InquiryExpiry::class)->expired($conversation, $user)
-            ? Response::denyWithStatus(410, InquiryExpiry::EXPIRED_MESSAGE)
+            ? Response::denyWithStatus(410, InquiryExpiry::MESSAGE)
             : null;
     }
 

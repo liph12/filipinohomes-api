@@ -32,7 +32,7 @@ class ChatPolicy
         // An inquiry the assigned agent let sit for 24 hours is no longer theirs to open (see InquiryExpiry).
         $active = $chat->activeConversation;
         if ($active && $expiry->expired($active, $user)) {
-            return Response::denyWithStatus(410, InquiryExpiry::EXPIRED_MESSAGE);
+            return Response::denyWithStatus(410, InquiryExpiry::MESSAGE);
         }
 
         $allowed = $chat->conversations()
@@ -43,9 +43,9 @@ class ChatPolicy
             return true;
         }
 
-        // The agent it was handed over from is told so, rather than "not allowed".
+        // The agent it was handed over from gets the same message, rather than "not allowed".
         return $expiry->chatMovedFrom($chat, $user)
-            ? Response::denyWithStatus(410, InquiryExpiry::MOVED_MESSAGE)
+            ? Response::denyWithStatus(410, InquiryExpiry::MESSAGE)
             : false;
     }
 

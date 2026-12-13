@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\Schema;
  * An approved listing inquiry nobody on our side has answered goes to Stale Inquiries once it has waited `reply_hours`
  * (StaleInquiryService, the "no_reply" reason: the same wait, from the same moment, with the same idea of "answered"). From
  * then on the agent it was assigned to can no longer open it or reply: a secretary hands it to an active agent, and the
- * agent who let it sit is told so instead of being shown a thread they cannot use. Only the assigned agent is ever locked
+ * agent who let it sit is told it is no longer available (the same words after a hand-over) instead of being shown a thread
+ * they cannot use. Only the assigned agent is ever locked
  * out: an admin, a secretary, the agent's team leader and the client keep their access, and one reply from anyone on our
  * side (a team leader's included) answers it for good.
  *
@@ -24,9 +25,8 @@ use Illuminate\Support\Facades\Schema;
  */
 class InquiryExpiry
 {
-    public const EXPIRED_MESSAGE = 'This inquiry is no longer available. It was not answered within 24 hours, so it has been passed on for follow-up.';
-
-    public const MOVED_MESSAGE = 'This inquiry was passed to another agent.';
+    /** What the agent is told, whether it expired or was handed on: one plain message, nothing about where it went. */
+    public const MESSAGE = 'This inquiry is no longer available. It has been more than 24 hours since it was received.';
 
     /** The hours an inquiry may wait for a reply: the same setting as the Stale Inquiries list. */
     public static function replyHours(): int
