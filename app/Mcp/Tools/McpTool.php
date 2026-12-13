@@ -65,6 +65,16 @@ abstract class McpTool extends Tool
     }
 
     /**
+     * Whether the record keeps the text of what the tool answered, for the call's details in Recent activity. Yes by
+     * default; a tool whose answers hold what clients wrote (an inbox, leads, inquiries) or a credential (an upload
+     * link) says no. The one-line summary of the answer's size is kept either way: it holds no names or values.
+     */
+    protected function keepsAnswer(): bool
+    {
+        return true;
+    }
+
+    /**
      * What the record keeps of a refusal. The caller is told the message either way; a tool whose messages repeat what
      * it was sent (and so words someone wrote) keeps less than the whole of it.
      */
@@ -172,7 +182,7 @@ abstract class McpTool extends Tool
             return $this->broke($actor, $request, $e, $started);
         }
 
-        $this->record($actor, $this->kept($input), 'ok', null, $started, strlen($json));
+        $this->record($actor, $this->kept($input), 'ok', null, $started, strlen($json), $answer, $this->keepsAnswer() ? $json : null);
 
         return Response::text($json);
     }
@@ -193,9 +203,12 @@ abstract class McpTool extends Tool
         return Response::error($message);
     }
 
-    /** @param  array<string, mixed>  $arguments */
-    private function record(McpActor $actor, array $arguments, string $outcome, ?string $error, int|float $started, int $bytes): void
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @param  array<string, mixed>|null  $answer
+     */
+    private function record(McpActor $actor, array $arguments, string $outcome, ?string $error, int|float $started, int $bytes, ?array $answer = null, ?string $answerText = null): void
     {
-        McpAudit::record($actor, $this->name(), $arguments, $outcome, $error, (int) round((hrtime(true) - $started) / 1e6), $bytes);
+        McpAudit::record($actor, $this->name(), $arguments, $outcome, $error, (int) round((hrtime(true) - $started) / 1e6), $bytes, $answer, $answerText);
     }
 }

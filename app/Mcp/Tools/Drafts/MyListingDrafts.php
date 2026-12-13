@@ -82,4 +82,10 @@ final class MyListingDrafts extends FhTool
             ])->values()->all(),
         ];
     }
+
+    /** What a flyer says is not kept: only the size of the answer is. */
+    protected function keepsAnswer(): bool
+    {
+        return false;
+    }
 }

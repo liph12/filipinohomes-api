@@ -261,4 +261,10 @@ final class SaveListingDraft extends McpTool
     {
         return 'Something went wrong on our side, and the prepared listing may not have been saved. Check with my_listing_drafts before saving again; if it keeps happening, tell the FH team.';
     }
+
+    /** What a flyer says is not kept: only the size of the answer is. */
+    protected function keepsAnswer(): bool
+    {
+        return false;
+    }
 }

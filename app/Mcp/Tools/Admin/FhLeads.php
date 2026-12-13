@@ -116,4 +116,10 @@ final class FhLeads extends ReportTool
 
         return $reader->leads($input, $page, $perPage);
     }
+
+    /** Clients' names and words are not kept: only the size of the answer is. */
+    protected function keepsAnswer(): bool
+    {
+        return false;
+    }
 }

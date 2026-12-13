@@ -200,9 +200,9 @@ class McpKeyController extends Controller
     }
 
     /**
-     * GET /admin/mcp-calls?outcome=&tool=&person=&ai=&days=&page=&per_page=: what the AI was asked, newest first, a page at
-     * a time, with how many calls each outcome has within the rest of what was asked for. (`limit` is what the
-     * first version of the list sent, and still works as a page size.)
+     * GET /admin/mcp-calls?outcome=&tool=&person=&ai=&role=&q=&days=&sort=&dir=&page=&per_page=: what the AI was asked,
+     * newest first unless sorted otherwise, a page at a time, with how many calls each outcome has within the rest of
+     * what was asked for. (`limit` is what the first version of the list sent, and still works as a page size.)
      */
     public function calls(Request $request, CallLog $log): JsonResponse
     {
@@ -215,9 +215,26 @@ class McpKeyController extends Controller
             'person' => ['nullable', 'integer', 'min:1'],
             'ai' => ['nullable', Rule::in(CallLog::AIS)],
             'days' => ['nullable', 'integer', 'min:1', 'max:365'],
+            'role' => ['nullable', Rule::in(CallLog::ROLES)],
+            'q' => ['nullable', 'string', 'max:'.CallLog::SEARCH_MAX],
+            'sort' => ['nullable', Rule::in(array_keys(CallLog::SORTS))],
+            'dir' => ['nullable', Rule::in(['asc', 'desc'])],
         ]);
 
         return response()->json($log->page($data, (int) ($data['page'] ?? 1), (int) ($data['per_page'] ?? $data['limit'] ?? 50)));
+    }
+
+    /**
+     * GET /admin/mcp-calls/{id}: one call as the list shows it, with what the AI was told back when its text was kept
+     * (McpTool::keepsAnswer). Read when a call's details are opened, so the list does not carry every answer.
+     */
+    public function call(int $id, CallLog $log): JsonResponse
+    {
+        $one = $log->one($id);
+
+        abort_if($one === null, 404);
+
+        return response()->json($one);
     }
 
     /**

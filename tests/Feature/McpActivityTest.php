@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Mcp\Support\McpActor;
+use App\Mcp\Support\McpAnswerSummary;
+use App\Mcp\Support\McpAudit;
 use App\Mcp\Support\McpKeys;
 use App\Mcp\Support\McpRole;
 use App\Mcp\Support\RecordedCallTool;
@@ -319,6 +321,181 @@ class McpActivityTest extends TestCase
         foreach (['outcome=maybe', 'ai=bard', 'days=0', 'per_page=500', 'person=abc'] as $query) {
             $this->getJson('/api/admin/mcp-calls?'.$query)->assertUnprocessable();
         }
+    }
+
+    // ── What was told back ──────────────────────────────────────────────────
+
+    /** The summary column and the answers table (the migration a host runs by hand). */
+    private function withAnswers(): void
+    {
+        (require database_path('migrations/2026_12_13_000007_add_answers_to_mcp_calls.php'))->up();
+        McpAudit::forgetAnswersReady();
+    }
+
+    /** A tool that answers with two rows of ten, and keeps its answer or not. */
+    private function answeringTool(bool $keeps): FhTool
+    {
+        $tool = $keeps
+            ? new #[Name('answering_tool')] #[Description('Answers.')] class extends FhTool
+            {
+                public function schema(JsonSchema $schema): array
+                {
+                    return [];
+                }
+
+                protected function open(User $user, McpRole $role): bool
+                {
+                    return true;
+                }
+
+                protected function rules(): array
+                {
+                    return ['city' => ['nullable', 'string']];
+                }
+
+                protected function answer(array $input, McpActor $actor): array
+                {
+                    return ['rows' => [['name' => 'Ana'], ['name' => 'Ben']], 'page' => ['total' => 10, 'page' => 1]];
+                }
+            }
+        : new #[Name('private_tool')] #[Description('Answers privately.')] class extends FhTool
+        {
+            public function schema(JsonSchema $schema): array
+            {
+                return [];
+            }
+
+            protected function open(User $user, McpRole $role): bool
+            {
+                return true;
+            }
+
+            protected function rules(): array
+            {
+                return [];
+            }
+
+            protected function answer(array $input, McpActor $actor): array
+            {
+                return ['messages' => [['text' => 'call me']]];
+            }
+
+            protected function keepsAnswer(): bool
+            {
+                return false;
+            }
+        };
+
+        return $tool;
+    }
+
+    public function test_what_the_ai_was_told_back_is_kept_and_opened_from_its_details(): void
+    {
+        $this->withAnswers();
+        Auth::setUser(User::query()->findOrFail($this->id['admin']));
+
+        $this->assertFalse($this->answeringTool(true)->handle(new McpRequest(['city' => 'Cebu']))->isError());
+
+        $rows = $this->calls();
+        $this->assertCount(1, $rows);
+        $this->assertSame('2 rows, 10 in all', $rows[0]->summary);
+
+        $this->as($this->id['admin']);
+        $listed = $this->getJson('/api/admin/mcp-calls')->assertOk()->json('data.0');
+        $this->assertSame('2 rows, 10 in all', $listed['summary']);
+        $this->assertTrue($listed['has_answer']);
+        $this->assertArrayNotHasKey('answer', $listed, 'the list never carries the text');
+
+        $told = $this->getJson('/api/admin/mcp-calls/'.$rows[0]->id)->assertOk()->json();
+        $this->assertSame($listed, $told['call'], 'the details carry the call as the list shows it, for a link to them');
+        $this->assertSame(['rows' => [['name' => 'Ana'], ['name' => 'Ben']], 'page' => ['total' => 10, 'page' => 1]], json_decode($told['answer'], true));
+
+        $this->getJson('/api/admin/mcp-calls/999999')->assertNotFound();
+
+        $this->as($this->id['u1']);
+        $this->getJson('/api/admin/mcp-calls/'.$rows[0]->id)->assertForbidden();
+    }
+
+    public function test_a_tool_that_holds_clients_words_keeps_only_the_size_of_its_answer(): void
+    {
+        $this->withAnswers();
+        Auth::setUser(User::query()->findOrFail($this->id['admin']));
+
+        $this->assertFalse($this->answeringTool(false)->handle(new McpRequest([]))->isError());
+
+        $row = $this->calls()[0];
+        $this->assertSame('1 message', $row->summary);
+        $this->assertSame(0, DB::table('mcp_call_answers')->count());
+
+        $this->as($this->id['admin']);
+        $this->assertFalse($this->getJson('/api/admin/mcp-calls')->json('data.0.has_answer'));
+        $this->assertNull($this->getJson('/api/admin/mcp-calls/'.$row->id)->assertOk()->json('answer'));
+    }
+
+    public function test_a_host_that_has_not_run_the_migration_still_records_and_lists(): void
+    {
+        Auth::setUser(User::query()->findOrFail($this->id['admin']));
+
+        $this->assertFalse($this->answeringTool(true)->handle(new McpRequest([]))->isError());
+        $this->assertCount(1, $this->calls());
+
+        $this->as($this->id['admin']);
+        $row = $this->getJson('/api/admin/mcp-calls')->assertOk()->json('data.0');
+        $this->assertNull($row['summary']);
+        $this->assertFalse($row['has_answer']);
+        $this->assertNull($this->getJson('/api/admin/mcp-calls/'.$row['id'])->assertOk()->json('answer'));
+        $this->assertSame($row, $this->getJson('/api/admin/mcp-calls/'.$row['id'])->json('call'));
+    }
+
+    public function test_the_summary_says_only_sizes_and_numbers(): void
+    {
+        $this->assertSame('no rows', McpAnswerSummary::of(['rows' => []]));
+        $this->assertSame('1 listing, 3 agents, 40 in all', McpAnswerSummary::of(['listings' => [1], 'agents' => [1, 2, 3], 'total' => 40]));
+        $this->assertSame('value 1,204', McpAnswerSummary::of(['metric' => 'listings.live', 'value' => 1204]));
+        $this->assertSame('value 3.25', McpAnswerSummary::of(['value' => 3.25]));
+        $this->assertNull(McpAnswerSummary::of(['name' => 'Ana', 'count' => 'x']));
+    }
+
+    public function test_the_list_can_be_searched_sorted_and_narrowed_to_a_role(): void
+    {
+        $this->withAnswers();
+        $this->seedList();
+        $this->as($this->id['admin']);
+
+        $this->assertSame(1, $this->getJson('/api/admin/mcp-calls?role=agent')->json('meta.total'));
+        $this->assertSame(5, $this->getJson('/api/admin/mcp-calls?role=admin')->json('meta.total'));
+
+        $this->assertSame(2, $this->getJson('/api/admin/mcp-calls?q=fh_find')->json('meta.total'));
+        $this->assertSame(5, $this->getJson('/api/admin/mcp-calls?q=boss')->json('meta.total'), 'by who asked');
+        $this->assertSame(1, $this->getJson('/api/admin/mcp-calls?q=limit')->json('meta.total'), 'by the error');
+        $this->assertSame(0, $this->getJson('/api/admin/mcp-calls?q=boss%20my_metric')->json('meta.total'), 'every word must match');
+
+        $first = DB::table('mcp_calls')->min('id');
+        $this->assertSame([$first], array_column($this->getJson('/api/admin/mcp-calls?q=%23'.$first)->json('data'), 'id'), '#id finds that call');
+
+        $oldest = $this->getJson('/api/admin/mcp-calls?sort=when&dir=asc')->json('data');
+        $this->assertSame('fh_guide', $oldest[0]['tool']);
+
+        $byTool = array_column($this->getJson('/api/admin/mcp-calls?sort=tool&dir=asc')->json('data'), 'tool');
+        $this->assertSame(['fh_find', 'fh_find', 'fh_guide', 'fh_metric', 'fh_metric', 'my_metric'], $byTool);
+
+        foreach (['sort=ip', 'dir=up', 'role=boss'] as $query) {
+            $this->getJson('/api/admin/mcp-calls?'.$query)->assertUnprocessable();
+        }
+    }
+
+    public function test_an_answer_goes_with_its_call_after_ninety_days(): void
+    {
+        $this->withAnswers();
+        $this->addCall(['created_at' => now()->subDays(91)]);
+        $this->addCall(['created_at' => now()]);
+
+        foreach (DB::table('mcp_calls')->pluck('id') as $id) {
+            DB::table('mcp_call_answers')->insert(['mcp_call_id' => $id, 'text' => '{}']);
+        }
+
+        $this->assertSame(0, Artisan::call('fhmcp:prune'));
+        $this->assertSame(1, DB::table('mcp_call_answers')->count());
     }
 
     // ── How long it is kept ─────────────────────────────────────────────────

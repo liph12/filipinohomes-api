@@ -102,4 +102,10 @@ abstract class ActionTool extends McpTool
             'note' => 'Nothing has changed yet. The person opens the link, reads what will happen as the website shows it, and presses the button there.',
         ] + $extra;
     }
+
+    /** What a change says (a reply, a name) or hands out (an upload link) is not kept: only the size of the answer is. */
+    protected function keepsAnswer(): bool
+    {
+        return false;
+    }
 }

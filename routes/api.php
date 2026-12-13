@@ -1285,6 +1285,7 @@ Route::middleware('strip.tags')->group(function () {
                 Route::get('/admin/mcp-keys/people', [\App\Http\Controllers\Admin\McpKeyController::class, 'people']);
                 Route::delete('/admin/mcp-keys/{id}', [\App\Http\Controllers\Admin\McpKeyController::class, 'destroy'])->whereNumber('id');
                 Route::get('/admin/mcp-calls', [\App\Http\Controllers\Admin\McpKeyController::class, 'calls']);
+                Route::get('/admin/mcp-calls/{id}', [\App\Http\Controllers\Admin\McpKeyController::class, 'call'])->whereNumber('id');
 
                 // The switch that lets Claude prepare listings, and how much it is used; docs/mcp.md ("Prepared listings").
                 Route::get('/admin/mcp-drafts', [\App\Http\Controllers\Admin\McpDraftSwitchController::class, 'show']);

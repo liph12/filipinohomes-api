@@ -22,6 +22,7 @@ class McpCall extends Model
         'arguments',
         'outcome',
         'error',
+        'summary',
         'duration_ms',
         'bytes',
         'ip',

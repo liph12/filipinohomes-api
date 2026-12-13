@@ -97,4 +97,10 @@ final class FhClients extends ReportTool
             'how_counted' => 'Clients are accounts with the client role. An inquiry is a conversation a client started, on a listing or directly with an agent. inquiries_per_client: clients who inquired, by how many inquiries each sent. client_journey follows the people NEW in each period: anonymous_visitors = devices that first visited then and never made an account; signed_up = clients who signed up then; saved, inquired and inquired_more_than_once are how many of those clients did it at any time since. missed_reply_cost: clients by whether their FIRST inquiry (one that reached an agent) got a reply in the FH chat; inquired_again = sent another inquiry; came_back_to_the_site = were online at least a day after that first inquiry. A phone or WhatsApp reply counts only when the agent marked the inquiry as contacted. The same numbers as the admin Client Insights page (refreshed every 10 minutes).',
         ];
     }
+
+    /** Clients' names are not kept: only the size of the answer is. */
+    protected function keepsAnswer(): bool
+    {
+        return false;
+    }
 }

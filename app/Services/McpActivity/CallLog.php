@@ -2,10 +2,12 @@
 
 namespace App\Services\McpActivity;
 
+use App\Mcp\Support\McpAudit;
 use App\Models\McpCall;
 use App\Services\McpOAuth\OAuthClients;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Expression;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -24,6 +26,22 @@ final class CallLog
     /** Claude, ChatGPT, or a key (a call made with a key, not through a person's own sign-in). */
     public const AIS = ['claude', 'chatgpt', 'key'];
 
+    /** The roles a call can be made in (McpRole). */
+    public const ROLES = ['admin', 'team_leader', 'agent'];
+
+    /** What the list can be sorted by, and the column each one is (`when` is the id: they rise together). */
+    public const SORTS = [
+        'id' => 'mcp_calls.id',
+        'when' => 'mcp_calls.id',
+        'who' => 'users.name',
+        'tool' => 'mcp_calls.tool',
+        'result' => 'mcp_calls.outcome',
+        'took' => 'mcp_calls.duration_ms',
+    ];
+
+    /** The longest search text that is used. */
+    public const SEARCH_MAX = 100;
+
     /** The most tools the picker offers (the server has fewer than this; names that are not its own are one label). */
     private const TOOLS_MAX = 100;
 
@@ -31,7 +49,7 @@ final class CallLog
     private ?bool $knowsConnections = null;
 
     /**
-     * @param  array{outcome?: string|null, tool?: string|null, person?: int|null, ai?: string|null, days?: int|null}  $filters
+     * @param  array{outcome?: string|null, tool?: string|null, person?: int|null, ai?: string|null, days?: int|null, role?: string|null, q?: string|null, sort?: string|null, dir?: string|null}  $filters
      * @return array{data: list<array<string, mixed>>, meta: array{total: int, page: int, per_page: int, last_page: int}, counts: array<string, int>, tools: list<string>}
      */
     public function page(array $filters, int $page, int $perPage): array
@@ -57,15 +75,19 @@ final class CallLog
         $total = (clone $query)->reorder()->count();
 
         // The names are only needed for the rows that are shown, so only this query joins for them.
-        $query->leftJoin('users', 'users.id', '=', 'mcp_calls.user_id')->leftJoin('mcp_keys', 'mcp_keys.id', '=', 'mcp_calls.mcp_key_id');
+        $this->withNames($query);
 
-        if ($this->knowsConnections()) {
-            $query->leftJoin('mcp_connections', 'mcp_connections.id', '=', 'mcp_calls.mcp_connection_id');
+        $column = self::SORTS[$filters['sort'] ?? 'id'] ?? 'mcp_calls.id';
+        $direction = ($filters['dir'] ?? 'desc') === 'asc' ? 'asc' : 'desc';
+
+        $query->orderBy($column, $direction);
+
+        // Ties (the same person, tool, result or time) keep the newest first, so a page always holds the same rows.
+        if ($column !== 'mcp_calls.id') {
+            $query->orderByDesc('mcp_calls.id');
         }
 
         $rows = $query
-            ->select('mcp_calls.*', 'users.name as user_name', 'mcp_keys.name as key_name', $this->knowsConnections() ? 'mcp_connections.client_id as client_id' : new Expression('null as client_id'))
-            ->orderByDesc('mcp_calls.id')
             ->forPage($page, $perPage)
             ->get();
 
@@ -75,6 +97,65 @@ final class CallLog
             'counts' => $counts,
             'tools' => $tools,
         ];
+    }
+
+    /**
+     * One call as the list shows it, with the text it was told back when that was kept: for its details, opened from
+     * the list or from a link (?act_call=). Null when there is no such call (it may have been pruned).
+     *
+     * @return array{call: array<string, mixed>, answer: string|null}|null
+     */
+    public function one(int $callId): ?array
+    {
+        $call = $this->withNames(McpCall::query()->where('mcp_calls.id', $callId))->first();
+
+        return $call === null ? null : ['call' => $this->present($call), 'answer' => $this->answer($callId)];
+    }
+
+    /**
+     * The calls with who asked, the key, the AI they came through, the summary of the answer and whether its text was
+     * kept (never the text itself).
+     *
+     * @param  Builder<McpCall>  $query
+     * @return Builder<McpCall>
+     */
+    private function withNames(Builder $query): Builder
+    {
+        $query->leftJoin('users', 'users.id', '=', 'mcp_calls.user_id')->leftJoin('mcp_keys', 'mcp_keys.id', '=', 'mcp_calls.mcp_key_id');
+
+        if ($this->knowsConnections()) {
+            $query->leftJoin('mcp_connections', 'mcp_connections.id', '=', 'mcp_calls.mcp_connection_id');
+        }
+
+        $answers = McpAudit::answersReady();
+
+        if ($answers) {
+            $query->leftJoin('mcp_call_answers', 'mcp_call_answers.mcp_call_id', '=', 'mcp_calls.id');
+        }
+
+        return $query->select(
+            'mcp_calls.id', 'mcp_calls.created_at', 'mcp_calls.user_id', 'mcp_calls.role', 'mcp_calls.tool', 'mcp_calls.outcome',
+            'mcp_calls.error', 'mcp_calls.arguments', 'mcp_calls.duration_ms', 'mcp_calls.bytes',
+            'users.name as user_name', 'mcp_keys.name as key_name',
+            $this->knowsConnections() ? 'mcp_connections.client_id as client_id' : new Expression('null as client_id'),
+            $answers ? 'mcp_calls.summary as summary' : new Expression('null as summary'),
+            $answers ? new Expression('(mcp_call_answers.mcp_call_id is not null) as has_answer') : new Expression('0 as has_answer'),
+        );
+    }
+
+    /**
+     * The text the AI was told back for a call, or null when none was kept (an older call, a tool that keeps none:
+     * McpTool::keepsAnswer, a host that has not run the migration). Read when a call's details are opened.
+     */
+    private function answer(int $callId): ?string
+    {
+        if (! McpAudit::answersReady()) {
+            return null;
+        }
+
+        $text = DB::table('mcp_call_answers')->where('mcp_call_id', $callId)->value('text');
+
+        return is_string($text) ? $text : null;
     }
 
     /**
@@ -99,6 +180,12 @@ final class CallLog
             $query->where('mcp_calls.created_at', '>=', now()->subDays((int) $filters['days']));
         }
 
+        if (! empty($filters['role'])) {
+            $query->where('mcp_calls.role', (string) $filters['role']);
+        }
+
+        $this->search($query, trim((string) ($filters['q'] ?? '')));
+
         // Without the sign-in tables every call is a key's, so no call is Claude's or ChatGPT's and all of them are keys'.
         match ($filters['ai'] ?? null) {
             OAuthClients::PROVIDER_CLAUDE, OAuthClients::PROVIDER_CHATGPT => $this->knowsConnections()
@@ -109,6 +196,47 @@ final class CallLog
         };
 
         return $query;
+    }
+
+    /**
+     * Every word of the search must be found in who asked, the tool, what was asked, the error or the summary. "#229" (or
+     * a bare number) also finds that call.
+     *
+     * @param  Builder<McpCall>  $query
+     */
+    private function search(Builder $query, string $text): void
+    {
+        $text = mb_substr($text, 0, self::SEARCH_MAX);
+
+        if ($text === '') {
+            return;
+        }
+
+        if (preg_match('/^#?(\d{1,12})$/', $text, $id) === 1) {
+            $query->where('mcp_calls.id', (int) $id[1]);
+
+            return;
+        }
+
+        $summary = McpAudit::answersReady();
+
+        // "!" escapes % and _ in the words, said in the query itself so MySQL and SQLite read it the same way.
+        $like = "like ? escape '!'";
+
+        foreach (array_slice(preg_split('/\s+/', $text) ?: [], 0, 6) as $word) {
+            $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $word).'%';
+
+            $query->where(function (Builder $match) use ($like, $pattern, $summary): void {
+                $match->whereRaw("mcp_calls.tool {$like}", [$pattern])
+                    ->orWhereRaw("cast(mcp_calls.arguments as char) {$like}", [$pattern])
+                    ->orWhereRaw("mcp_calls.error {$like}", [$pattern])
+                    ->orWhereIn('mcp_calls.user_id', fn ($users) => $users->select('id')->from('users')->whereRaw("name {$like}", [$pattern]));
+
+                if ($summary) {
+                    $match->orWhereRaw("mcp_calls.summary {$like}", [$pattern]);
+                }
+            });
+        }
     }
 
     private function knowsConnections(): bool
@@ -136,6 +264,9 @@ final class CallLog
             'key_name' => $call->getAttribute('key_name'),
             'duration_ms' => $call->duration_ms,
             'bytes' => $call->bytes,
+            // A short line about what was told back ("25 rows, 1,784 in all"), and whether its text can be opened.
+            'summary' => $call->getAttribute('summary'),
+            'has_answer' => (bool) $call->getAttribute('has_answer'),
         ];
     }
 }

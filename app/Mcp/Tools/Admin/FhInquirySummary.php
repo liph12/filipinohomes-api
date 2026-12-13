@@ -157,4 +157,10 @@ final class FhInquirySummary extends ReportTool
 
         return array_diff_key($listing, ['url' => true, 'slug' => true]) + ['link' => $link];
     }
+
+    /** What clients wrote is not kept: only the size of the answer is. */
+    protected function keepsAnswer(): bool
+    {
+        return false;
+    }
 }
