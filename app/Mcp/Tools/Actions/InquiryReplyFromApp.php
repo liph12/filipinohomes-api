@@ -24,7 +24,7 @@ use Laravel\Mcp\Server\Ui\Enums\Visibility;
  */
 #[Name('inquiry_reply_from_app')]
 #[Title('Filipino Homes: send or drop the reply shown in the box')]
-#[Description('Used by the reply box only: sends the reply shown there into the inquiry, or drops it.')]
+#[Description('Used by the reply box only: sends the reply shown there, drops it, or says who it is to (their name and picture) for the box to draw.')]
 final class InquiryReplyFromApp extends ActionTool
 {
     protected function audience(): McpRole
@@ -45,7 +45,7 @@ final class InquiryReplyFromApp extends ActionTool
     {
         return [
             'draft' => $schema->string()->min(32)->max(32)->required()->description('The reply, as the box was given it.'),
-            'decision' => $schema->string()->enum(['send', 'drop'])->required()->description('send: send the reply. drop: do not send it.'),
+            'decision' => $schema->string()->enum(['send', 'drop', 'people'])->required()->description('send: send the reply. drop: do not send it. people: who the reply is to (their name and picture), for the box to draw.'),
             'text' => $schema->string()->max(ReplyDrafts::MAX_CHARS)->description('The reply as the person left it in the box (send only).'),
             'version' => $schema->string()->max(64)->description('The version of the thread the box showed (send only).'),
         ];
@@ -55,7 +55,7 @@ final class InquiryReplyFromApp extends ActionTool
     {
         return [
             'draft' => ['required', 'string', 'size:32', 'regex:/^[A-Za-z0-9]{32}$/'],
-            'decision' => ['required', 'in:send,drop'],
+            'decision' => ['required', 'in:send,drop,people'],
             'text' => ['nullable', 'string', 'max:'.ReplyDrafts::MAX_CHARS],
             'version' => ['nullable', 'string', 'max:64', 'required_if:decision,send'],
         ];
@@ -74,6 +74,11 @@ final class InquiryReplyFromApp extends ActionTool
 
         if ($input['decision'] === 'drop') {
             return $press->drop($actor->user, $action);
+        }
+
+        // Who it is to, for the box to draw (their name and picture): this answer goes to the box, not to the AI.
+        if ($input['decision'] === 'people') {
+            return $press->people($actor->user, $action);
         }
 
         // A mistake in what the person changed (a link elsewhere, too long) is told to them in the box and the reply keeps waiting: it is

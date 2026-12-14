@@ -1,26 +1,42 @@
 <x-mcp::app :title="$title">
     <x-slot:head>
         <style>
-            :root { color-scheme: light dark; --ink: #1f2a44; --muted: #6b7280; --line: #d6dbe6; --accent: #245ee0; --ok: #1f7a34; --bad: #c0392b; --bg: #ffffff; --tint: #f3f6fd; --mine: #e8f0ff; }
-            @media (prefers-color-scheme: dark) { :root { --ink: #e8ecf5; --muted: #9aa3b5; --line: #3a4252; --bg: #1c1f26; --tint: #242a36; --mine: #1f2f52; } }
+            :root { color-scheme: light dark; --ink: #1f2a44; --muted: #6b7280; --line: #d6dbe6; --accent: #245ee0; --ok: #1f7a34; --bad: #c0392b; --bg: #ffffff; --tint: #f0f2f7; }
+            @media (prefers-color-scheme: dark) { :root { --ink: #e8ecf5; --muted: #9aa3b5; --line: #3a4252; --bg: #1c1f26; --tint: #2a303c; } }
             * { box-sizing: border-box; }
             body { margin: 0; padding: 14px; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
-            h1 { font-size: 15px; margin: 0 0 2px; }
-            .sub { color: var(--muted); font-size: 12.5px; margin: 0 0 10px; }
-            #thread { display: grid; gap: 6px; margin: 0 0 10px; }
-            .msg { border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; background: var(--tint); max-width: 92%; }
-            .msg.mine { background: var(--mine); justify-self: end; }
-            .who { color: var(--muted); font-size: 11.5px; margin-bottom: 1px; }
-            .words { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+            /* The header: who the reply is to, as a messenger shows it. */
+            .head { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
+            .titles { min-width: 0; }
+            h1 { font-size: 15px; margin: 0; line-height: 1.25; overflow-wrap: anywhere; }
+            .sub { color: var(--muted); font-size: 12.5px; margin: 0; overflow-wrap: anywhere; }
+
+            /* A picture, or the person's initials while it loads, when it fails and when they have none. */
+            .avatar { position: relative; flex: none; width: 28px; height: 28px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; color: #fff; font-size: 11px; font-weight: 700; letter-spacing: .02em; user-select: none; }
+            .avatar.big { width: 40px; height: 40px; font-size: 14px; }
+            .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+            /* The conversation: theirs on the left with their picture at the end of each run, yours on the right in the accent colour. */
+            #thread { display: grid; gap: 2px; margin: 0 0 12px; }
+            .row { display: flex; align-items: flex-end; gap: 8px; margin-top: 2px; }
+            .row.mine { justify-content: flex-end; }
+            .row .spacer { flex: none; width: 28px; }
+            .col { display: flex; flex-direction: column; max-width: min(78%, 520px); min-width: 0; }
+            .row.mine .col { align-items: flex-end; }
+            .bubble { padding: 7px 12px; border-radius: 18px; background: var(--tint); white-space: pre-wrap; overflow-wrap: anywhere; }
+            .row.mine .bubble { background: var(--accent); color: #fff; }
+            .stamp { color: var(--muted); font-size: 11.5px; margin: 2px 6px 6px; }
             .gap { color: var(--muted); font-size: 12.5px; }
+
             label { display: block; font-weight: 700; font-size: 12.5px; margin: 0 0 4px; }
-            textarea { width: 100%; min-height: 120px; resize: vertical; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; }
+            textarea { width: 100%; min-height: 110px; resize: vertical; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 9px 12px; }
             textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
             textarea:disabled { opacity: .7; }
             .count { color: var(--muted); font-size: 12px; text-align: right; margin-top: 2px; }
             .count.over { color: var(--bad); font-weight: 700; }
-            .row { display: flex; gap: 8px; margin-top: 10px; align-items: center; flex-wrap: wrap; }
-            button { font: inherit; font-weight: 700; border: 0; border-radius: 8px; padding: 9px 18px; cursor: pointer; background: var(--accent); color: #fff; }
+            .row-buttons { display: flex; gap: 8px; margin-top: 10px; align-items: center; flex-wrap: wrap; }
+            button { font: inherit; font-weight: 700; border: 0; border-radius: 999px; padding: 9px 20px; cursor: pointer; background: var(--accent); color: #fff; }
             button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--line); }
             button:disabled { opacity: .5; cursor: default; }
             #status { font-size: 13px; min-height: 18px; flex: 1 1 100%; }
@@ -32,12 +48,16 @@
         <script type="module">
         const MAX = 1000;
         const $ = (id) => document.getElementById(id);
+        const COLORS = ['#245ee0', '#7b3fe4', '#0d8a72', '#c2410c', '#be185d', '#0369a1', '#4d7c0f', '#a16207'];
 
         let app = null;
         let draft = null;      // the reply's id (from the tool's answer)
         let version = null;    // the version of the thread the box was last shown
-        let client = null;
+        let client = null;     // the other person's first name, as the tool gave it
         let listing = null;
+        let kind = 'inquiry';
+        let messages = [];
+        let them = { name: null, avatar: null };   // who the reply is to: filled by the box's own call, never by the model's answer
         let busy = false;
         let finished = false;
 
@@ -46,8 +66,60 @@
             $('status').className = kind;
         }
 
+        const who = () => them.name || client || 'the client';
+
+        function initials(name) {
+            const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+            if (!parts.length) return '?';
+            return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+        }
+
+        function tint(name) {
+            let h = 0;
+            for (const c of String(name || '')) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+            return COLORS[h % COLORS.length];
+        }
+
+        // The person's picture over their initials: if it does not load (a host the page may not reach, a picture that is gone) the initials stay.
+        function avatar(big) {
+            const el = document.createElement('div');
+            el.className = 'avatar' + (big ? ' big' : '');
+            el.style.background = tint(who());
+            el.textContent = initials(who());
+            if (them.avatar) {
+                const img = document.createElement('img');
+                img.alt = '';
+                img.referrerPolicy = 'no-referrer';
+                img.onerror = () => img.remove();
+                img.src = them.avatar;
+                el.append(img);
+            }
+            return el;
+        }
+
+        // "Apr 14, 11:27 AM" in Manila time (a year is added for another year), not the address-like stamp the server writes.
+        function when(iso) {
+            if (!iso) return '';
+            const d = new Date(iso);
+            if (isNaN(d.getTime())) return '';
+            try {
+                const opts = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Manila' };
+                if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+                return d.toLocaleString('en-PH', opts);
+            } catch (e) {
+                return '';
+            }
+        }
+
+        function drawHead() {
+            $('title').textContent = who();
+            $('sub').textContent = listing ? 'About ' + listing : (kind === 'message' ? 'Direct message' : '');
+            $('headAvatar').replaceChildren(avatar(true));
+            $('headAvatar').hidden = false;
+        }
+
         // Everything that came from somebody else is put in with textContent, never as markup.
-        function drawThread(messages) {
+        function drawThread() {
             const box = $('thread');
             box.replaceChildren();
             if (!messages || !messages.length) {
@@ -57,18 +129,40 @@
                 box.append(none);
                 return;
             }
-            for (const m of messages) {
-                const item = document.createElement('div');
-                item.className = 'msg' + (m.from === 'client' ? '' : ' mine');
-                const who = document.createElement('div');
-                who.className = 'who';
-                who.textContent = (m.from === 'client' ? (client || 'Client') : m.from === 'agent' ? 'You' : 'Filipino Homes') + (m.at ? ' · ' + m.at : '');
-                const words = document.createElement('div');
-                words.className = 'words';
-                words.textContent = m.text || '(no text)';
-                item.append(who, words);
-                box.append(item);
-            }
+            messages.forEach((m, i) => {
+                const mine = m.from !== 'client';
+                const next = messages[i + 1];
+                const endOfRun = !next || (next.from !== 'client') !== mine;
+
+                const row = document.createElement('div');
+                row.className = 'row ' + (mine ? 'mine' : 'theirs');
+                if (!mine) {
+                    if (endOfRun) {
+                        row.append(avatar(false));
+                    } else {
+                        const spacer = document.createElement('div');
+                        spacer.className = 'spacer';
+                        row.append(spacer);
+                    }
+                }
+
+                const col = document.createElement('div');
+                col.className = 'col';
+                const bubble = document.createElement('div');
+                bubble.className = 'bubble';
+                bubble.textContent = m.text || '(no text)';
+                col.append(bubble);
+
+                if (endOfRun) {
+                    const stamp = document.createElement('div');
+                    stamp.className = 'stamp';
+                    stamp.textContent = (mine ? 'You' : who().split(/\s+/)[0]) + (m.at ? ' · ' + when(m.at) : '');
+                    col.append(stamp);
+                }
+
+                row.append(col);
+                box.append(row);
+            });
         }
 
         function counter() {
@@ -98,6 +192,7 @@
             if (data.shown === false) {
                 $('title').textContent = data.title || 'Reply';
                 $('sub').textContent = 'This reply is opened on the website.';
+                $('headAvatar').hidden = true;
                 $('thread').replaceChildren();
                 $('editor').hidden = true;
                 $('send').hidden = true;
@@ -110,16 +205,34 @@
                 return;
             }
             if (!data.draft || finished) return;
+            const first = draft === null;
             draft = data.draft;
             version = data.version;
             client = data.client || null;
             listing = data.listing || null;
-            $('title').textContent = 'Reply to ' + (client || 'the client');
-            $('sub').textContent = listing ? 'About ' + listing : (data.kind === 'message' ? 'Direct message' : '');
-            drawThread(data.messages);
+            kind = data.kind || 'inquiry';
+            messages = data.messages || [];
+            drawHead();
+            drawThread();
             if ($('reply').value === '') $('reply').value = data.reply || '';
             counter();
             app?.autoResize?.();
+            if (first) loadPeople();
+        }
+
+        // Who the reply is to (their full name and picture) comes through the box's own call, so it goes to this box and not to the AI.
+        async function loadPeople() {
+            if (!draft || !app) return;
+            try {
+                const result = await app.callServerTool('inquiry_reply_from_app', { draft, decision: 'people' });
+                const { data } = parse(result);
+                if (result?.isError || !data || data.state !== 'people') return;
+                if (data.name) them.name = data.name;
+                them.avatar = data.avatar || null;
+                drawHead();
+                drawThread();
+                app?.autoResize?.();
+            } catch (e) { /* the initials stay */ }
         }
 
         async function press(decision) {
@@ -141,14 +254,18 @@
                     return;
                 }
                 if (data.state === 'sent') {
+                    // What was sent joins the conversation as the person's own bubble, as a messenger would show it.
+                    messages = [...messages, { from: 'agent', at: new Date().toISOString(), text: $('reply').value.trim() }];
+                    drawThread();
                     lock({ text: '✓ Sent' + (data.sent_at ? ' · ' + data.sent_at : ''), kind: 'ok' });
-                    tell('The agent pressed Send: the reply to ' + (client || 'the client') + (listing ? ' about ' + listing : '') + ' was sent.');
+                    tell('The person pressed Send: the reply to ' + who() + (listing ? ' about ' + listing : '') + ' was sent.');
                 } else if (data.state === 'dropped') {
                     lock({ text: 'Not sent. The reply was dropped.', kind: 'note' });
-                    tell('The agent dropped the reply to ' + (client || 'the client') + (listing ? ' about ' + listing : '') + ': it was not sent.');
+                    tell('The person dropped the reply to ' + who() + (listing ? ' about ' + listing : '') + ': it was not sent.');
                 } else if (data.state === 'changed') {
                     version = data.version;
-                    drawThread(data.messages);
+                    messages = data.messages || messages;
+                    drawThread();
                     status(data.message || 'The conversation has changed. Read the latest messages, then press Send again.', 'bad');
                     app?.autoResize?.();
                 } else if (data.state === 'busy') {
@@ -165,9 +282,9 @@
             }
         }
 
-        // Lets Claude know what the agent decided, so it can go on with the next inquiry. Best effort: not every host takes it.
+        // Lets Claude know what the person decided, so it can go on with the next one. Best effort: not every host takes it.
         async function tell(sentence) {
-            try { await app.updateModelContext({ content: [{ type: 'text', text: sentence }] }); } catch (e) { /* the agent can say it in the chat */ }
+            try { await app.updateModelContext({ content: [{ type: 'text', text: sentence }] }); } catch (e) { /* they can say it in the chat */ }
         }
 
         createMcpApp(async (mcp) => {
@@ -181,15 +298,20 @@
         </script>
     </x-slot:head>
 
-    <h1 id="title">Reply</h1>
-    <p class="sub" id="sub">Check the reply, change it if you want, then press Send.</p>
+    <div class="head">
+        <div id="headAvatar" hidden></div>
+        <div class="titles">
+            <h1 id="title">Reply</h1>
+            <p class="sub" id="sub">Check the reply, change it if you want, then press Send.</p>
+        </div>
+    </div>
     <div id="thread" aria-label="The conversation so far"><span class="gap">Loading the conversation…</span></div>
     <div id="editor">
         <label for="reply">Your reply</label>
         <textarea id="reply" maxlength="2000" aria-describedby="count"></textarea>
         <div class="count" id="count">0 / 1000</div>
     </div>
-    <div class="row">
+    <div class="row-buttons">
         <button id="send" disabled>Send</button>
         <button id="drop" class="ghost">Don't send</button>
         <button id="site" class="ghost" hidden>Open on the website</button>

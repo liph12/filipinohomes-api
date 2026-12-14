@@ -2,12 +2,16 @@
 
 namespace App\Services\AiActions;
 
+use App\Mcp\Support\AvatarHosts;
+use App\Mcp\Support\ClientText;
 use App\Mcp\Support\Refusal;
 use App\Models\McpPendingAction;
 use App\Models\User;
 use App\Services\AiActions\Kinds\InquiryReplyAction;
 use App\Services\AiActions\Kinds\MessageReplyAction;
+use App\Services\McpInquiries\InquiryFacts;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * What a press on a prepared reply answers, from either of the two places it is pressed in the Claude chat: the reply box's own Send
@@ -68,6 +72,41 @@ final class ReplyPress
             PendingActions::BUSY => $this->busy(),
             default => throw new Refusal($out['message'] ?? 'This reply could not be sent.'),
         };
+    }
+
+    /**
+     * Who the reply is to, as the box draws them in its header and beside their messages: their name and their profile picture. Asked for
+     * by the box itself (the answer to this call goes to the box and not to the AI), so a picture's address never reaches the model. The
+     * address is one the box may show (AvatarHosts::url: ours, or one a Google or Facebook sign-in brought; anything else is null and the
+     * box shows initials). It is the person's own thread only, like everything else here.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws Refusal when it is not the person's, or not there
+     */
+    public function people(User $person, McpPendingAction $action): array
+    {
+        $chat = (int) ($action->payload['chat_id'] ?? 0);
+        $other = $action->kind === MessageReplyAction::key()
+            ? $this->messages->chatOf($person, $chat)?->other_user_id
+            : $this->drafts->inquiryOf($person, $chat)?->client_user_id;
+
+        if ($other === null) {
+            throw new Refusal(self::NOT_THERE);
+        }
+
+        $row = DB::table('users as u')
+            ->leftJoin('agents as a', fn ($join) => $join->on('a.user_id', '=', 'u.id')->whereNull('a.deleted_at'))
+            ->where('u.id', $other)
+            ->first(['u.name as account_name', 'u.avatar', 'a.first_name', 'a.last_name', 'a.avatar as agent_avatar']);
+
+        $name = $row === null ? null : InquiryFacts::name($row->first_name, $row->last_name, $row->account_name);
+
+        return [
+            'state' => 'people',
+            'name' => $name === null ? null : (ClientText::fence($name, 80)['text'] ?? null),
+            'avatar' => $row === null ? null : (AvatarHosts::url($row->avatar) ?? AvatarHosts::url($row->agent_avatar)),
+        ];
     }
 
     /** It is being sent by another press right now. @return array<string, mixed> */

@@ -91,7 +91,7 @@ final class ReplyDrafts
      * A plain select with its columns named: it takes no message, no contact detail and writes nothing, so asking
      * does not mark a thread read.
      *
-     * @return object{status: string, listing: string|null, conversation_id: int, agent_user_id: int, expired: bool}|null
+     * @return object{status: string, listing: string|null, conversation_id: int, agent_user_id: int, client_user_id: int, expired: bool}|null
      */
     public function inquiryOf(User $person, int $chatId): ?object
     {
@@ -120,6 +120,7 @@ final class ReplyDrafts
             'listing' => $this->shorten($found->listing_name === null ? null : (string) $found->listing_name),
             'conversation_id' => (int) $found->id,
             'agent_user_id' => (int) $found->agent_user_id,
+            'client_user_id' => (int) $found->client_user_id,
             // The 24-hour lock (InquiryExpiry): an inquiry the assigned agent let sit is no longer theirs to answer, here as on the website.
             'expired' => in_array((int) $found->id, app(InquiryExpiry::class)->expiredAmong($person, [(int) $found->id]), true),
         ];

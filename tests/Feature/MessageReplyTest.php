@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Jobs\SendMessageNotification;
+use App\Mcp\Apps\InquiryReplyApp;
+use App\Mcp\Support\AvatarHosts;
 use App\Mcp\Support\Capability;
 use App\Mcp\Support\McpKeys;
 use App\Models\McpPendingAction;
@@ -596,5 +598,98 @@ class MessageReplyTest extends TestCase
         $this->postJson('/api/mcp/actions/'.$mine->public_id.'/used')->assertOk();
         $this->assertSame('done', $mine->fresh()->status);
         $this->assertSame(0, $this->writtenBy('u3', $this->id['m_in']));
+    }
+
+    // ── Who it is to: the box's picture and name ────────────────────────────
+
+    public function test_the_box_gets_who_the_reply_is_to_through_its_own_call_and_the_model_never_sees_a_picture(): void
+    {
+        $this->repliesOn();
+        $this->seedMessages();
+        DB::table('users')->where('id', $this->id['c1'])->update(['avatar' => 'https://s3-ap-southeast-1.amazonaws.com/filipinohomes/members/'.$this->id['c1'].'/photo/1.jpeg']);
+
+        // An inquiry: the client who asked.
+        $inquiry = $this->prepare($this->agentKey, $this->id['own']);
+        $this->assertStringNotContainsString('amazonaws', (string) json_encode($inquiry), 'what Claude is told holds no picture');
+        $this->assertStringNotContainsString('avatar', (string) json_encode($inquiry));
+        $people = $this->saved($this->press($this->agentKey, $inquiry['draft'], 'people'));
+        $this->assertSame('people', $people['state']);
+        $this->assertSame('Juan Dela Cruz', $people['name']);
+        $this->assertSame('https://s3-ap-southeast-1.amazonaws.com/filipinohomes/members/'.$this->id['c1'].'/photo/1.jpeg', $people['avatar']);
+
+        // A direct message: the other person, and an agent's own profile picture when the account has none.
+        DB::table('agents')->where('user_id', $this->id['u2'])->update(['avatar' => 'https://lh3.googleusercontent.com/a/ACg8ocKexample=s96-c']);
+        $direct = $this->prepare($this->agentKey, $this->id['m_out']);
+        $this->assertStringNotContainsString('googleusercontent', (string) json_encode($direct));
+        $mate = $this->saved($this->press($this->agentKey, $direct['draft'], 'people'));
+        $this->assertSame('https://lh3.googleusercontent.com/a/ACg8ocKexample=s96-c', $mate['avatar']);
+        $this->assertNotEmpty($mate['name']);
+
+        // No picture on file: nothing, and the box draws initials.
+        $none = $this->prepare($this->agentKey, $this->id['own_two']);
+        $this->assertNull($this->saved($this->press($this->agentKey, $none['draft'], 'people'))['avatar']);
+    }
+
+    public function test_only_the_owner_gets_it_and_asking_changes_nothing_and_leaves_the_reply_waiting(): void
+    {
+        $this->repliesOn();
+        $this->seedMessages();
+        $box = $this->prepare($this->agentKey, $this->id['m_in']);
+        $before = $this->world();
+
+        foreach ([$this->adminKey, $this->leaderKey, $this->memberKey] as $key) {
+            $this->refusedWith($this->press($key, $box['draft'], 'people'), 'This reply is not there any more.');
+        }
+
+        $this->saved($this->press($this->agentKey, $box['draft'], 'people'));
+        $this->assertSame($before, $this->world());
+        $this->assertSame('pending', $this->draftRow($box['draft'])->status);
+        Bus::assertNothingDispatched();
+    }
+
+    public function test_only_pictures_from_the_hosts_the_box_may_load_are_ever_handed_over(): void
+    {
+        config(['filesystems.disks.s3.bucket' => 'filipinohomes123', 'filesystems.disks.s3.region' => 'ap-southeast-1', 'filesystems.disks.s3.url' => 'https://filipinohomes123.s3.ap-southeast-1.amazonaws.com']);
+
+        foreach ([
+            'https://s3-ap-southeast-1.amazonaws.com/filipinohomes/members/3/photo/3.jpeg',
+            'https://s3-ap-southeast-1.amazonaws.com/filipinohomes123/members/3/photo/3.jpeg',
+            'https://filipinohomes123.s3.ap-southeast-1.amazonaws.com/members/3/photo/3.jpeg',
+            'https://lh3.googleusercontent.com/a/abc=s96-c',
+            'https://lh6.googleusercontent.com/a/abc',
+            'https://graph.facebook.com/123456789012345/picture?type=large',
+        ] as $ok) {
+            $this->assertSame($ok, AvatarHosts::url($ok), $ok);
+        }
+
+        // The legacy row: our folder glued in front of an address that was already absolute keeps the last address.
+        $this->assertSame('https://lh3.googleusercontent.com/a/abc', AvatarHosts::url('https://s3-ap-southeast-1.amazonaws.com/filipinohomes/members/9/photo/https://lh3.googleusercontent.com/a/abc'));
+
+        foreach ([
+            'http://lh3.googleusercontent.com/a/abc',                                   // not https
+            'https://s3-ap-southeast-1.amazonaws.com/someone-elses-bucket/x.jpg',       // the shared regional endpoint, not our bucket
+            'https://evil.example.com/a.png',
+            'https://lh3.googleusercontent.com.evil.example.com/a.png',                 // a look-alike host
+            'https://lh3.googleusercontent.com/a b.png',
+            'https://lh3.googleusercontent.com/a"onerror=x.png',
+            'https://lh3.googleusercontent.com/'.str_repeat('a', 500),
+            'data:image/png;base64,AAAA', 'javascript:alert(1)', '', null, ['x'],
+        ] as $bad) {
+            $this->assertNull(AvatarHosts::url($bad), is_string($bad) ? substr($bad, 0, 60) : gettype($bad));
+        }
+    }
+
+    public function test_the_boxs_page_lets_the_host_load_those_pictures_and_nothing_else(): void
+    {
+        $meta = app(InquiryReplyApp::class)->resolvedAppMeta();
+
+        $this->assertArrayNotHasKey('domain', $meta, 'no ui.domain, as for every box of this server');
+        $this->assertEqualsCanonicalizing(AvatarHosts::origins(), $meta['csp']['resourceDomains']);
+        $this->assertContains('https://lh3.googleusercontent.com', $meta['csp']['resourceDomains']);
+        $this->assertArrayNotHasKey('connectDomains', $meta['csp'], 'the page reaches nothing but the host');
+
+        foreach ($meta['csp']['resourceDomains'] as $origin) {
+            $this->assertMatchesRegularExpression('#^https://[a-z0-9.-]+$#', $origin, 'an origin, with no wildcard and no path');
+        }
     }
 }
