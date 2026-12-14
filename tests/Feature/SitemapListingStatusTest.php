@@ -2,9 +2,7 @@
 
 namespace Tests\Feature;
 
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Tests\Concerns\CreatesAuthTables;
 use Tests\Concerns\CreatesListingFeedTables;
 use Tests\TestCase;
@@ -73,10 +71,7 @@ class SitemapListingStatusTest extends TestCase
     {
         // Selecting a property loads it through the model, whose read hook saves an expired Authority to Sell: only its
         // id, photos and status are selected, so the hook has nothing to act on and nothing is written.
-        Schema::table('properties', function (Blueprint $table) {
-            $table->string('ats_status')->nullable()->default('approve');
-            $table->date('ats_expiration_date')->nullable();
-        });
+        // (The Authority to Sell columns are in the shared fixture now: a boosted listing reads them.)
 
         $listing = $this->feedListing(['status' => 'active']);
         $propertyId = DB::table('listings')->where('id', $listing)->value('property_id');

@@ -58,6 +58,11 @@ class ListingResource extends JsonResource
                 : null,
             'is_featured'    => $this->is_featured,
             'featured_until' => $this->featured_until,
+            // Boosted right now: featured, its end date not come, and (where the property is loaded) still
+            // available with an approved Authority to Sell — the listings that lead the result pages (ListingFeed).
+            'is_boosted'     => \App\Services\Listing\ListingFeaturing::isBoostedNow($this->resource),
+            // Only where the list asked for it (`promotion`): whether this listing is on its agent's Promotion Wishlist.
+            'promotion_wished' => $this->whenHas('promotion_wished', fn ($wished) => (bool) $wished),
             'clicks'         => $this->clicks,
             'inquiries_count' => $this->inquiries_count ?? 0,
             'seo_tags'       => $this->seo_tags,

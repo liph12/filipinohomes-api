@@ -848,6 +848,8 @@ class AgentController extends Controller
                 'property.propertyAttribute.subtype.type',
                 'property.furnishing',
                 'property.barangay.city.province',
+                // The linked project's name and slug, for the card (see Property::scopeWithProjectLabel).
+                'property' => fn ($q) => $q->withProjectLabel(),
                 'category',
             ])
             ->orderByDesc('created_at');
@@ -955,6 +957,8 @@ class AgentController extends Controller
                 'property.propertyAttribute.subtype.type',
                 'property.furnishing',
                 'property.barangay.city.province',
+                // The linked project's name and slug, for the card (see Property::scopeWithProjectLabel).
+                'property' => fn ($q) => $q->withProjectLabel(),
                 'category',
             ])
             ->orderByDesc('created_at');

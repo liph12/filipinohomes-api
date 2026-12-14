@@ -88,12 +88,26 @@ trait CreatesListingFeedTables
             });
         }
 
+        Schema::create('projects', function (Blueprint $t) {
+            $t->id();
+            $t->string('name');
+            $t->string('slug')->nullable();
+            $t->timestamps();
+            $t->softDeletes();
+        });
         Schema::create('properties', function (Blueprint $t) {
             $t->id();
+            // The project the listing is linked to: its card shows that project's name.
+            $t->unsignedBigInteger('project_id')->nullable();
+            $t->string('name')->nullable();
             $t->unsignedBigInteger('property_attribute_id')->nullable();
             $t->unsignedBigInteger('furnishing_id')->nullable();
             $t->unsignedBigInteger('address_id')->nullable();
             $t->string('status')->default('active');
+            // The Authority to Sell, as far as a boost reads it (a boosted listing needs a valid one).
+            $t->boolean('has_ats_files')->default(false);
+            $t->string('ats_status')->nullable();
+            $t->date('ats_expiration_date')->nullable();
             $t->text('photos')->nullable();
             $t->text('description')->nullable();
             $t->text('geo_coordinates')->nullable();
@@ -113,6 +127,7 @@ trait CreatesListingFeedTables
             $t->unsignedBigInteger('property_id');
             $t->unsignedBigInteger('agent_id');
             $t->boolean('is_featured')->default(false);
+            $t->timestamp('featured_until')->nullable();
             $t->unsignedBigInteger('clicks')->default(0);
             $t->unsignedBigInteger('impressions')->default(0);
             $t->text('featured_photo')->nullable();
@@ -208,6 +223,9 @@ trait CreatesListingFeedTables
         $propertyId = DB::table('properties')->insertGetId([
             'property_attribute_id' => $attributeId, 'furnishing_id' => 1,
             'status' => $o['status'] ?? 'active',
+            'project_id' => $o['project'] ?? null, 'is_project' => isset($o['project']), 'name' => $o['property_name'] ?? null,
+            // `boosted` (true, or the boost's end date): featured, with the valid Authority to Sell a boost needs.
+            'has_ats_files' => ! empty($o['boosted']), 'ats_status' => ! empty($o['boosted']) ? 'approve' : null,
             'photos' => json_encode($photos),
             'description' => str_repeat('x', $o['description'] ?? 0),
             'geo_coordinates' => ($o['pin'] ?? false) ? json_encode(['lat' => 10.31, 'lng' => 123.89]) : null,
@@ -220,6 +238,8 @@ trait CreatesListingFeedTables
             'category_id' => $o['category'] ?? 1,
             'property_id' => $propertyId, 'agent_id' => $agent,
             'verification_status' => $o['verification'] ?? null,
+            'is_featured' => ! empty($o['boosted']),
+            'featured_until' => ($o['boosted'] ?? null) instanceof \DateTimeInterface ? $o['boosted'] : null,
             'created_at' => $o['created'] ?? now()->subYear(),
             'updated_at' => $o['updated'] ?? now()->subDays($seq),
         ]);

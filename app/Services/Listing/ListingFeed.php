@@ -12,11 +12,15 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * The public result pages, in three groups read one after the other:
+ * The public result pages, in four groups read one after the other:
  *
+ *   0  boosted: featured by an admin, its end date not come, still available with a valid Authority to Sell
  *   1  available, with a price that can be shown
  *   2  available, but the price is not believable ("Price on request" until its agent confirms it)
  *   3  sold, rented or leased
+ *
+ * A boosted listing leads every result page it belongs on (the filters still decide which those are), and is in
+ * group 0 only, so no listing shows twice and the total is unchanged.
  *
  * Inside a group the order is what it always was: `updated_at` newest first, then `id` so that equal
  * timestamps cannot repeat or skip a listing between pages. The hourly rotation that stamps `updated_at`
@@ -31,6 +35,8 @@ use Illuminate\Support\Facades\Schema;
  */
 final class ListingFeed
 {
+    public const BOOSTED = 0;
+
     public const REAL = 1;
 
     public const ON_REQUEST = 2;
@@ -62,8 +68,8 @@ final class ListingFeed
         $skip = ($page - 1) * $perPage;
         $room = $perPage;
 
-        foreach ([self::REAL, self::ON_REQUEST, self::CLOSED] as $group) {
-            $size = $counts[$group - 1];
+        foreach ([self::BOOSTED, self::REAL, self::ON_REQUEST, self::CLOSED] as $group) {
+            $size = $counts[$group];
             if ($skip >= $size) {
                 $skip -= $size;
 
@@ -77,7 +83,8 @@ final class ListingFeed
                 ->orderByDesc('id')
                 ->skip($skip)
                 ->take($take);
-            if (self::mayForceIndex($request)) {
+            // The boosted are a handful found by their flag: forcing the browse index there would scan for them.
+            if ($group !== self::BOOSTED && self::mayForceIndex($request)) {
                 $query->forceIndex(self::BROWSE_INDEX);
             }
 
@@ -99,23 +106,51 @@ final class ListingFeed
      * How many listings each group holds in the filtered set, in one query.
      *
      * @param  Builder<Listing>  $scoped
-     * @return array{0: int, 1: int, 2: int}
+     * @return array{0: int, 1: int, 2: int, 3: int} boosted, real, on request, closed
      */
     public static function counts(Builder $scoped): array
     {
         [$ok, $bindings] = self::believable();
+        [$boosted, $boostBindings] = self::boostedSql();
         $active = self::activeSql();
 
         $row = (clone $scoped)->toBase()
             ->selectRaw(
-                "SUM(CASE WHEN {$active} AND {$ok} THEN 1 ELSE 0 END) AS real_count,"
-                ." SUM(CASE WHEN {$active} AND NOT {$ok} THEN 1 ELSE 0 END) AS request_count,"
+                "SUM(CASE WHEN {$boosted} THEN 1 ELSE 0 END) AS boosted_count,"
+                ." SUM(CASE WHEN NOT ({$boosted}) AND {$active} AND {$ok} THEN 1 ELSE 0 END) AS real_count,"
+                ." SUM(CASE WHEN NOT ({$boosted}) AND {$active} AND NOT {$ok} THEN 1 ELSE 0 END) AS request_count,"
                 ." SUM(CASE WHEN NOT {$active} THEN 1 ELSE 0 END) AS closed_count",
-                array_merge($bindings, $bindings),
+                array_merge($boostBindings, $boostBindings, $bindings, $boostBindings, $bindings),
             )
             ->first();
 
-        return [(int) ($row->real_count ?? 0), (int) ($row->request_count ?? 0), (int) ($row->closed_count ?? 0)];
+        return [
+            (int) ($row->boosted_count ?? 0),
+            (int) ($row->real_count ?? 0),
+            (int) ($row->request_count ?? 0),
+            (int) ($row->closed_count ?? 0),
+        ];
+    }
+
+    /**
+     * "This listing is boosted right now", as SQL on `listings`, with its bindings: featured, its end date not come,
+     * its property still available, and its Authority to Sell approved and not past its date. The STATUS is what
+     * counts, not an uploaded file; a listing with no file counts only if it is fully verified (see
+     * ListingFeaturing::isBoostedNow, the same test for a loaded listing). This is also how the homepage's Featured
+     * section finds its listings. A boosted listing is always an available one, so the closed group never holds any.
+     *
+     * @return array{0: string, 1: list<mixed>}
+     */
+    public static function boostedSql(): array
+    {
+        $sql = '(listings.is_featured = 1 AND (listings.featured_until IS NULL OR listings.featured_until >= ?)'
+            .' AND EXISTS (SELECT 1 FROM properties WHERE properties.id = listings.property_id'
+            ." AND properties.deleted_at IS NULL AND properties.status = 'active'"
+            ." AND properties.ats_status = 'approve'"
+            .' AND (properties.ats_expiration_date IS NULL OR DATE(properties.ats_expiration_date) > ?)'
+            ." AND (properties.has_ats_files = 1 OR listings.verification_status = 'fully_verified')))";
+
+        return [$sql, [now()->toDateTimeString(), now()->toDateString()]];
     }
 
     /**
@@ -132,8 +167,14 @@ final class ListingFeed
             return $query->whereDoesntHave('property', $isActive);
         }
 
+        [$boosted, $boostBindings] = self::boostedSql();
+        if ($group === self::BOOSTED) {
+            return $query->whereRaw($boosted, $boostBindings);
+        }
+
         [$ok, $bindings] = self::believable();
-        $query->whereHas('property', $isActive);
+        // The boosted have their own group in front: they are in neither of these two.
+        $query->whereHas('property', $isActive)->whereRaw("NOT {$boosted}", $boostBindings);
 
         return $group === self::REAL
             ? $query->whereRaw($ok, $bindings)

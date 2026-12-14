@@ -64,6 +64,10 @@ class PropertyResource extends JsonResource
             'geo_coordinates'       => $this->geo_coordinates,
             'is_project'            => $this->is_project,
             'project_id'            => $this->project_id,
+            // The linked project's own name and slug: what a card shows and links to. Sent where the list asked for
+            // them (Property::withProjectLabel) or where the project itself was loaded (the listing's own page).
+            'project_name'          => $this->whenHas('project_name', fn ($name) => $name, fn () => $this->whenLoaded('project', fn () => $this->project?->name)),
+            'project_slug'          => $this->whenHas('project_slug', fn ($slug) => $slug, fn () => $this->whenLoaded('project', fn () => $this->project?->slug)),
             // Parent project — only when eager-loaded (detail page). Feeds the
             // project card under the listing agent.
             'project'               => $this->whenLoaded('project', fn () => new ProjectResource($this->project)),

@@ -190,6 +190,16 @@ class Property extends Model implements Auditable
     }
 
     /**
+     * With the name and slug of the project this property is linked to (properties.project_id), as two columns of
+     * the property itself: project_name and project_slug. For a list of cards, which shows the project's name and
+     * links to it and has no use for the whole project. A removed project is not named. One query, no extra rows.
+     */
+    public function scopeWithProjectLabel($query)
+    {
+        return $query->withAggregate('project', 'name')->withAggregate('project', 'slug');
+    }
+
+    /**
      * A VALID Authority to Sell, the one definition: a file is on record
      * (has_ats_files — the status alone says nothing, every property starts
      * as "approve"), an admin approved it, and its expiry date has not come.

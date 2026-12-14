@@ -250,6 +250,12 @@ class ListingController extends Controller
         $listings = ($isAgentScoped ? Listing::visibleOnAgentPage() : Listing::publiclyListed())
             ->with($this->publicFeedRelations())
             ->filter($request)
+            // Boosted listings lead the result pages they belong on (not an agent's own page, nor the detail-page
+            // rails, which keep the newest-update order alone).
+            ->when(! $isAgentScoped && ! $request->filled('pool'), function ($q) {
+                [$boosted, $bindings] = ListingFeed::boostedSql();
+                $q->orderByRaw("CASE WHEN {$boosted} THEN 0 ELSE 1 END", $bindings);
+            })
             ->orderByDesc('updated_at')
             ->paginate($perPage);
 
@@ -274,6 +280,11 @@ class ListingController extends Controller
             // hasMany facility rows on every browse page.
             'property.barangay.city.province',
             'property.furnishing',
+            // The project the listing is LINKED to (properties.project_id), by its own name and slug, as two
+            // columns of the property (project_name, project_slug) rather than the whole project: a card shows the
+            // project's name and links to it, and for some listings the property's own name holds the listing's
+            // title, not the project's, so the name can only come from here.
+            'property' => fn ($q) => $q->withProjectLabel(),
             'category',
             // "For Assume" money — the card shows cash-out AND all-in, so
             // without this every pasalo card would lazy-load its own row.
@@ -678,6 +689,10 @@ class ListingController extends Controller
         // picks the sort (default "inquiries" surfaces what needs attention
         // first: most inquiries → most views → newest created).
         // (inquiries_count is provided by the withCount below.)
+        // The Boost Listings and Promotion Wishlist pages: each listing says whether it is on its agent's wishlist,
+        // and the list can be narrowed to those or led by them (applyPromotion). Nothing changes without `promotion`.
+        $this->applyPromotion($query, $request);
+
         $sort = (string) $request->query('sort', 'inquiries');
         if ($removed) {
             // Removed view: listings that still have photos first, then newest-audited.
@@ -868,6 +883,10 @@ class ListingController extends Controller
         // picks the sort; default "inquiries" matches My Listings (most
         // inquiries → most views → newest created). inquiries_count comes from
         // the withCount below.
+        // The Boost Listings and Promotion Wishlist pages: each listing says whether it is on its agent's wishlist,
+        // and the list can be narrowed to those or led by them (applyPromotion). Nothing changes without `promotion`.
+        $this->applyPromotion($query, $request);
+
         $sort = (string) $request->query('sort', 'inquiries');
         if ($removed) {
             // Removed view: listings that still have photos first, then newest-audited.
@@ -934,6 +953,51 @@ class ListingController extends Controller
                 'verification' => $verificationCounts,
             ],
         ]);
+    }
+
+    /**
+     * `promotion=all` adds `promotion_wished` to every listing (whether it is on its agent's Promotion Wishlist);
+     * `promotion=wishlist` also keeps only those that are. With `sort=wishlist` the wished ones come first, then the
+     * usual order. Asked for by the Boost Listings page (admins) and the Promotion Wishlist page (agents) only, so
+     * every other caller's query is what it always was.
+     *
+     * `agent_ids=7,3,12` (with `promotion`) keeps the listings of those agents only: the Boost Listings page's Top
+     * Listing Creators view, which gets the ranking from /listings/insights/top-creators and asks for their
+     * listings. With `sort=creators` they come in the order the ids were given (the ranking), an agent's wished
+     * listings first. It only ever narrows what the caller could already see.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<Listing>  $query
+     */
+    private function applyPromotion($query, Request $request): void
+    {
+        $promotion = (string) $request->query('promotion', '');
+        if ($promotion === '') {
+            return;
+        }
+
+        $query->withExists(['promotionWish as promotion_wished']);
+        if ($promotion === 'wishlist') {
+            $query->whereHas('promotionWish');
+        }
+
+        $agentIds = collect(explode(',', (string) $request->query('agent_ids', '')))
+            ->map(fn ($id) => (int) trim($id))->filter(fn ($id) => $id > 0)->unique()->take(50)->values();
+        if ($request->filled('agent_ids')) {
+            // Asked for and empty of anything usable: nobody's listings, not everybody's.
+            $query->whereIn('listings.agent_id', $agentIds->all() ?: [0]);
+        }
+
+        $sort = $request->query('sort');
+        if ($sort === 'creators' && $agentIds->isNotEmpty()) {
+            // The order the ids came in. A CASE, which every database has (MySQL's FIELD() is its own).
+            $query->orderByRaw(
+                'CASE listings.agent_id '.$agentIds->map(fn () => 'WHEN ? THEN ?')->implode(' ').' ELSE ? END',
+                [...$agentIds->flatMap(fn ($id, $rank) => [$id, $rank])->all(), $agentIds->count()],
+            );
+        }
+        if ($sort === 'wishlist' || $sort === 'creators') {
+            $query->orderByDesc('promotion_wished');
+        }
     }
 
     /**
@@ -1157,7 +1221,8 @@ class ListingController extends Controller
     /**
      * The listings search box (My Listings, All Listings, Audit). `search_by=agent` matches the agent's
      * name — first + last, with or without the middle name, every word in any order, deleted agent
-     * accounts included; anything else matches the listing name, code or address.
+     * accounts included; `search_by=any` (the Boost Listings page's one box) matches either the listing or its
+     * agent; anything else matches the listing name, code or address.
      */
     private function applyListingSearch($query, Request $request, bool $trashed): void
     {
@@ -1166,19 +1231,22 @@ class ListingController extends Controller
             return;
         }
 
+        $words = preg_split('/\s+/', $search) ?: [];
+        $agentNamed = function ($a) use ($words) {
+            $a->withTrashed();
+            foreach ($words as $w) {
+                $a->whereRaw("CONCAT_WS(' ', agents.first_name, agents.middle_name, agents.last_name) LIKE ?", ["%{$w}%"]);
+            }
+        };
+
         if ($request->input('search_by') === 'agent') {
-            $words = preg_split('/\s+/', $search) ?: [];
-            $query->whereHas('agent', function ($a) use ($words) {
-                $a->withTrashed();
-                foreach ($words as $w) {
-                    $a->whereRaw("CONCAT_WS(' ', agents.first_name, agents.middle_name, agents.last_name) LIKE ?", ["%{$w}%"]);
-                }
-            });
+            $query->whereHas('agent', $agentNamed);
 
             return;
         }
 
-        $query->where(function ($q) use ($search, $trashed) {
+        $any = $request->input('search_by') === 'any';
+        $query->where(function ($q) use ($search, $trashed, $any, $agentNamed) {
             $q->where('listings.name', 'like', "%{$search}%")
                 ->orWhere('listings.code', 'like', "%{$search}%")
                 ->orWhereHas('property', function ($sub) use ($search, $trashed) {
@@ -1187,6 +1255,9 @@ class ListingController extends Controller
                     }
                     $sub->where('address', 'like', "%{$search}%");
                 });
+            if ($any) {
+                $q->orWhereHas('agent', $agentNamed);
+            }
         });
     }
 
@@ -2393,6 +2464,9 @@ class ListingController extends Controller
     public function updateIsFeatured(Request $request, Listing $listing)
     {
         $this->authorize('update', $listing);
+        // Boosting is an admin's to do (the Boost Listings page, or this star). An agent can ask for it on their
+        // Promotion Wishlist; the policy above alone would let a listing's own agent switch it on.
+        abort_unless($request->user()?->isAdmin(), 403, \App\Http\Controllers\PromotionController::ADMIN_ONLY);
 
         $data = $request->validate([
             'is_featured' => 'required|boolean',
@@ -2745,23 +2819,17 @@ class ListingController extends Controller
 
     public function featured(Request $request): ListingResourceCollection
     {
+        // The listings that are boosted right now, by the one rule the result pages use too (ListingFeed::boostedSql):
+        // featured, the end date not come, still available, the Authority to Sell approved and not past its date.
+        // Checked when the rail is READ, so a listing whose ATS lapsed, or that was sold or rented, drops off by
+        // itself (and comes back when the ATS is renewed).
+        [$boosted, $boostBindings] = ListingFeed::boostedSql();
+
         $listings = Listing::publiclyListed()
-            ->where('is_featured', true)
-            ->where(function ($q) {
-                $q->whereNull('featured_until')->orWhere('featured_until', '>=', now());
-            })
-            // No featuring without a valid Authority to Sell, checked when the rail is READ: a listing whose ATS
-            // lapsed, or that was sold or rented, drops off by itself (and comes back when the ATS is renewed).
-            ->whereHas('property', fn ($q) => $q->withValidAts()->where('status', 'active'))
-            ->with([
-                'property.propertyAttribute.subtype',
-                // nearbyFacility omitted — whenLoaded() in PropertyResource and the
-                // featured card doesn't render facilities (detail page loads it).
-                'category',
-                'agent' => function ($q) {
-                    $q->withCount('listings');
-                },
-            ])
+            ->whereRaw($boosted, $boostBindings)
+            // What a result page loads, so a featured card can show everything a result card shows (the cash-out and
+            // all-in of a listing for assume, the furnishing, the agent's own page) and nothing is fetched card by card.
+            ->with($this->publicFeedRelations())
             ->get();
 
         return new ListingResourceCollection($listings);

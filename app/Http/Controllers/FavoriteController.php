@@ -55,6 +55,8 @@ class FavoriteController extends Controller
                     $q->with([
                         'property.propertyAttribute.subtype',
                         'property.nearbyFacility',
+                        // The linked project's name and slug, for the card (see Property::scopeWithProjectLabel).
+                        'property' => fn ($q) => $q->withProjectLabel(),
                         'category',
                         'agent' => function ($q) {
                             $q->withCount('listings');

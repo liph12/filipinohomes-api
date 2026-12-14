@@ -713,6 +713,12 @@ class Listing extends Model implements Auditable
         return $query;
     }
 
+    /** This listing on its agent's Promotion Wishlist, when it is on it. */
+    public function promotionWish()
+    {
+        return $this->hasOne(PromotionWish::class);
+    }
+
     public function scopeSorted(Builder $query, ?string $sortBy): Builder
     {
         return match ($sortBy) {

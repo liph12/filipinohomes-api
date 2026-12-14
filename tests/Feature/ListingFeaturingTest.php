@@ -12,6 +12,7 @@ use App\Services\Listing\ListingService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -25,7 +26,7 @@ use Tests\TestCase;
  * No featuring without a valid Authority to Sell.
  *
  * A valid ATS is a file on record, approved, and not past its expiry date (the date itself counts as expired). Every
- * path that turns the featured flag ON answers to it: an agent spending a token, the admin's star, the quick edit and
+ * path that turns the featured flag ON answers to it: an admin's boost, the admin's star, the quick edit and
  * the listing form. The public rail applies it when it is read, and the daily clean-up un-features what expired or was
  * rejected. Turning featuring OFF is never refused. Plus the two My Listings / All Listings ATS views that cut across
  * the status buckets: expiring within 30 days, and no file on record.
@@ -106,16 +107,7 @@ class ListingFeaturingTest extends TestCase
         if (! Schema::hasColumn('properties', 'is_project')) {
             Schema::table('properties', fn (Blueprint $table) => $table->boolean('is_project')->default(false));
         }
-        Schema::create('feature_tokens', function (Blueprint $table) {
-            $table->id();
-            $table->unsignedBigInteger('agent_id');
-            $table->unsignedBigInteger('created_by');
-            $table->string('token', 64)->unique();
-            $table->timestamp('expires_at');
-            $table->timestamp('used_at')->nullable();
-            $table->unsignedBigInteger('listing_id')->nullable();
-            $table->timestamps();
-        });
+        (require database_path('migrations/2026_12_14_000002_create_promotion_wishes_table.php'))->up();
     }
 
     protected function tearDown(): void
@@ -137,27 +129,23 @@ class ListingFeaturingTest extends TestCase
         return (int) DB::table('listings')->where('id', $listingId)->value('property_id');
     }
 
-    /** Give a listing an ATS: valid by default (a file, approved, a date well ahead). */
+    /** Give a listing an ATS: valid by default (a file, approved, a date well ahead). And fully verified, as a boost asks. */
     private function ats(int $listingId, array $o = []): void
     {
         DB::table('properties')->where('id', $this->propertyOf($listingId))->update($o + [
             'has_ats_files' => true, 'ats_status' => 'approve', 'ats_expiration_date' => '2027-06-30', 'status' => 'active',
         ]);
+        DB::table('listings')->where('id', $listingId)->update(['verification_status' => 'fully_verified', 'visibility' => 'public']);
     }
 
-    private function token(int $agentId, string $expires = '2026-12-31 00:00:00'): int
+    private function boost(int $listingId, mixed $days = 7): TestResponse
     {
-        static $n = 0;
-
-        return DB::table('feature_tokens')->insertGetId([
-            'agent_id' => $agentId, 'created_by' => $this->id['admin'], 'token' => 'TOKEN'.(++$n),
-            'expires_at' => $expires, 'created_at' => now(), 'updated_at' => now(),
-        ]);
+        return $this->postJson("/api/listings/{$listingId}/boost", ['days' => $days]);
     }
 
-    private function applyToken(int $tokenId, int $listingId): TestResponse
+    private function wish(int $listingId): TestResponse
     {
-        return $this->postJson("/api/feature-tokens/{$tokenId}/apply", ['listing_id' => $listingId]);
+        return $this->putJson("/api/promotion-wishlist/{$listingId}");
     }
 
     private function star(int $listingId, bool $on): TestResponse
@@ -174,7 +162,6 @@ class ListingFeaturingTest extends TestCase
     public static function refusals(): array
     {
         return [
-            'no file on record' => [['has_ats_files' => false], [], ListingFeaturing::NO_ATS],
             'waiting for approval' => [['ats_status' => 'pending'], [], ListingFeaturing::ATS_PENDING],
             'rejected' => [['ats_status' => 'rejected'], [], ListingFeaturing::ATS_REJECTED],
             'marked expired' => [['ats_status' => 'expired'], [], ListingFeaturing::ATS_EXPIRED],
@@ -182,6 +169,8 @@ class ListingFeaturingTest extends TestCase
             'expired yesterday, not flipped yet' => [['ats_expiration_date' => '2026-11-09'], [], ListingFeaturing::ATS_EXPIRED],
             'sold' => [['status' => 'sold'], [], 'Only an available listing can be featured. This one is marked sold.'],
             'private' => [[], ['visibility' => 'private'], ListingFeaturing::NOT_PUBLIC],
+            'verified, not fully' => [[], ['verification_status' => 'verified'], ListingFeaturing::NOT_FULLY_VERIFIED],
+            'not audited' => [[], ['verification_status' => null], ListingFeaturing::NOT_FULLY_VERIFIED],
         ];
     }
 
@@ -217,45 +206,241 @@ class ListingFeaturingTest extends TestCase
         }
     }
 
-    // ── An agent spending a token ───────────────────────────────────────────
+    // ── An admin boosting ───────────────────────────────────────────────────
 
     #[DataProvider('refusals')]
-    public function test_a_token_is_refused_and_not_spent_without_a_valid_ats(array $property, array $listing, string $message): void
+    public function test_a_boost_is_refused_for_a_listing_that_cannot_be_featured(array $property, array $listing, string $message): void
     {
         $l1 = $this->id['L1'];
         $this->ats($l1, $property);
         if ($listing !== []) {
             DB::table('listings')->where('id', $l1)->update($listing);
         }
-        $token = $this->token($this->id['a1']);
 
-        $this->as($this->id['u1']);
-        $this->applyToken($token, $l1)->assertStatus(422)->assertJsonPath('message', $message);
-
+        $this->as($this->id['admin']);
+        $this->boost($l1)->assertStatus(422)->assertJsonPath('message', $message);
         $this->assertFalse($this->featured($l1));
-        $row = DB::table('feature_tokens')->find($token);
-        $this->assertNull($row->used_at, 'the token is still the agent\'s to use');
-        $this->assertNull($row->listing_id);
     }
 
-    public function test_a_token_features_a_listing_with_a_valid_ats(): void
+    public function test_an_admin_boosts_for_seven_fourteen_or_thirty_days_and_can_end_it(): void
     {
         $l1 = $this->id['L1'];
         $this->ats($l1);
-        $token = $this->token($this->id['a1']);
+        $this->as($this->id['admin']);
+
+        foreach ([null, 0, 5, 31, 'a week'] as $bad) {
+            $this->boost($l1, $bad)->assertStatus(422);
+        }
+        $this->assertFalse($this->featured($l1));
+
+        foreach ([7, 14, 30] as $days) {
+            $this->boost($l1, $days)->assertOk()->assertJsonPath('is_featured', true);
+            $this->assertTrue($this->featured($l1));
+            // From now, to the minute: boosting one that is boosted already sets the new end date.
+            $this->assertSame(now()->addDays($days)->toDateTimeString(), (string) DB::table('listings')->where('id', $l1)->value('featured_until'));
+        }
+
+        // It is in the homepage's Featured section, and says it is boosted.
+        $this->assertContains($l1, $this->rail());
+        $this->assertTrue(collect($this->getJson('/api/all-listings?per_page=50')->json('data'))->firstWhere('id', $l1)['is_boosted']);
+
+        // Ending it is never refused, whatever became of the listing since.
+        $this->ats($l1, ['ats_status' => 'expired']);
+        $this->deleteJson("/api/listings/{$l1}/boost")->assertOk()->assertJsonPath('is_featured', false);
+        $this->assertFalse($this->featured($l1));
+        $this->assertNull(DB::table('listings')->where('id', $l1)->value('featured_until'));
+    }
+
+    public function test_the_ats_is_judged_by_its_status_not_by_an_uploaded_file(): void
+    {
+        // Approved, with no file on record at all: an agent can wish for it, an admin can boost it, and it shows.
+        $l1 = $this->id['L1'];
+        $this->ats($l1, ['has_ats_files' => false]);
+        $this->assertNull(ListingFeaturing::refusal(Listing::findOrFail($l1)));
 
         $this->as($this->id['u1']);
-        $this->applyToken($token, $l1)->assertOk()->assertJsonPath('listing_id', $l1);
+        $this->wish($l1)->assertOk()->assertJsonPath('wished', true);
 
-        $this->assertTrue($this->featured($l1));
-        $this->assertNotNull(DB::table('listings')->where('id', $l1)->value('featured_until'));
-        $row = DB::table('feature_tokens')->find($token);
-        $this->assertNotNull($row->used_at);
-        $this->assertSame($l1, (int) $row->listing_id);
+        $this->as($this->id['admin']);
+        $this->boost($l1, 7)->assertOk();
+        $this->assertContains($l1, $this->rail(), 'on the homepage with no file on record');
+        $this->assertTrue(collect($this->getJson('/api/all-listings?per_page=50')->json('data'))->firstWhere('id', $l1)['is_boosted']);
 
-        // Somebody else's listing is still not theirs to feature, whatever its ATS.
+        // The status still decides: waiting for approval, rejected or expired, it comes off by itself.
+        foreach (['pending', 'rejected', 'expired'] as $status) {
+            $this->ats($l1, ['has_ats_files' => false, 'ats_status' => $status]);
+            $this->assertNotContains($l1, $this->rail(), $status);
+        }
+
+        // A listing featured long ago with no file and never audited stays off the homepage, as it has been.
+        $old = $this->id['L4'];
+        $this->ats($old, ['has_ats_files' => false]);
+        DB::table('listings')->where('id', $old)->update(['is_featured' => true, 'verification_status' => null]);
+        $this->assertNotContains($old, $this->rail());
+        // With a file on record it shows, verified in full or not, as it always did.
+        $this->ats($old);
+        DB::table('listings')->where('id', $old)->update(['verification_status' => null]);
+        $this->assertContains($old, $this->rail());
+    }
+
+    public function test_a_boost_ends_by_itself_on_its_date(): void
+    {
+        $l1 = $this->id['L1'];
+        $this->ats($l1);
+        $this->as($this->id['admin']);
+        $this->boost($l1, 7)->assertOk();
+
+        Carbon::setTestNow(now()->addDays(7)->addMinute());
+        $this->assertNotContains($l1, $this->rail(), 'off the homepage the moment its date passes');
+        Artisan::call('listings:expire-featured');
+        $this->assertFalse($this->featured($l1));
+    }
+
+    public function test_only_an_admin_boosts_and_the_feature_tokens_are_gone(): void
+    {
+        $l1 = $this->id['L1'];
+        $this->ats($l1);
+
+        $this->as($this->id['u1']); // the listing's own agent
+        $this->boost($l1)->assertForbidden()->assertJsonPath('message', 'Only an admin can boost a listing.');
+        $this->deleteJson("/api/listings/{$l1}/boost")->assertForbidden();
+        $this->assertFalse($this->featured($l1));
+
+        // What an agent used to spend: no such thing any more.
+        $this->getJson('/api/feature-tokens/my')->assertNotFound();
+        $this->postJson('/api/feature-tokens/1/apply', ['listing_id' => $l1])->assertNotFound();
+        $this->as($this->id['admin']);
+        $this->postJson('/api/feature-tokens/issue', ['agent_id' => $this->id['a1']])->assertNotFound();
+    }
+
+    // ── The agent's Promotion Wishlist ──────────────────────────────────────
+
+    public function test_an_agent_puts_their_own_boostable_listings_on_the_wishlist_up_to_five(): void
+    {
+        $l1 = $this->id['L1'];
+        $this->ats($l1);
+        $this->as($this->id['u1']);
+
+        $this->getJson('/api/promotion-wishlist')->assertOk()->assertExactJson(['limit' => 5, 'listing_ids' => []]);
+        $this->wish($l1)->assertOk()->assertJson(['wished' => true, 'count' => 1, 'limit' => 5]);
+        // Asked twice, it is on the list once.
+        $this->wish($l1)->assertOk()->assertJsonPath('count', 1);
+        $this->assertSame(1, DB::table('promotion_wishes')->count());
+        $this->getJson('/api/promotion-wishlist')->assertJsonPath('listing_ids', [$l1]);
+
+        // Somebody else's listing is not theirs to wish for, whatever its state.
         $this->ats($this->id['L4']);
-        $this->applyToken($this->token($this->id['a1']), $this->id['L4'])->assertNotFound();
+        $this->wish($this->id['L4'])->assertForbidden();
+
+        // Four more of their own fill the list; a sixth is refused, and says why.
+        $more = [];
+        for ($i = 0; $i < 5; $i++) {
+            $more[] = $id = $this->makeListing($this->id['a1']);
+            $this->ats($id);
+        }
+        foreach (array_slice($more, 0, 4) as $id) {
+            $this->wish($id)->assertOk();
+        }
+        $this->wish($more[4])->assertStatus(422)->assertJsonPath('message', 'Your Promotion Wishlist is full (5 listings). Take one off to add another.');
+
+        // Taking one off makes room. Selling one does too: it stops counting, with nothing to clean up.
+        $this->deleteJson("/api/promotion-wishlist/{$more[0]}")->assertOk()->assertJson(['wished' => false, 'count' => 4]);
+        $this->wish($more[4])->assertOk()->assertJsonPath('count', 5);
+        DB::table('properties')->where('id', $this->propertyOf($more[1]))->update(['status' => 'sold']);
+        $this->getJson('/api/promotion-wishlist')->assertJsonCount(4, 'listing_ids');
+        $this->wish($more[0])->assertOk()->assertJsonPath('count', 5);
+    }
+
+    #[DataProvider('refusals')]
+    public function test_a_listing_that_could_not_be_boosted_cannot_be_wished_for(array $property, array $listing, string $message): void
+    {
+        $l1 = $this->id['L1'];
+        $this->ats($l1, $property);
+        if ($listing !== []) {
+            DB::table('listings')->where('id', $l1)->update($listing);
+        }
+
+        $this->as($this->id['u1']);
+        $this->wish($l1)->assertStatus(422)->assertJsonPath('message', $message);
+        $this->assertSame(0, DB::table('promotion_wishes')->count());
+
+        // Taking it off is never refused (it may have been wished for while it still could be).
+        DB::table('promotion_wishes')->insert(['listing_id' => $l1, 'agent_id' => $this->id['a1'], 'created_at' => now(), 'updated_at' => now()]);
+        $this->deleteJson("/api/promotion-wishlist/{$l1}")->assertOk();
+        $this->assertSame(0, DB::table('promotion_wishes')->count());
+    }
+
+    public function test_the_boost_page_shows_the_listings_of_the_top_listing_creators_in_their_order(): void
+    {
+        $l1 = $this->id['L1']; // a1's
+        $l4 = $this->id['L4']; // a3's
+        $this->ats($l1);
+        $this->ats($l4);
+        $extra = $this->makeListing($this->id['a3']);
+        $this->ats($extra);
+        $this->as($this->id['u3']);
+        $this->wish($extra)->assertOk();
+
+        $this->as($this->id['admin']);
+        $page = fn (string $query) => collect($this->getJson('/api/all-listings?promotion=all&verification_status=fully_verified&status=active&visibility=public&per_page=50'.$query)->assertOk()->json('data'))->pluck('id')->all();
+
+        // The ranking is a3 then a1: a3's listings first (the wished one leading), then a1's. Nobody else's.
+        $this->assertSame([$extra, $l4, $l1], $page('&sort=creators&agent_ids='.$this->id['a3'].','.$this->id['a1']));
+        // The other way round, the order follows.
+        $this->assertSame([$l1, $extra, $l4], $page('&sort=creators&agent_ids='.$this->id['a1'].','.$this->id['a3']));
+        // One creator picked out of the ranking.
+        $this->assertSame([$extra, $l4], $page('&sort=creators&agent_ids='.$this->id['a3']));
+        // A ranking with nobody in it is nobody's listings, not everybody's.
+        $this->assertSame([], $page('&sort=creators&agent_ids=0'));
+    }
+
+    public function test_one_search_box_finds_a_listing_by_its_name_its_code_or_its_agent(): void
+    {
+        $l1 = $this->id['L1'];
+        $l4 = $this->id['L4'];
+        $this->ats($l1);
+        $this->ats($l4);
+        DB::table('listings')->where('id', $l1)->update(['name' => 'Seaview Condo in Mactan', 'code' => 'CEB-90001']);
+        DB::table('listings')->where('id', $l4)->update(['name' => 'Garden Lot in Davao', 'code' => 'DVO-90002']);
+        // The agent search reads the middle name too, which the report's trimmed fixture leaves out.
+        if (! Schema::hasColumn('agents', 'middle_name')) {
+            Schema::table('agents', fn (Blueprint $table) => $table->string('middle_name')->nullable());
+        }
+        DB::table('agents')->where('id', $this->id['a3'])->update(['first_name' => 'Zenaida', 'last_name' => 'Quirante']);
+
+        $this->as($this->id['admin']);
+        $found = fn (string $q) => collect($this->getJson('/api/all-listings?promotion=all&search_by=any&per_page=50&search='.urlencode($q))->assertOk()->json('data'))->pluck('id')->all();
+
+        $this->assertSame([$l1], $found('Seaview'));
+        $this->assertSame([$l4], $found('DVO-90002'));
+        // The agent's name, in any order of its words: every listing of theirs.
+        $this->assertContains($l4, $found('Quirante Zenaida'));
+        $this->assertNotContains($l1, $found('Quirante'));
+        $this->assertSame([], $found('nothing is called this'));
+    }
+
+    public function test_the_lists_say_what_is_wished_for_only_when_asked_and_can_lead_with_it(): void
+    {
+        $l1 = $this->id['L1'];
+        $l4 = $this->id['L4'];
+        $this->ats($l1);
+        $this->ats($l4);
+        $this->as($this->id['u3']);
+        $this->wish($l4)->assertOk();
+
+        // The agent's own list: every listing of theirs, each saying whether it is on the wishlist.
+        $mine = collect($this->getJson('/api/my-listings?promotion=all&per_page=50')->assertOk()->json('data'))->keyBy('id');
+        $this->assertTrue($mine[$l4]['promotion_wished']);
+        // Not asked for, it is not there: every other caller's answer is what it always was.
+        $this->assertArrayNotHasKey('promotion_wished', $this->getJson('/api/my-listings?per_page=50')->json('data.0'));
+
+        // The admin's Boost Listings page: fully verified listings, the wished ones first; or only the wished ones.
+        $this->as($this->id['admin']);
+        $all = collect($this->getJson('/api/all-listings?promotion=all&sort=wishlist&verification_status=fully_verified&per_page=50')->assertOk()->json('data'));
+        $this->assertSame($l4, $all->first()['id']);
+        $this->assertTrue($all->firstWhere('id', $l4)['promotion_wished']);
+        $this->assertFalse($all->firstWhere('id', $l1)['promotion_wished']);
+        $this->assertSame([$l4], collect($this->getJson('/api/all-listings?promotion=wishlist&per_page=50')->json('data'))->pluck('id')->all());
     }
 
     // ── The admin's star ────────────────────────────────────────────────────

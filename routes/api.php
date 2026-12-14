@@ -36,7 +36,7 @@ use App\Http\Controllers\EmailChangeController;
 use App\Http\Controllers\FacilityAdminController;
 use App\Http\Controllers\FacilityCandidateController;
 use App\Http\Controllers\FavoriteController;
-use App\Http\Controllers\FeatureTokenController;
+use App\Http\Controllers\PromotionController;
 use App\Http\Controllers\FileUploadController;
 use App\Http\Controllers\FullListingController;
 use App\Http\Controllers\FurnishingController;
@@ -705,12 +705,14 @@ Route::middleware('strip.tags')->group(function () {
             Route::get('/activity-logs/{audit}', [ActivityLogController::class, 'show'])->whereNumber('audit');
             Route::post('/activity-logs/clear', [ActivityLogController::class, 'clearOldLogs']);
 
-            // Feature tokens
-            Route::post('/feature-tokens/issue', [FeatureTokenController::class, 'issue']);
-            Route::get('/feature-tokens/agent/{agentId}', [FeatureTokenController::class, 'indexForAgent']);
-            Route::delete('/feature-tokens/{id}', [FeatureTokenController::class, 'revoke']);
-            Route::get('/feature-tokens/my', [FeatureTokenController::class, 'myTokens']);
-            Route::post('/feature-tokens/{id}/apply', [FeatureTokenController::class, 'apply']);
+            // Boosting a listing (admins only, for 7 / 14 / 30 days) and the agents' Promotion Wishlist: which of
+            // their own listings they would like boosted. These replace the feature tokens agents used to spend.
+            // See PromotionController. The lists themselves are /all-listings and /my-listings with `promotion`.
+            Route::post('/listings/{listing}/boost', [PromotionController::class, 'boost']);
+            Route::delete('/listings/{listing}/boost', [PromotionController::class, 'unboost']);
+            Route::get('/promotion-wishlist', [PromotionController::class, 'wishlist']);
+            Route::put('/promotion-wishlist/{listing}', [PromotionController::class, 'wish']);
+            Route::delete('/promotion-wishlist/{listing}', [PromotionController::class, 'unwish']);
 
             // Admin "login as agent" (impersonation). `start` is admin-only
             // (enforced in the controller); `stop` is called by the impersonated

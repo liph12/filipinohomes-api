@@ -73,6 +73,85 @@ class ListingFeedTest extends TestCase
         return $ids;
     }
 
+    public function test_boosted_listings_lead_the_result_pages_in_either_order_and_nothing_is_shown_twice(): void
+    {
+        $ids = $this->seedThreeGroups();
+        [$agent] = $this->feedAgent();
+        // Three boosted listings, all older than everything else: an old one with a date still to come, one with no
+        // end date, and a "Price on request" one. And three that are NOT boosted any more or never could be.
+        $boosted = [
+            $this->feedListing(['agent' => $agent, 'price' => 40_000, 'category' => 2, 'boosted' => now()->addDays(3), 'updated' => now()->subDays(300)]),
+            $this->feedListing(['agent' => $agent, 'price' => 41_000, 'category' => 2, 'boosted' => true, 'updated' => now()->subDays(301)]),
+            $this->feedListing(['agent' => $agent, 'price' => 25, 'category' => 2, 'type' => 'Condominium', 'boosted' => true, 'updated' => now()->subDays(302)]),
+        ];
+        $ended = $this->feedListing(['agent' => $agent, 'price' => 42_000, 'category' => 2, 'boosted' => now()->subDay(), 'updated' => now()->subDays(303)]);
+        $sold = $this->feedListing(['agent' => $agent, 'price' => 43_000, 'category' => 2, 'boosted' => true, 'status' => 'sold', 'updated' => now()->subDays(304)]);
+        $lapsed = $this->feedListing(['agent' => $agent, 'price' => 44_000, 'category' => 2, 'boosted' => true, 'updated' => now()->subDays(305)]);
+        DB::table('properties')->where('id', DB::table('listings')->where('id', $lapsed)->value('property_id'))->update(['ats_expiration_date' => now()->subDay()->toDateString()]);
+        // The ATS is judged by its status, not by an uploaded file: approved with no file leads too, when the listing
+        // is fully verified (as every boost made now is). One with no file and no audit does not.
+        $noFile = $this->feedListing(['agent' => $agent, 'price' => 45_000, 'category' => 2, 'boosted' => true, 'verification' => 'fully_verified', 'updated' => now()->subDays(303)]);
+        $noFileNoAudit = $this->feedListing(['agent' => $agent, 'price' => 46_000, 'category' => 2, 'boosted' => true, 'updated' => now()->subDays(306)]);
+        foreach ([$noFile, $noFileNoAudit] as $id) {
+            DB::table('properties')->where('id', DB::table('listings')->where('id', $id)->value('property_id'))->update(['has_ats_files' => false]);
+        }
+        $boosted[] = $noFile;
+
+        foreach (['plain', 'groups'] as $order) {
+            if ($order === 'groups') {
+                $this->switchOn();
+            }
+            $pages = [];
+            for ($page = 1; $page <= 4; $page++) {
+                $response = $this->guest()->getJson('/api/listings?page='.$page)->assertOk();
+                $this->assertSame(38, $response->json('meta.total'), "{$order}: the total is every listing, once");
+                $pages = array_merge($pages, collect($response->json('data'))->pluck('id')->all());
+            }
+
+            $this->assertSame($boosted, array_slice($pages, 0, 4), "{$order}: the boosted lead, the newest update first among them");
+            $this->assertCount(38, array_unique($pages), "{$order}: no listing twice, none missing");
+            foreach ([$ended, $sold, $lapsed, $noFileNoAudit] as $not) {
+                $this->assertGreaterThan(3, array_search($not, $pages, true), "{$order}: a boost that ended, a sold listing, a lapsed ATS and an unaudited listing with no file do not lead");
+            }
+        }
+
+        // The card is told, so it can say so; a listing whose boost ended is not.
+        $rows = collect($this->guest()->getJson('/api/listings')->json('data'))->keyBy('id');
+        $this->assertTrue($rows[$boosted[0]]['is_boosted']);
+        $this->assertFalse($rows[$ids['real'][0]]['is_boosted']);
+
+        // The filters still decide which pages a boosted listing belongs on: a search it does not match leaves it out.
+        $this->assertNotContains($boosted[0], $this->ids('?price_min=100000'));
+        // An agent's own page and the detail-page rails keep the newest-update order alone.
+        $this->assertNotSame($boosted, array_slice($this->ids('?pool=40'), 0, 4));
+    }
+
+    public function test_a_result_row_names_the_project_its_listing_is_linked_to(): void
+    {
+        [$agent] = $this->feedAgent();
+        $project = DB::table('projects')->insertGetId(['name' => 'Apple One Banawa Heights', 'slug' => 'apple-one-banawa-heights', 'created_at' => now(), 'updated_at' => now()]);
+        // The property's own name is the listing's title here, not the project's: the project can only be read from the link.
+        $linked = $this->feedListing(['agent' => $agent, 'name' => 'For Sale 1-Bedroom Condo in Guadalupe', 'property_name' => 'For Sale 1-Bedroom Condo in Guadalupe', 'project' => $project]);
+        $alone = $this->feedListing(['agent' => $agent, 'name' => 'Lot in Liloan']);
+
+        $rows = collect($this->guest()->getJson('/api/listings')->assertOk()->json('data'))->keyBy('id');
+        $this->assertSame(['Apple One Banawa Heights', 'apple-one-banawa-heights'], [$rows[$linked]['property']['project_name'], $rows[$linked]['property']['project_slug']]);
+        $this->assertNull($rows[$alone]['property']['project_name']);
+
+        // Where the project itself was loaded and not the two columns (the listing's own page), the resource says the
+        // same two things from it.
+        $withProject = \App\Models\Listing::with('property.project')->findOrFail($linked);
+        $said = (new \App\Http\Resources\PropertyResource($withProject->property))->toArray(request());
+        $this->assertSame(['Apple One Banawa Heights', 'apple-one-banawa-heights'], [value($said['project_name']), value($said['project_slug'])]);
+        // And says nothing where neither was loaded.
+        $bare = (new \App\Http\Resources\PropertyResource(\App\Models\Listing::with('property')->findOrFail($linked)->property))->resolve();
+        $this->assertArrayNotHasKey('project_name', $bare);
+
+        // A project that was removed is no longer named.
+        DB::table('projects')->where('id', $project)->update(['deleted_at' => now()]);
+        $this->assertNull($this->guest()->getJson('/api/listings')->json('data.0.property.project_name'));
+    }
+
     public function test_the_default_order_is_still_newest_update_first(): void
     {
         $ids = $this->seedThreeGroups();

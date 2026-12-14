@@ -523,6 +523,8 @@ class ProjectController extends Controller
                 'property.propertyAttribute.subtype',
                 'property.nearbyFacility',
                 'property.barangay.city.province',
+                // The linked project's name and slug, for the card (see Property::scopeWithProjectLabel).
+                'property' => fn ($q) => $q->withProjectLabel(),
                 'category',
                 'agent' => fn ($q) => $q->withCount('listings')->with(['user', 'pageBuilder']),
             ]);
