@@ -36,5 +36,9 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <!-- A text costs a credit and cannot be recalled: a test run never sends one, whatever the developer's own
+             .env holds. Tests that exercise the texts set these themselves and fake the gateway. -->
+        <env name="INQUIRY_SMS_SEND_MODE" value="off" force="true"/>
+        <env name="SEMAPHORE_API_KEY" value="" force="true"/>
     </php>
 </phpunit>

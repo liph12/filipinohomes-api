@@ -141,6 +141,10 @@ class InquiryModerationService
                 );
             }
 
+            // A text to the agent's phone as well, whichever of email and push is theirs (off unless
+            // INQUIRY_SMS_SEND_MODE says otherwise). It never throws, and goes out after the response.
+            app(InquirySmsNotifier::class)->notifySoon($conversation->agent_user_id, $type?->id, (int) $conversation->chat_id, $conversation->id);
+
             // Push is the agent's channel whenever they prefer it over email —
             // dispatchForAcceptance() above already no-ops silently for a
             // push-preferring agent (its own prefersInquiryPush gate), so this

@@ -21,6 +21,7 @@ use App\Services\Inquiry\InquiryAiReplyService;
 use App\Services\Inquiry\InquiryAutoApprovalService;
 use App\Services\Inquiry\InquiryExpiry;
 use App\Services\Inquiry\InquiryModerationService;
+use App\Services\Inquiry\InquirySmsNotifier;
 use App\Services\TeamLeadershipService;
 use App\Support\RolePreview;
 use Carbon\Carbon;
@@ -1137,6 +1138,10 @@ class ChatController extends Controller
                 ],
             );
         }
+
+        // A text to the agent's phone as well (off unless INQUIRY_SMS_SEND_MODE says otherwise). It never throws, and
+        // goes out after the response.
+        app(InquirySmsNotifier::class)->notifySoon($agentUserId, $listingId, $chatId);
     }
 
     /**
@@ -1196,6 +1201,14 @@ class ChatController extends Controller
                     'auditable_id' => $chatId,
                 ],
             );
+        }
+
+        // A text to the agent's phone as well, saying where the inquiry came from: their profile, or their Website
+        // Builder page (what this request says, else what the chat was first sent from). Off unless
+        // INQUIRY_SMS_SEND_MODE says otherwise; it never throws, and goes out after the response. Not for a message
+        // someone sends to themselves, which the email leaves out too.
+        if ((int) $sender->id !== $agentUserId) {
+            app(InquirySmsNotifier::class)->notifyDirectSoon($agentUserId, $chatId, $source ?? Chat::query()->whereKey($chatId)->value('source'));
         }
     }
 

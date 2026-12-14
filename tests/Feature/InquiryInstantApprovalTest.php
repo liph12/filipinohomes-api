@@ -6,10 +6,12 @@ use App\Mail\MessageNotificationMailer;
 use App\Models\User;
 use App\Services\Inquiry\InquiryAutoApprovalService;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Client\Request as GatewayRequest;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
@@ -175,6 +177,66 @@ class InquiryInstantApprovalTest extends TestCase
 
             return $mail->subject === '[Filipino Homes] New inquiry on your listing — Condo in Cebu IT Park';
         });
+    }
+
+    public function test_the_agent_is_texted_as_well_once_sms_is_switched_on_and_the_text_holds_nothing_of_the_client(): void
+    {
+        (require database_path('migrations/2026_12_14_000001_create_inquiry_sms_table.php'))->up();
+        DB::table('agents')->where('id', $this->id['agent'])->update(['mobile_no' => '0918 555 0000']);
+        Http::fake(['api.semaphore.co/*' => Http::response([['message_id' => 1, 'recipient' => '639185550000', 'status' => 'Pending', 'network' => 'Smart']])]);
+
+        // As it ships (INQUIRY_SMS_SEND_MODE=off): approved and emailed as before, and no text.
+        $this->inquire()->assertCreated();
+        Http::assertNothingSent();
+        $this->assertSame(0, DB::table('inquiry_sms')->count());
+
+        // Switched on: the next inquiry is one text to the agent's phone, sent after the response.
+        config(['sms.semaphore.key' => 'test-key', 'sms.inquiry.send_mode' => 'live']);
+        $second = $this->makeListing($this->id['agent'], ['name' => 'House in Talamban']);
+        $this->id['listing'] = $second;
+        $this->inquire()->assertCreated();
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn (GatewayRequest $request) => $request['number'] === '639185550000');
+        $text = DB::table('inquiry_sms')->sole();
+        $this->assertSame(['sent', $this->id['agentU'], $second, (int) $this->conversation()->id], [$text->status, (int) $text->agent_user_id, (int) $text->listing_id, (int) $text->conversation_id]);
+        $this->assertSame(implode("\n", [
+            'New inquiry on your Listing',
+            '(House in Talamban)',
+            '',
+            'Property Code: '.DB::table('listings')->where('id', $second)->value('code'),
+            'Inquiry #: '.$this->conversation()->chat_id,
+            '',
+            'Please reply within 24 hours on your dashboard.',
+        ]), $text->body);
+        foreach (['Carlos', 'carlos@client.test', '09171234567', '0917 123 4567', 'Is the unit still available', 'http', 'filipinohomes.com'] as $never) {
+            $this->assertStringNotContainsString($never, $text->body, 'nothing of the client, and no web address, in the agent\'s text');
+        }
+    }
+
+    public function test_a_direct_inquiry_texts_the_agent_too_saying_where_it_came_from(): void
+    {
+        (require database_path('migrations/2026_12_14_000001_create_inquiry_sms_table.php'))->up();
+        DB::table('agents')->where('id', $this->id['agent'])->update(['mobile_no' => '0918 555 0000']);
+        Http::fake(['api.semaphore.co/*' => Http::response([['message_id' => 1, 'recipient' => '639185550000', 'status' => 'Pending', 'network' => 'Smart']])]);
+        config(['sms.semaphore.key' => 'test-key', 'sms.inquiry.send_mode' => 'live']);
+
+        // "Message Me" on a page made in the Website Builder: nobody reviews it, so the agent is texted as it is sent.
+        $this->app['auth']->forgetGuards();
+        Sanctum::actingAs(User::query()->findOrFail($this->id['client']));
+        $this->postJson('/api/chats', [
+            'type' => 'agent', 'type_id' => $this->id['agentU'], 'target_user_id' => $this->id['agentU'],
+            'message' => 'Hello, do you have a condo near IT Park? Call me on 0917 123 4567.', 'source' => 'agent_page',
+        ])->assertCreated();
+
+        Http::assertSentCount(1);
+        $text = DB::table('inquiry_sms')->sole();
+        $chat = DB::table('chats')->orderByDesc('id')->first();
+        $this->assertSame(['agent', 'sent', $this->id['agentU'], null], [$chat->type, $text->status, (int) $text->agent_user_id, $text->listing_id]);
+        $this->assertSame("New direct inquiry from your Website Builder page in Filipinohomes\n\nInquiry #: {$chat->id}\n\nPlease reply within 24 hours on your dashboard.", $text->body);
+        foreach (['Carlos', 'carlos@client.test', '0917 123 4567', 'condo near IT Park', 'http'] as $never) {
+            $this->assertStringNotContainsString($never, $text->body, 'nothing of the client, and no web address, in the agent\'s text');
+        }
     }
 
     public function test_it_waits_for_a_person_when_the_approver_is_off_closed_or_has_a_grace_period(): void

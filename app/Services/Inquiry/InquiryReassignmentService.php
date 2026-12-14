@@ -310,6 +310,9 @@ class InquiryReassignmentService
             }
         }
 
+        // And a text to the new agent's phone (off unless INQUIRY_SMS_SEND_MODE says otherwise; it never throws).
+        app(InquirySmsNotifier::class)->notifySoon($agent->id, $type?->id, (int) $conversation->chat_id, $conversation->id);
+
         try {
             SendInquiryReviewNotification::dispatchSync($conversation->id, (int) ($first->id ?? 0), $actor->id, $agent->id, true);
         } catch (Throwable $e) {
