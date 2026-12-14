@@ -84,7 +84,7 @@ enum Capability: string
             // from the inquiry's own message box.
             self::Actions => ['fh_agent_status_prepare', 'fh_inquiry_moderation_prepare', 'fh_reactivation_prepare', 'fh_event_prepare', 'fh_actions', 'my_event_prepare', 'event_cover_upload_link', 'event_cover_photo', 'event_cover_from_app', 'my_save_reply_draft', 'my_listing_change_prepare', 'my_actions'],
             // The reply box: Claude prepares the reply (the box appears), and only the box's Send, which the AI is not offered, sends it.
-            self::Replies => ['my_reply_prepare', 'inquiry_reply_from_app'],
+            self::Replies => ['my_reply_prepare', 'my_reply_confirm', 'inquiry_reply_from_app'],
             default => [],
         };
     }

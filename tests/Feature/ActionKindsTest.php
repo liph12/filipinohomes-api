@@ -6,6 +6,7 @@ use App\Mcp\Servers\FilipinoHomesServer;
 use App\Mcp\Support\Capability;
 use App\Mcp\Tools\Actions\ActionsTool;
 use App\Mcp\Tools\Actions\ActionTool;
+use App\Mcp\Tools\Actions\MyReplyConfirm;
 use App\Services\AiActions\ActionKind;
 use App\Services\AiActions\ActionKinds;
 use ReflectionClass;
@@ -55,7 +56,8 @@ class ActionKindsTest extends TestCase
         foreach ((new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'] as $class) {
             if (is_subclass_of($class, ActionTool::class)) {
                 $this->assertFalse(app($class)->annotations()['readOnlyHint'], $class);
-                $this->assertFalse(app($class)->annotations()['destructiveHint'], $class);
+                // The one tool whose call ends in a message going out says so (it cannot be taken back); every other only prepares.
+                $this->assertSame($class === MyReplyConfirm::class, app($class)->annotations()['destructiveHint'], $class);
             }
 
             if (is_subclass_of($class, ActionsTool::class)) {

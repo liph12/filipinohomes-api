@@ -370,6 +370,8 @@ class MyReplyPrepareTest extends TestCase
         $this->assertSame('ui://filipinohomes/inquiry-reply', $tools['my_reply_prepare']['_meta']['ui']['resourceUri']);
         $this->assertSame(['model', 'app'], $tools['my_reply_prepare']['_meta']['ui']['visibility']);
         $this->assertSame(['app'], $tools['inquiry_reply_from_app']['_meta']['ui']['visibility'], 'Claude cannot send: only the box calls it');
+        // One tool per box (as for every box that is drawn): the app-only call has no resource of its own.
+        $this->assertArrayNotHasKey('resourceUri', $tools['inquiry_reply_from_app']['_meta']['ui']);
         $this->assertFalse($tools['my_reply_prepare']['annotations']['readOnlyHint']);
         $this->assertFalse($tools['my_reply_prepare']['annotations']['destructiveHint']);
 
@@ -442,7 +444,9 @@ class MyReplyPrepareTest extends TestCase
             $this->assertSame('reply_saved_for_the_person_to_send_on_the_website', $answer['status']);
             $this->assertArrayNotHasKey('reply', $answer);
             $this->assertArrayNotHasKey('messages', $answer);
-            $this->assertArrayNotHasKey('draft', $answer);
+            // Not shown in the box, but still ready to be sent the other way (my_reply_confirm needs them), and never with the words.
+            $this->assertMatchesRegularExpression('/^[A-Za-z0-9]{32}$/', $answer['draft']);
+            $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $answer['version']);
             $this->assertStringContainsString('/connect/reply?draft=', $answer['open_this_link_to_see_the_reply']);
             $this->assertStringNotContainsString('4567', (string) json_encode($answer));
         }

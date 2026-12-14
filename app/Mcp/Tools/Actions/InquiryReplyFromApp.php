@@ -2,24 +2,16 @@
 
 namespace App\Mcp\Tools\Actions;
 
-use App\Mcp\Apps\InquiryReplyApp;
 use App\Mcp\Support\Capability;
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpRole;
-use App\Mcp\Support\Refusal;
-use App\Models\McpPendingAction;
 use App\Models\User;
-use App\Services\AiActions\Kinds\InquiryReplyAction;
-use App\Services\AiActions\Kinds\MessageReplyAction;
-use App\Services\AiActions\MessageReplies;
-use App\Services\AiActions\PendingActions;
 use App\Services\AiActions\ReplyDrafts;
+use App\Services\AiActions\ReplyPress;
 use App\Services\McpCapabilities\CapabilitySwitch;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
-use Illuminate\Support\Carbon;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
-use Laravel\Mcp\Server\Attributes\RendersApp;
 use Laravel\Mcp\Server\Attributes\Title;
 use Laravel\Mcp\Server\Ui\Enums\Visibility;
 
@@ -33,7 +25,6 @@ use Laravel\Mcp\Server\Ui\Enums\Visibility;
 #[Name('inquiry_reply_from_app')]
 #[Title('Filipino Homes: send or drop the reply shown in the box')]
 #[Description('Used by the reply box only: sends the reply shown there into the inquiry, or drops it.')]
-#[RendersApp(InquiryReplyApp::class, visibility: [Visibility::App])]
 final class InquiryReplyFromApp extends ActionTool
 {
     protected function audience(): McpRole
@@ -78,60 +69,33 @@ final class InquiryReplyFromApp extends ActionTool
 
     protected function answer(array $input, McpActor $actor): array
     {
-        $actions = app(PendingActions::class);
-        $action = $actions->find($actor->user, (string) $input['draft']);
-
-        if ($action === null || ! in_array($action->kind, [InquiryReplyAction::key(), MessageReplyAction::key()], true)) {
-            throw new Refusal('This reply is not there any more.');
-        }
+        $press = app(ReplyPress::class);
+        $action = $press->draftOf($actor->user, (string) $input['draft']);
 
         if ($input['decision'] === 'drop') {
-            return $actions->decline($actor->user, $action) ? ['state' => 'dropped'] : $this->over($action->fresh() ?? $action);
+            return $press->drop($actor->user, $action);
         }
 
-        // A mistake in what the agent changed (a link elsewhere, too long) is told to them in the box and the reply keeps waiting: it is
+        // A mistake in what the person changed (a link elsewhere, too long) is told to them in the box and the reply keeps waiting: it is
         // not a reason to lose it, which a refusal inside the sending would be.
         if (isset($input['text']) && trim((string) $input['text']) !== '') {
             app(ReplyDrafts::class)->clean((string) $input['text']);
         }
 
-        $out = $actions->finishInChat($actor->user, (string) $input['draft'], (string) ($input['version'] ?? ''), ['text' => $input['text'] ?? null]);
-
-        return match ($out['state']) {
-            PendingActions::DONE => ['state' => 'sent', 'sent_at' => Carbon::now('Asia/Manila')->format('g:i A')],
-            PendingActions::CHANGED => $this->changed($actor, $action),
-            PendingActions::OVER => $this->over($out['action'] ?? $action),
-            PendingActions::BUSY => ['state' => 'busy', 'message' => 'It is being sent. Wait a moment.'],
-            default => throw new Refusal($out['message'] ?? 'This reply could not be sent.'),
-        };
+        return $press->send($actor->user, $action, (string) ($input['version'] ?? ''), $input['text'] ?? null, 'Read the latest messages, then press Send again.');
     }
 
-    /** The thread moved since the box was drawn: the box is shown it as it is now, and the agent presses Send again. */
-    private function changed(McpActor $actor, McpPendingAction $action): array
+    /**
+     * Listed as a tool only the box calls (visibility "app"), with no box of its own: the box is my_reply_prepare's alone, one tool per
+     * box like every other box Claude shows for this server. A box linked to a second, app-only tool was not drawn in the chat.
+     *
+     * @return array<string, mixed>
+     */
+    public function toArray(): array
     {
-        $chat = (int) ($action->payload['chat_id'] ?? 0);
-        $words = (string) ($action->payload['text'] ?? '');
-        $box = $action->kind === MessageReplyAction::key()
-            ? app(MessageReplies::class)->box($actor->user, $chat, $words)
-            : app(ReplyDrafts::class)->box($actor->user, $chat, $words);
+        $tool = parent::toArray();
+        $tool['_meta'] = array_merge((array) ($tool['_meta'] ?? []), ['ui' => ['visibility' => [Visibility::App->value]]]);
 
-        return [
-            'state' => 'changed',
-            'message' => 'The conversation has changed since the reply was written. Read the latest messages, then press Send again.',
-            'messages' => $box['messages'],
-            'version' => $box['version'],
-        ];
-    }
-
-    /** It is not waiting any more: said as what happened to it. */
-    private function over(McpPendingAction $action): array
-    {
-        return ['state' => 'over', 'message' => match ($action->status) {
-            McpPendingAction::DONE => 'This reply was already sent.',
-            McpPendingAction::SUPERSEDED => 'A newer reply was prepared for this inquiry, so this one was dropped.',
-            McpPendingAction::DECLINED => 'This reply was dropped.',
-            McpPendingAction::EXPIRED => 'This reply expired. Ask Claude to prepare it again.',
-            default => 'This reply cannot be sent any more.',
-        }];
+        return $tool;
     }
 }

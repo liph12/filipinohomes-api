@@ -108,6 +108,9 @@ return [
         'event_covers_per_day' => (int) env('FH_MCP_EVENT_COVERS_PER_DAY', 20),
         // Reply drafts one person may have prepared in a day.
         'reply_drafts_per_day' => (int) env('FH_MCP_REPLY_DRAFTS_PER_DAY', 30),
+        // How old a prepared reply has to be before my_reply_confirm will send it (Claude's own "Allow" dialog is the person's answer; this only
+        // keeps preparing and sending from being one chained action). 0 turns it off.
+        'reply_confirm_min_seconds' => (int) env('FH_MCP_REPLY_CONFIRM_MIN_SECONDS', 10),
         // New events (saved hidden) one person may save from here in a rolling 24 hours.
         'event_saves_per_day' => (int) env('FH_MCP_EVENT_SAVES_PER_DAY', 10),
     ],

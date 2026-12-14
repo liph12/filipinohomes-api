@@ -27,7 +27,7 @@ final class ReplyToMyInquiries extends McpPrompt
     protected function compose(Request $request, User $user, McpRole $role): string
     {
         $ending = $this->offers(MyReplyPrepare::class, $request)
-            ? 'Prepare each reply with my_reply_prepare: a box in the chat shows it to me with the client\'s last messages, and I change it if I want and press Send there. You cannot send anything, so do not say a reply was sent until I tell you I sent it. Do one inquiry at a time: wait until I have sent or dropped a reply before you open the next.'
+            ? 'Prepare each reply with my_reply_prepare: a box in the chat shows it to me with the client\'s last messages, and I change it if I want and press Send there. You cannot send anything yourself, so do not say a reply was sent until it was: I can press Send in the box, or tell you to send it, and then you show me the exact reply, ask "Send it?", and after my yes call my_reply_confirm. Do one inquiry at a time: wait until I have sent or dropped a reply before you open the next.'
             : ($this->offers(MySaveReplyDraft::class, $request)
             ? 'Save each reply with my_save_reply_draft (it cannot send anything), and give me each draft\'s link: I open it, change it if I want, and press Send on the website.'
             : 'Show me each reply here, for me to copy into the inquiry. You cannot send anything.');

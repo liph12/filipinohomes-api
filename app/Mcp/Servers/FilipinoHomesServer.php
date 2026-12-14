@@ -23,6 +23,7 @@ use App\Mcp\Tools\Actions\MyActions;
 use App\Mcp\Tools\Actions\MyEventPrepare;
 use App\Mcp\Tools\Actions\MyListingChangePrepare;
 use App\Mcp\Tools\Actions\InquiryReplyFromApp;
+use App\Mcp\Tools\Actions\MyReplyConfirm;
 use App\Mcp\Tools\Actions\MyReplyPrepare;
 use App\Mcp\Tools\Actions\MySaveReplyDraft;
 use App\Mcp\Tools\Admin\FhActivity;
@@ -262,6 +263,7 @@ class FilipinoHomesServer extends Server
         FhReactivationPrepare::class,
         MySaveReplyDraft::class,
         MyReplyPrepare::class,
+        MyReplyConfirm::class,
         InquiryReplyFromApp::class,
         MyListingChangePrepare::class,
     ];

@@ -92,6 +92,7 @@ final class AgentKnowledge
         'my_event_prepare' => ['agent', 'save a new event (not public yet), or prepare a change to one of yours that you confirm on the website'],
         'my_save_reply_draft' => ['agent', 'a reply to one of your inquiries, saved as a draft you read, edit and send on the website'],
         'my_reply_prepare' => ['agent', 'a reply to one of your inquiries or direct messages, shown in a box in the chat with the last messages: you read it, edit it and press Send there'],
+        'my_reply_confirm' => ['agent', 'sends the reply you prepared, after you say yes in the chat and press Allow on Claude\'s own dialog'],
         'my_listing_change_prepare' => ['agent', 'prepare marking one of your listings sold, rented or leased, making it public or private, or changing its price, which you confirm on the website'],
         'my_actions' => ['agent', 'what became of the changes and reply drafts prepared for you: waiting, made, cancelled or run out'],
         'save_listing_draft' => ['agent', 'prepare a listing from a flyer, a description or one of your seller leads, to finish on the website'],
