@@ -777,19 +777,40 @@ class InquiryAiReplyService
             $f['listing']
                 ? "Hi {$f['client']}, we're sorry for the wait. {$f['agent']} hasn't been able to reply to your inquiry about\n{$f['listing']}"
                     .($f['code'] ? "\nProperty code: {$f['code']}" : '')
+                    .$this->inquiryNumberLine($f)
                     .($f['location'] ? "\nAddress: {$f['location']}" : '')
-                : "Hi {$f['client']}, we're sorry for the wait. {$f['agent']} hasn't been able to reply to your inquiry yet.",
+                : "Hi {$f['client']}, we're sorry for the wait. {$f['agent']} hasn't been able to reply to your inquiry yet."
+                    .$this->inquiryNumberLine($f),
             '',
             'For faster assistance, you can contact our office directly:',
             ...$this->officeContactLines($s),
             '',
         ];
-        // The client may be ON the call and unable to look at this message, so
-        // nothing to read out: staff find the inquiry by the client's name
-        // (the inquiries inbox search covers client and property names).
-        $lines[] = "When you call, just give your name, some property details and our team will look up your inquiry. We'll also make sure an agent gets back to you as soon as possible.";
+        $lines[] = $this->whenYouCall().". We'll also make sure an agent gets back to you as soon as possible.";
 
         return $this->sign(implode("\n", $lines));
+    }
+
+    /**
+     * "Inquiry number: 1357" on a line of its own, under the property code: the number the first reply gives (see
+     * closing()) and the agent's text gives too, so the client, the agent and the office all name the inquiry the
+     * same way. Nothing when the inquiry has no number to give.
+     *
+     * @param  array<string, mixed>  $f
+     */
+    private function inquiryNumberLine(array $f): string
+    {
+        return ! empty($f['inquiry']) ? "\nInquiry number: {$f['inquiry']}" : '';
+    }
+
+    /**
+     * What to say on the call, up to where each message goes on. The inquiry number finds it at once (the inbox
+     * search takes it). The name and some property details still do, for a client who is on the call and cannot
+     * look at this message to read the number out.
+     */
+    private function whenYouCall(): string
+    {
+        return 'When you call, just give your inquiry number, or your name and some property details, and our team will look up your inquiry';
     }
 
     /**
@@ -804,13 +825,15 @@ class InquiryAiReplyService
             $f['listing']
                 ? "Hi {$f['client']}! Thank you for your inquiry about\n{$f['listing']}"
                     .($f['code'] ? "\nProperty code: {$f['code']}" : '')
+                    .$this->inquiryNumberLine($f)
                     .($f['location'] ? "\nAddress: {$f['location']}" : '')
-                : "Hi {$f['client']}! Thank you for your inquiry.",
+                : "Hi {$f['client']}! Thank you for your inquiry."
+                    .$this->inquiryNumberLine($f),
             '',
             'To make sure you are assisted right away, please contact our office directly:',
             ...$this->officeContactLines($s),
             '',
-            'When you call, just give your name, some property details and our team will look up your inquiry and assist you.',
+            $this->whenYouCall().' and assist you.',
             '',
             $this->contactBlock($f),
         ];
