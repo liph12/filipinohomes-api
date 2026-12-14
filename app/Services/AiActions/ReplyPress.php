@@ -9,7 +9,9 @@ use App\Models\McpPendingAction;
 use App\Models\User;
 use App\Services\AiActions\Kinds\InquiryReplyAction;
 use App\Services\AiActions\Kinds\MessageReplyAction;
+use App\Services\McpInquiries\InquiriesService;
 use App\Services\McpInquiries\InquiryFacts;
+use App\Support\LeftCompany;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -75,38 +77,60 @@ final class ReplyPress
     }
 
     /**
-     * Who the reply is to, as the box draws them in its header and beside their messages: their name and their profile picture. Asked for
-     * by the box itself (the answer to this call goes to the box and not to the AI), so a picture's address never reaches the model. The
-     * address is one the box may show (AvatarHosts::url: ours, or one a Google or Facebook sign-in brought; anything else is null and the
-     * box shows initials). It is the person's own thread only, like everything else here.
+     * Who is in the picture the reply box draws: the person the reply is to (the header) and everyone who wrote one of the messages it
+     * shows, each with their name and profile picture, because a thread can hold more than two people (an admin or a team leader who joined
+     * it writes as themselves). Asked for by the box itself (the answer to this call goes to the box and not to the AI), so a picture's
+     * address never reaches the model. A picture is one the box may show (AvatarHosts::url: ours, or one a Google or Facebook sign-in
+     * brought; anything else is null and the box shows initials), and someone who has left Filipino Homes is "Former member" with none. It is
+     * the person's own thread only, like everything else here, and the person themselves is not in the list (their own side has no picture).
      *
-     * @return array<string, mixed>
+     * @return array{state: string, header: int, people: list<array{id: int, name: string|null, avatar: string|null}>}
      *
      * @throws Refusal when it is not the person's, or not there
      */
     public function people(User $person, McpPendingAction $action): array
     {
         $chat = (int) ($action->payload['chat_id'] ?? 0);
-        $other = $action->kind === MessageReplyAction::key()
-            ? $this->messages->chatOf($person, $chat)?->other_user_id
-            : $this->drafts->inquiryOf($person, $chat)?->client_user_id;
 
-        if ($other === null) {
+        if ($action->kind === MessageReplyAction::key()) {
+            $found = $this->messages->chatOf($person, $chat);
+            [$conversation, $header] = [$found?->conversation_id, $found?->other_user_id];
+        } else {
+            $found = $this->drafts->inquiryOf($person, $chat);
+            [$conversation, $header] = [$found?->conversation_id, $found?->client_user_id];
+        }
+
+        if ($conversation === null || $header === null) {
             throw new Refusal(self::NOT_THERE);
         }
 
-        $row = DB::table('users as u')
+        $ids = [(int) $header];
+
+        foreach ($this->drafts->lastMessageRows((int) $conversation) as $message) {
+            if (! (bool) ($message->automated ?? false)) {
+                $ids[] = (int) $message->user_id;
+            }
+        }
+
+        $ids = array_values(array_filter(array_unique($ids), fn (int $id): bool => $id !== (int) $person->id));
+        $left = $ids === [] ? [] : array_flip(LeftCompany::userIds()->whereIn('lu_a.user_id', $ids)->pluck('user_id')->map(fn ($id): int => (int) $id)->all());
+        $people = [];
+
+        foreach ($ids === [] ? [] : DB::table('users as u')
             ->leftJoin('agents as a', fn ($join) => $join->on('a.user_id', '=', 'u.id')->whereNull('a.deleted_at'))
-            ->where('u.id', $other)
-            ->first(['u.name as account_name', 'u.avatar', 'a.first_name', 'a.last_name', 'a.avatar as agent_avatar']);
+            ->whereIn('u.id', $ids)
+            ->get(['u.id', 'u.name as account_name', 'u.avatar', 'a.first_name', 'a.last_name', 'a.avatar as agent_avatar']) as $row) {
+            $gone = isset($left[(int) $row->id]);
+            $name = InquiryFacts::name($row->first_name, $row->last_name, $row->account_name);
 
-        $name = $row === null ? null : InquiryFacts::name($row->first_name, $row->last_name, $row->account_name);
+            $people[] = [
+                'id' => (int) $row->id,
+                'name' => $gone ? InquiriesService::FORMER_MEMBER : ($name === null ? null : (ClientText::fence($name, 80)['text'] ?? null)),
+                'avatar' => $gone ? null : (AvatarHosts::url($row->avatar) ?? AvatarHosts::url($row->agent_avatar)),
+            ];
+        }
 
-        return [
-            'state' => 'people',
-            'name' => $name === null ? null : (ClientText::fence($name, 80)['text'] ?? null),
-            'avatar' => $row === null ? null : (AvatarHosts::url($row->avatar) ?? AvatarHosts::url($row->agent_avatar)),
-        ];
+        return ['state' => 'people', 'header' => (int) $header, 'people' => $people];
     }
 
     /** It is being sent by another press right now. @return array<string, mixed> */

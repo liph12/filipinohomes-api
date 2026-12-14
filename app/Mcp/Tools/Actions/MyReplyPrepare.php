@@ -110,6 +110,8 @@ final class MyReplyPrepare extends ActionTool
             'draft' => $saved['action']->public_id,
             'kind' => $box['kind'] ?? 'inquiry',
             'listing' => $box['listing'],
+            // Who the reply is to, by user id: the box tells their messages from anyone else's in the thread (an admin who joined it).
+            'with' => $box['with_id'],
             'client' => $box['client'],
             'messages' => $box['messages'],
             'reply' => $saved['text'],

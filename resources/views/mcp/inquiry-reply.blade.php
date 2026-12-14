@@ -54,10 +54,13 @@
         let draft = null;      // the reply's id (from the tool's answer)
         let version = null;    // the version of the thread the box was last shown
         let client = null;     // the other person's first name, as the tool gave it
+        let withId = null;     // the person the reply is to (their user id), as the tool gave it
         let listing = null;
         let kind = 'inquiry';
         let messages = [];
-        let them = { name: null, avatar: null };   // who the reply is to: filled by the box's own call, never by the model's answer
+        // Everyone in the picture (the person the reply is to, and whoever else wrote one of the messages: an admin who joined the thread
+        // writes as themselves), by user id. Filled by the box's own call and never by the model's answer.
+        let people = new Map();
         let busy = false;
         let finished = false;
 
@@ -66,7 +69,20 @@
             $('status').className = kind;
         }
 
-        const who = () => them.name || client || 'the client';
+        // Who wrote a message, for its picture and its name: the person it is to, someone else who is in the thread, or the assistant.
+        function senderOf(m) {
+            if (m.assistant) return { key: 'assistant', name: 'Filipino Homes', avatar: null };
+            const known = people.get(m.by);
+            if (known) return { key: String(m.by), name: known.name, avatar: known.avatar };
+            if (m.by !== undefined && m.by === withId) return { key: String(m.by), name: client, avatar: null };
+            return { key: String(m.by ?? 'someone'), name: client && withId === null ? client : null, avatar: null };
+        }
+
+        // The person the reply is to, for the header.
+        function headerPerson() {
+            const known = people.get(withId);
+            return { name: (known && known.name) || client || 'the client', avatar: known ? known.avatar : null };
+        }
 
         function initials(name) {
             const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
@@ -81,17 +97,17 @@
         }
 
         // The person's picture over their initials: if it does not load (a host the page may not reach, a picture that is gone) the initials stay.
-        function avatar(big) {
+        function avatar(name, url, big) {
             const el = document.createElement('div');
             el.className = 'avatar' + (big ? ' big' : '');
-            el.style.background = tint(who());
-            el.textContent = initials(who());
-            if (them.avatar) {
+            el.style.background = tint(name);
+            el.textContent = initials(name);
+            if (url) {
                 const img = document.createElement('img');
                 img.alt = '';
                 img.referrerPolicy = 'no-referrer';
                 img.onerror = () => img.remove();
-                img.src = them.avatar;
+                img.src = url;
                 el.append(img);
             }
             return el;
@@ -112,13 +128,15 @@
         }
 
         function drawHead() {
-            $('title').textContent = who();
+            const who = headerPerson();
+            $('title').textContent = who.name;
             $('sub').textContent = listing ? 'About ' + listing : (kind === 'message' ? 'Direct message' : '');
-            $('headAvatar').replaceChildren(avatar(true));
+            $('headAvatar').replaceChildren(avatar(who.name, who.avatar, true));
             $('headAvatar').hidden = false;
         }
 
-        // Everything that came from somebody else is put in with textContent, never as markup.
+        // Everything that came from somebody else is put in with textContent, never as markup. A run is the messages in a row from the same
+        // writer: their picture is beside the last one, with their name and the time under it, as a messenger does.
         function drawThread() {
             const box = $('thread');
             box.replaceChildren();
@@ -129,16 +147,18 @@
                 box.append(none);
                 return;
             }
+            const sameWriter = (a, b) => a.from === b.from && (a.from !== 'client' || senderOf(a).key === senderOf(b).key);
             messages.forEach((m, i) => {
                 const mine = m.from !== 'client';
                 const next = messages[i + 1];
-                const endOfRun = !next || (next.from !== 'client') !== mine;
+                const endOfRun = !next || !sameWriter(m, next);
+                const sender = mine ? null : senderOf(m);
 
                 const row = document.createElement('div');
                 row.className = 'row ' + (mine ? 'mine' : 'theirs');
                 if (!mine) {
                     if (endOfRun) {
-                        row.append(avatar(false));
+                        row.append(avatar(sender.name, sender.avatar, false));
                     } else {
                         const spacer = document.createElement('div');
                         spacer.className = 'spacer';
@@ -156,7 +176,8 @@
                 if (endOfRun) {
                     const stamp = document.createElement('div');
                     stamp.className = 'stamp';
-                    stamp.textContent = (mine ? 'You' : who().split(/\s+/)[0]) + (m.at ? ' · ' + when(m.at) : '');
+                    const label = mine ? 'You' : (sender.name === 'Former member' ? sender.name : String(sender.name || 'Someone').split(/\s+/)[0]);
+                    stamp.textContent = label + (m.at ? ' · ' + when(m.at) : '');
                     col.append(stamp);
                 }
 
@@ -209,6 +230,7 @@
             draft = data.draft;
             version = data.version;
             client = data.client || null;
+            withId = data.with ?? null;
             listing = data.listing || null;
             kind = data.kind || 'inquiry';
             messages = data.messages || [];
@@ -220,15 +242,16 @@
             if (first) loadPeople();
         }
 
-        // Who the reply is to (their full name and picture) comes through the box's own call, so it goes to this box and not to the AI.
+        // Who is in the picture (the person the reply is to and whoever else wrote a message: names and pictures) comes through the box's own
+        // call, so it goes to this box and not to the AI.
         async function loadPeople() {
             if (!draft || !app) return;
             try {
                 const result = await app.callServerTool('inquiry_reply_from_app', { draft, decision: 'people' });
                 const { data } = parse(result);
-                if (result?.isError || !data || data.state !== 'people') return;
-                if (data.name) them.name = data.name;
-                them.avatar = data.avatar || null;
+                if (result?.isError || !data || data.state !== 'people' || !Array.isArray(data.people)) return;
+                people = new Map(data.people.map((p) => [p.id, { name: p.name || null, avatar: p.avatar || null }]));
+                if (data.header !== undefined) withId = data.header;
                 drawHead();
                 drawThread();
                 app?.autoResize?.();
@@ -258,16 +281,17 @@
                     messages = [...messages, { from: 'agent', at: new Date().toISOString(), text: $('reply').value.trim() }];
                     drawThread();
                     lock({ text: '✓ Sent' + (data.sent_at ? ' · ' + data.sent_at : ''), kind: 'ok' });
-                    tell('The person pressed Send: the reply to ' + who() + (listing ? ' about ' + listing : '') + ' was sent.');
+                    tell('The person pressed Send: the reply to ' + headerPerson().name + (listing ? ' about ' + listing : '') + ' was sent.');
                 } else if (data.state === 'dropped') {
                     lock({ text: 'Not sent. The reply was dropped.', kind: 'note' });
-                    tell('The person dropped the reply to ' + who() + (listing ? ' about ' + listing : '') + ': it was not sent.');
+                    tell('The person dropped the reply to ' + headerPerson().name + (listing ? ' about ' + listing : '') + ': it was not sent.');
                 } else if (data.state === 'changed') {
                     version = data.version;
                     messages = data.messages || messages;
                     drawThread();
                     status(data.message || 'The conversation has changed. Read the latest messages, then press Send again.', 'bad');
                     app?.autoResize?.();
+                    loadPeople();
                 } else if (data.state === 'busy') {
                     status(data.message || 'It is being sent.', 'note');
                 } else {

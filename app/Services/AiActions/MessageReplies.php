@@ -119,7 +119,7 @@ final class MessageReplies
      * nothing read and writes nothing. `fits` is false when the words hold something a phone number or an email address would look
      * like (see ReplyDrafts::box()).
      *
-     * @return array{listing: null, kind: string, client: string|null, messages: list<array{from: string, at: string|null, text: string|null}>, version: string, fits: bool}
+     * @return array{listing: null, kind: string, with_id: int, client: string|null, messages: list<array<string, mixed>>, version: string, fits: bool}
      *
      * @throws Refusal when the chat is not the person's
      */
@@ -127,18 +127,12 @@ final class MessageReplies
     {
         $chat = $this->chatOf($person, $chatId) ?? throw new Refusal(self::NOT_THERE);
 
-        $latest = DB::table('messages')->where('conversation_id', $chat->conversation_id)->whereIn('status', ['active', 'updated'])
-            ->orderByDesc('created_at')->orderByDesc('id')->limit(ReplyDrafts::BOX_MESSAGES)->get(['user_id', 'body', 'created_at'])->all();
-
-        $messages = array_map(fn (object $message): array => [
-            'from' => (int) $message->user_id === (int) $person->id ? 'agent' : 'client',
-            'at' => InquiryFacts::manila((string) $message->created_at),
-            'text' => ClientText::fence($message->body === null ? null : (string) $message->body, 1000)['text'] ?? null,
-        ], array_reverse($latest));
+        $messages = $this->drafts->boxMessages($chat->conversation_id, (int) $person->id);
 
         return [
             'listing' => null,
             'kind' => 'message',
+            'with_id' => $chat->other_user_id,
             'client' => $chat->with,
             'messages' => $messages,
             'version' => $this->drafts->threadVersion($chat->conversation_id),

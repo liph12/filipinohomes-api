@@ -602,32 +602,92 @@ class MessageReplyTest extends TestCase
 
     // ── Who it is to: the box's picture and name ────────────────────────────
 
-    public function test_the_box_gets_who_the_reply_is_to_through_its_own_call_and_the_model_never_sees_a_picture(): void
+    /** @param  array<string, mixed>  $people  the box's own call's answer */
+    private function person(array $people, int $id): ?array
+    {
+        return collect($people['people'])->firstWhere('id', $id);
+    }
+
+    public function test_the_box_gets_who_is_in_the_picture_through_its_own_call_and_the_model_never_sees_a_picture(): void
     {
         $this->repliesOn();
         $this->seedMessages();
         DB::table('users')->where('id', $this->id['c1'])->update(['avatar' => 'https://s3-ap-southeast-1.amazonaws.com/filipinohomes/members/'.$this->id['c1'].'/photo/1.jpeg']);
 
-        // An inquiry: the client who asked.
+        // An inquiry: the client who asked is the header.
         $inquiry = $this->prepare($this->agentKey, $this->id['own']);
         $this->assertStringNotContainsString('amazonaws', (string) json_encode($inquiry), 'what Claude is told holds no picture');
         $this->assertStringNotContainsString('avatar', (string) json_encode($inquiry));
+        $this->assertSame($this->id['c1'], $inquiry['with'], 'only who the reply is to, by id');
         $people = $this->saved($this->press($this->agentKey, $inquiry['draft'], 'people'));
         $this->assertSame('people', $people['state']);
-        $this->assertSame('Juan Dela Cruz', $people['name']);
-        $this->assertSame('https://s3-ap-southeast-1.amazonaws.com/filipinohomes/members/'.$this->id['c1'].'/photo/1.jpeg', $people['avatar']);
+        $this->assertSame($this->id['c1'], $people['header']);
+        $client = $this->person($people, $this->id['c1']);
+        $this->assertSame('Juan Dela Cruz', $client['name']);
+        $this->assertSame('https://s3-ap-southeast-1.amazonaws.com/filipinohomes/members/'.$this->id['c1'].'/photo/1.jpeg', $client['avatar']);
+        $this->assertNull($this->person($people, $this->id['u3']), 'the person themselves has no picture in their own box');
 
         // A direct message: the other person, and an agent's own profile picture when the account has none.
         DB::table('agents')->where('user_id', $this->id['u2'])->update(['avatar' => 'https://lh3.googleusercontent.com/a/ACg8ocKexample=s96-c']);
         $direct = $this->prepare($this->agentKey, $this->id['m_out']);
         $this->assertStringNotContainsString('googleusercontent', (string) json_encode($direct));
-        $mate = $this->saved($this->press($this->agentKey, $direct['draft'], 'people'));
+        $mate = $this->person($this->saved($this->press($this->agentKey, $direct['draft'], 'people')), $this->id['u2']);
         $this->assertSame('https://lh3.googleusercontent.com/a/ACg8ocKexample=s96-c', $mate['avatar']);
         $this->assertNotEmpty($mate['name']);
 
         // No picture on file: nothing, and the box draws initials.
         $none = $this->prepare($this->agentKey, $this->id['own_two']);
-        $this->assertNull($this->saved($this->press($this->agentKey, $none['draft'], 'people'))['avatar']);
+        $this->assertNull($this->person($this->saved($this->press($this->agentKey, $none['draft'], 'people')), $this->id['c2'])['avatar']);
+    }
+
+    public function test_someone_else_who_joined_the_thread_is_drawn_as_themselves_and_not_as_the_person_the_reply_is_to(): void
+    {
+        $this->repliesOn();
+        $this->seedMessages();
+        $admin = $this->id['admin'];
+        DB::table('users')->where('id', $admin)->update(['name' => 'repompojuliecor', 'avatar' => 'https://s3-ap-southeast-1.amazonaws.com/filipinohomes/members/'.$admin.'/photo/9.jpeg']);
+        DB::table('agents')->where('user_id', $this->id['u2'])->update(['avatar' => 'https://lh3.googleusercontent.com/a/mate=s96-c']);
+
+        // u3 and u2 talk, and an admin steps in and writes in the same thread (as on the website, where admins may intervene).
+        $conversation = $this->conversationOf($this->id['m_out']);
+        foreach ([[$admin, '2026-11-09 10:30', 'wewe'], [$admin, '2026-11-09 10:31', 'bai']] as [$by, $at, $words]) {
+            DB::table('messages')->insert(['conversation_id' => $conversation, 'user_id' => $by, 'body' => $words, 'status' => 'active', 'created_at' => $this->utc($at), 'updated_at' => $this->utc($at)]);
+        }
+
+        $box = $this->prepare($this->agentKey, $this->id['m_out'], 'Thanks both');
+
+        // What Claude is told: who wrote each message (by id), on which side, and nothing of a picture.
+        $this->assertSame($this->id['u2'], $box['with']);
+        // The last three: the person it is to, then the admin twice (the person's own first message is out of the last three).
+        $this->assertSame([$this->id['u2'], $admin, $admin], array_column($box['messages'], 'by'));
+        $this->assertSame(['client', 'client', 'client'], array_column($box['messages'], 'from'), 'theirs: left of the box');
+        $this->assertSame(['Yes, send me the details.', 'wewe', 'bai'], array_column($box['messages'], 'text'));
+        $this->assertStringNotContainsString('amazonaws', (string) json_encode($box));
+
+        // What the box is told for itself: each one by name and picture, the person it is to as the header.
+        $people = $this->saved($this->press($this->agentKey, $box['draft'], 'people'));
+        $this->assertSame($this->id['u2'], $people['header']);
+        $this->assertSame('repompojuliecor', $this->person($people, $admin)['name']);
+        $this->assertSame('https://s3-ap-southeast-1.amazonaws.com/filipinohomes/members/'.$admin.'/photo/9.jpeg', $this->person($people, $admin)['avatar']);
+        $this->assertSame('https://lh3.googleusercontent.com/a/mate=s96-c', $this->person($people, $this->id['u2'])['avatar']);
+        $this->assertNotSame($this->person($people, $admin)['avatar'], $this->person($people, $this->id['u2'])['avatar']);
+    }
+
+    public function test_the_assistant_and_a_person_who_left_are_not_drawn_as_a_person(): void
+    {
+        $this->repliesOn();
+        $this->seedMessages();
+        $conversation = $this->conversationOf($this->id['own']);
+        DB::table('messages')->insert(['conversation_id' => $conversation, 'user_id' => $this->id['u3'], 'body' => 'Our office number is on the page', 'status' => 'active', 'automated' => true, 'created_at' => $this->utc('2026-11-10 09:30'), 'updated_at' => $this->utc('2026-11-10 09:30')]);
+
+        $box = $this->prepare($this->agentKey, $this->id['own']);
+        $assistant = end($box['messages']);
+
+        $this->assertTrue($assistant['assistant']);
+        $this->assertNull($assistant['by'], 'no person wrote it');
+        $this->assertSame('client', $assistant['from'], 'not the person\'s own, though it is posted in their name');
+        $people = $this->saved($this->press($this->agentKey, $box['draft'], 'people'));
+        $this->assertSame([$this->id['c1']], array_column($people['people'], 'id'));
     }
 
     public function test_only_the_owner_gets_it_and_asking_changes_nothing_and_leaves_the_reply_waiting(): void

@@ -2,6 +2,7 @@
 
 namespace App\Services\AiActions;
 
+use App\Mcp\Support\ClientText;
 use App\Mcp\Support\McpActor;
 use App\Mcp\Support\McpOutput;
 use App\Mcp\Support\Refusal;
@@ -16,6 +17,7 @@ use App\Services\Inquiry\InquiryExpiry;
 use App\Services\ListingDrafts\DraftSanitizer;
 use App\Services\McpInquiries\InboxReader;
 use App\Services\McpInquiries\InboxScope;
+use App\Services\McpInquiries\InquiryFacts;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -133,7 +135,7 @@ final class ReplyDrafts
      * look like: an answer to the AI is scrubbed of those, so such a reply could not be shown as it will be sent, and it is opened on
      * the website instead.
      *
-     * @return array{listing: string|null, client: string|null, messages: list<array{from: string, at: string|null, text: string|null}>, version: string, fits: bool}
+     * @return array{listing: string|null, with_id: int, client: string|null, messages: list<array<string, mixed>>, version: string, fits: bool}
      *
      * @throws Refusal when the inquiry is not the person's, or is not open
      */
@@ -142,22 +144,56 @@ final class ReplyDrafts
         $inquiry = $this->inquiryOf($person, $chatId) ?? throw new Refusal(self::NOT_THERE);
         $thread = app(InboxReader::class)->thread($chatId);
 
-        $messages = array_map(fn (array $message): array => [
-            'from' => (string) $message['from'],
-            'at' => $message['at'] === null ? null : (string) $message['at'],
-            'text' => is_array($message['text']) ? (string) ($message['text']['text'] ?? '') : null,
-        ], array_slice($thread['messages'], -self::BOX_MESSAGES));
+        $messages = $this->boxMessages($inquiry->conversation_id, (int) $person->id);
 
         $client = $thread['client']['name'];
         $client = is_array($client) ? (string) ($client['text'] ?? '') : (string) $client;
 
         return [
             'listing' => $inquiry->listing,
+            'with_id' => $inquiry->client_user_id,
             'client' => $client === '' ? null : (string) (preg_split('/\s+/u', trim($client))[0] ?? null),
             'messages' => $messages,
             'version' => $this->threadVersion($inquiry->conversation_id),
             'fits' => McpOutput::clean($words) === $words,
         ];
+    }
+
+    /**
+     * The last messages of a thread as the reply box draws them, oldest first: each says which side it is on (`from`: "agent" is the
+     * person's own, on the right; "client" is anyone else's, on the left) and WHO wrote it (`by`, the writer's user id, null for the
+     * assistant), because a thread can hold more than two people: an admin or a team leader who joined it writes as themselves, with their own
+     * name and picture, and must not be drawn as the person the reply is to. The words are plain text (a box draws them with textContent)
+     * and a number or an address in them is blanked by the answer's scrubber like everything else. Reading writes nothing.
+     *
+     * @return list<array{from: string, by: int|null, assistant: bool, at: string|null, text: string|null}>
+     */
+    public function boxMessages(int $conversationId, int $viewer): array
+    {
+        return array_map(function (object $message) use ($viewer): array {
+            $assistant = (bool) ($message->automated ?? false);
+
+            return [
+                'from' => ! $assistant && (int) $message->user_id === $viewer ? 'agent' : 'client',
+                'by' => $assistant ? null : (int) $message->user_id,
+                'assistant' => $assistant,
+                'at' => InquiryFacts::manila((string) $message->created_at),
+                'text' => ClientText::fence($message->body === null ? null : (string) $message->body, 1000)['text'] ?? null,
+            ];
+        }, $this->lastMessageRows($conversationId));
+    }
+
+    /**
+     * The last BOX_MESSAGES live messages of a conversation, oldest first, with the columns the box needs.
+     *
+     * @return list<object>
+     */
+    public function lastMessageRows(int $conversationId): array
+    {
+        $latest = DB::table('messages')->where('conversation_id', $conversationId)->whereIn('status', ['active', 'updated'])
+            ->orderByDesc('created_at')->orderByDesc('id')->limit(self::BOX_MESSAGES)->get(['user_id', 'body', 'created_at', 'automated'])->all();
+
+        return array_values(array_reverse($latest));
     }
 
     /**
