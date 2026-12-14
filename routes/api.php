@@ -589,6 +589,19 @@ Route::middleware('strip.tags')->group(function () {
             Route::get('/listing-drafts/{id}', [\App\Http\Controllers\ListingDraftController::class, 'show'])->where('id', '[A-Za-z]{32}');
             Route::delete('/listing-drafts/{id}', [\App\Http\Controllers\ListingDraftController::class, 'destroy'])->where('id', '[A-Za-z]{32}');
 
+            // "What's new": the updates written for agents, secretaries and admins, and what the reader does with them
+            // (seen, "Got it", thumbs up, "Try it"). An entry that is not theirs to see is a 404, never a 401: the website
+            // signs a person out on one. Everything in SiteUpdateController; the admin side is under /admin/updates.
+            Route::prefix('updates')->group(function () {
+                Route::get('/summary', [\App\Http\Controllers\SiteUpdateController::class, 'summary']);
+                Route::get('/', [\App\Http\Controllers\SiteUpdateController::class, 'index']);
+                Route::post('/seen', [\App\Http\Controllers\SiteUpdateController::class, 'seen'])->middleware('throttle:60,1,site-update-seen');
+                Route::post('/{id}/got-it', [\App\Http\Controllers\SiteUpdateController::class, 'gotIt'])->whereNumber('id')->middleware('throttle:60,1,site-update-react');
+                Route::post('/{id}/like', [\App\Http\Controllers\SiteUpdateController::class, 'like'])->whereNumber('id')->middleware('throttle:60,1,site-update-react');
+                Route::post('/{id}/tried', [\App\Http\Controllers\SiteUpdateController::class, 'tried'])->whereNumber('id')->middleware('throttle:60,1,site-update-react');
+                Route::get('/{id}/team', [\App\Http\Controllers\SiteUpdateController::class, 'team'])->whereNumber('id');
+            });
+
             // The changes Claude prepared for this person to confirm on the website (docs/mcp.md, "Changes"). Never a
             // 401 for one that is missing, over or not theirs to confirm: the website signs a person out on one.
             Route::prefix('mcp/actions')->group(function () {
@@ -1312,6 +1325,27 @@ Route::middleware('strip.tags')->group(function () {
                 Route::post('/admin/announcements', [AnnouncementController::class, 'store']);
                 Route::get('/admin/announcements/{announcement}', [AnnouncementController::class, 'show']);
                 Route::get('/admin/announcements/{announcement}/stats', [AnnouncementController::class, 'stats']);
+
+                // "Updates" (What's new): every entry written for agents and the admin record of each change, its
+                // pictures, and who has seen it. The reader's side is /updates (SiteUpdateController). The picture routes
+                // come first: "images" is not a number, so they never meet the {id} ones.
+                Route::prefix('admin/updates')->group(function () {
+                    $c = \App\Http\Controllers\Admin\SiteUpdateAdminController::class;
+                    Route::put('/images/{image}', [$c, 'updateImage'])->whereNumber('image');
+                    Route::delete('/images/{image}', [$c, 'destroyImage'])->whereNumber('image');
+                    Route::get('/', [$c, 'index']);
+                    Route::post('/', [$c, 'store']);
+                    Route::get('/{id}', [$c, 'show'])->whereNumber('id');
+                    Route::put('/{id}', [$c, 'update'])->whereNumber('id');
+                    Route::delete('/{id}', [$c, 'destroy'])->whereNumber('id');
+                    Route::post('/{id}/publish', [$c, 'publish'])->whereNumber('id');
+                    Route::post('/{id}/unpublish', [$c, 'unpublish'])->whereNumber('id');
+                    Route::post('/{id}/archive', [$c, 'archive'])->whereNumber('id');
+                    Route::post('/{id}/images', [$c, 'storeImage'])->whereNumber('id')->middleware('throttle:60,1,site-update-images');
+                    Route::post('/{id}/images/reorder', [$c, 'reorderImages'])->whereNumber('id');
+                    Route::get('/{id}/people', [$c, 'people'])->whereNumber('id');
+                    Route::get('/{id}/people/export', [$c, 'export'])->whereNumber('id')->middleware('throttle:10,1,site-update-export');
+                });
 
                 // Mobile Statistics page — who's on the Expo app, their devices,
                 // and their push/email config (which admins can edit here).

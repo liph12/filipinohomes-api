@@ -1,0 +1,16 @@
+{
+  "title": "Stale Inquiries shows how many are waiting",
+  "summary": "The menu item now carries a number: the inquiries waiting to be reassigned.",
+  "what_changed": "A number appears next to Stale Inquiries in the menu. It is the same number as To reassign on the page, for your regions, and it goes down as you reassign.",
+  "where_to_find": "The menu, under Inbox",
+  "what_to_do": "Open Stale Inquiries when the number is not zero and hand each inquiry to an active agent.",
+  "kind": "new",
+  "area": "inquiries",
+  "audience": [
+    "secretary"
+  ],
+  "feature_key": "stale_inquiries_count",
+  "show_popup": false,
+  "is_pinned": false,
+  "internal_notes": "GET /inquiries/stale/count, the default view (stale, last 30 days). Read every 5 minutes while the tab shows, when it comes back, and after a reassignment. An admin's number counts every region."
+}

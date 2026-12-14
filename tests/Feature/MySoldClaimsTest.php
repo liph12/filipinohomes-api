@@ -165,7 +165,7 @@ class MySoldClaimsTest extends TestCase
             ->assertJsonPath('data.0.snippet', 'Sorry po, sold na po ang unit.')
             ->assertJsonPath('data.0.category', 'For Sale');
         $this->assertSame('2026-11-07T01:30:00+00:00', $response->json('data.0.said_at'));
-        $this->assertSame(['listing_id', 'name', 'code', 'slug', 'photo', 'category', 'phrase', 'snippet', 'said_at', 'chat_id'], array_keys($response->json('data.0')));
+        $this->assertSame(['listing_id', 'name', 'code', 'slug', 'photo', 'category', 'phrase', 'snippet', 'said_at', 'chat_id', 'message_id'], array_keys($response->json('data.0')));
 
         $this->as('pedro_user');
         $this->assertSame([$pedros], $this->askedIds());

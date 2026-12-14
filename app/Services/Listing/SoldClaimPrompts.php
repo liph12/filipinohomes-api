@@ -46,7 +46,7 @@ final class SoldClaimPrompts
     /**
      * The listings to ask this person about, newest reply first, one row a listing.
      *
-     * @return list<array{listing_id: int, name: ?string, code: ?string, slug: ?string, photo: ?string, category: ?string, phrase: string, snippet: string, said_at: string, chat_id: int}>
+     * @return list<array{listing_id: int, name: ?string, code: ?string, slug: ?string, photo: ?string, category: ?string, phrase: string, snippet: string, said_at: string, chat_id: int, message_id: int}>
      */
     public function forUser(User $user): array
     {
@@ -89,7 +89,7 @@ final class SoldClaimPrompts
             // A listing can carry several replies; a few dozen rows always hold the five newest listings.
             ->limit(200)
             ->get([
-                'sc.listing_id', 'sc.chat_id', 'sc.phrase', 'sc.snippet', 'sc.said_at',
+                'sc.listing_id', 'sc.chat_id', 'sc.message_id', 'sc.phrase', 'sc.snippet', 'sc.said_at',
                 'l.name', 'l.code', 'l.slug', 'l.featured_photo', 'cat.name as category',
             ]);
 
@@ -113,6 +113,8 @@ final class SoldClaimPrompts
                 'snippet' => (string) $row->snippet,
                 'said_at' => Carbon::parse((string) $row->said_at, 'UTC')->toIso8601String(),
                 'chat_id' => (int) $row->chat_id,
+                // The reply itself: "View conversation" opens the chat on it.
+                'message_id' => (int) $row->message_id,
             ];
 
             if (count($out) === self::MAX) {

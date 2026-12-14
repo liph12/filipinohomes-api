@@ -87,6 +87,16 @@ Schedule::command('reports:send-inquiry-summaries')
     ->timezone('Asia/Manila')
     ->withoutOverlapping();
 
+// ── "What's new": the monthly digest ────────────────────────────────────────
+//
+// Two steps, because 6,000 emails in one run would hit the sending limit of the accounts that also carry sign-in codes:
+// on the 1st it QUEUES who has last month's updates unopened, and every five minutes in the working day it SENDS a few
+// (UPDATES_DIGEST_PER_RUN, UPDATES_DIGEST_DAILY_CAP), stopping at the first error about the sending account. What may
+// leave is UPDATES_DIGEST_SEND_MODE (off by default; config/updates.php). A send is claimed in the shared database, so two
+// scheduler hosts never send one email twice. Both do nothing until migration 2026_12_14_000001 has run.
+Schedule::command('updates:queue-digest')->monthlyOn(1, '08:00')->timezone('Asia/Manila')->withoutOverlapping(30);
+Schedule::command('updates:drain-digest')->everyFiveMinutes()->between('08:00', '18:00')->timezone('Asia/Manila')->withoutOverlapping(10);
+
 // Admins' morning brief — what is waiting, what is not running, yesterday's inquiries by office region; one email to each admin.
 // The Manila time is admin-set (System Settings), as for the summary above; the command does nothing while it is off.
 Schedule::command('reports:send-morning-brief')

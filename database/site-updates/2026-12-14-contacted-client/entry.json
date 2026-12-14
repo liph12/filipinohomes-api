@@ -1,0 +1,31 @@
+{
+  "title": "Tell the client you reached out by phone, WhatsApp or in person",
+  "summary": "Reached a client outside the chat? One tap records it and the client sees a short note.",
+  "what_changed": "In a chat, the new Contacted client button asks how you reached them: phone call, WhatsApp, text message, email or in person. The client sees a short note in the chat. It counts as your reply, so the inquiry stops showing as unanswered.",
+  "where_to_find": "The chat, at the top, next to the call and WhatsApp buttons",
+  "what_to_do": "Press it after you call or message a client outside the chat. A note cannot be edited or removed once it is sent.",
+  "kind": "new",
+  "area": "inquiries",
+  "audience": [
+    "agent"
+  ],
+  "try_path": "/agent/main-dashboard",
+  "feature_key": "contacted_client",
+  "internal_notes": "A real message from the agent with messages.contact_method, so every \"has our side replied\" check counts it (unanswered and stale lists, the Assistant, response time). Limits: one per conversation per 10 minutes, 10 per person per hour. Cannot be edited or unsent (MessageController guard). Known: on a phone the INQUIRER chip overlaps this button in the chat header. api 0a37c2e6.",
+  "show_popup": true,
+  "is_pinned": false,
+  "images": [
+    {
+      "file": "01-contacted-client-menu.png",
+      "kind": "highlight",
+      "alt": "The list that opens from Contacted client, outlined in red: Phone call, WhatsApp, Text message, Email and In person.",
+      "caption": "Choose how you reached the client."
+    },
+    {
+      "file": "02-contacted-client-note.png",
+      "kind": "highlight",
+      "alt": "A chat with the note \"You reached out by phone\" outlined in red under the client's message.",
+      "caption": "The client sees the same note."
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "title": "Find listings with an ATS that is about to expire",
+  "summary": "Two new filters show which listings need your attention. A listing now needs a valid ATS to be featured.",
+  "what_changed": "In My Listings, the ATS Status filter has two new choices: Expiring in 30 days and No ATS on file. Featuring a listing now needs a valid ATS: a file on record, approved, and not expired.",
+  "where_to_find": "My Listings, filter button, ATS Status",
+  "what_to_do": "Renew the ATS of listings that are about to expire, and upload one where it is missing.",
+  "kind": "improved",
+  "area": "listings",
+  "audience": [
+    "agent"
+  ],
+  "try_path": "/agent/my-listings",
+  "feature_key": "ats_filters",
+  "internal_notes": "ListingFeaturing::refusal() is checked on every path that turns featuring on (token apply, updateIsFeatured, update, create). listings:expire-featured also clears listings whose ATS expired or was rejected. The Verified badge rule is unchanged (no ATS requirement). api 0a37c2e6.",
+  "show_popup": true,
+  "is_pinned": false,
+  "images": [
+    {
+      "file": "01-ats-filters.png",
+      "kind": "highlight",
+      "alt": "The ATS Status choices on a phone with Expiring in 30 days and No ATS on file outlined in red.",
+      "caption": "The two new choices are at the end of the list."
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "title": "New inquiries reach you right away",
+  "summary": "A client's inquiry now arrives the moment it is sent. The email has a button that opens it in your account.",
+  "what_changed": "Inquiries are approved as soon as the client sends them, so you no longer wait. The email names your listing and has a View inquiry button; the client's details and message are in your account, not in the email. An inquiry that is not answered within 24 hours is no longer available.",
+  "where_to_find": "Your email, and Inquiries in the dashboard",
+  "what_to_do": "Open the inquiry from the email and reply within 24 hours.",
+  "kind": "improved",
+  "area": "inquiries",
+  "audience": [
+    "agent",
+    "team_leader"
+  ],
+  "try_path": "/agent/listing-inquiries",
+  "feature_key": "inquiries_instant",
+  "show_popup": true,
+  "is_pinned": false,
+  "internal_notes": "Instant approval applies while the Inquiries Approver is on and open (its days and hours, no grace period) and only when the inquiry is addressed to the listing's own agent. The agent email no longer carries the client's name, email, number or message. After 24 hours with no reply from our side the assigned agent gets 410 on the chat and its messages; the inbox row shows Expired with nothing of the client (one plain message, nothing about where it went). Team leaders, admins and secretaries keep access. Not yet screenshotted: add two phone-readable pictures (the email, the no-longer-available panel) with demo data before publishing."
+}

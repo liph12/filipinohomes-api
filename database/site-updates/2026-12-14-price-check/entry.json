@@ -1,0 +1,15 @@
+{
+  "title": "A note appears when a price looks unusual",
+  "summary": "While you enter a price, we check it against the type of property and its size, and show a note if it looks off.",
+  "what_changed": "A price far above or below what is usual for the property type and size now shows a note under the price field. It catches a missing or extra zero before the listing goes live.",
+  "where_to_find": "The price field when you create or edit a listing",
+  "what_to_do": "If the note appears, check the price. If it is correct, you can keep it.",
+  "kind": "improved",
+  "area": "listings",
+  "audience": [
+    "agent"
+  ],
+  "internal_notes": "ListingPriceRules::entryVerdict (per type ceilings and PHP per sqm bands; ok / unusual / impossible), POST /listings/price/check is advisory in every mode. Enforcement stays OFF: LISTINGS_PRICE_VALIDATION=log until `php artisan listings:switch` or the Cloud env var is set to enforce. In enforce mode an unusual price needs price_confirmed and the audit modal has no confirm dialog yet. api 0a37c2e6.",
+  "show_popup": true,
+  "is_pinned": false
+}

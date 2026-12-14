@@ -217,4 +217,26 @@ class PeopleWordSearchTest extends TestCase
         $this->assertSame($agent->id, $rows['_mindworth@gmail.com']['agent_id']);
         $this->assertSame(0, $rows['_mindworth@gmail.com']['agent_listings_count']);
     }
+
+    public function test_system_users_can_be_filtered_to_team_leaders(): void
+    {
+        // Team leader is not a role: an agent who leads an active team.
+        Schema::table('teams', fn (Blueprint $table) => $table->string('status')->default('active'));
+        $lead = $this->person('agent', 'Lea Leader', 'lea@example.com');
+        $member = $this->person('agent', 'Ben Member', 'ben@example.com');
+        $closed = $this->person('agent', 'Cy Closed', 'cy@example.com');
+        $alpha = DB::table('teams')->insertGetId(['name' => 'Alpha', 'status' => 'active']);
+        $gone = DB::table('teams')->insertGetId(['name' => 'Gone', 'status' => 'inactive']);
+        DB::table('team_agents')->insert([
+            ['team_id' => $alpha, 'agent_id' => $lead->id, 'is_leader' => 1, 'status' => 'active'],
+            ['team_id' => $alpha, 'agent_id' => $member->id, 'is_leader' => 0, 'status' => 'active'],
+            ['team_id' => $gone, 'agent_id' => $closed->id, 'is_leader' => 1, 'status' => 'active'],
+        ]);
+        Sanctum::actingAs(User::forceCreate(['name' => 'Viewer', 'email' => 'viewer@example.com', 'password' => 'secret', 'role_id' => 1]));
+
+        $emails = collect($this->getJson('/api/user/settings?per_page=50&role=team_leader')->assertOk()->json('data'))->pluck('email')->all();
+
+        $this->assertSame(['lea@example.com'], $emails);
+    }
 }
+

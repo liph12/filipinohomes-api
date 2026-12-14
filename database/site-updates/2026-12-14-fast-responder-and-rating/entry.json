@@ -1,0 +1,15 @@
+{
+  "title": "Fast replies now show on your profile",
+  "summary": "Agents who answer inquiries quickly get a Fast responder label, and your rating shows on the listing page.",
+  "what_changed": "Your profile, your card in the agent list and your listing pages show Fast responder with your usual reply time when you answer most inquiries within an hour. Your star rating also shows next to your name on the listing page.",
+  "where_to_find": "Your public profile and the agent card on each listing page",
+  "what_to_do": "Reply to inquiries within the hour. The label needs at least 5 inquiries in 30 days and very few left unanswered.",
+  "kind": "new",
+  "area": "inquiries",
+  "audience": [
+    "agent"
+  ],
+  "internal_notes": "responseMetrics.ts isFastResponder: >= 5 inquiries in 30 days, >= 70% answered within an hour, < 20% unanswered. One shared rating threshold of 3 reviews. Stale-inquiry reassign suggestions use reply speed as a tiebreak. Listing search order is NOT changed. api 0a37c2e6 + site 93f5efec.",
+  "show_popup": true,
+  "is_pinned": false
+}

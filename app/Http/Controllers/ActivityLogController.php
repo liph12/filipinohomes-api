@@ -59,6 +59,10 @@ class ActivityLogController extends Controller
         // upload links (LogsActivity, $auditCategory='gallery'). Photographer
         // rows carry no user — the actor is the link, named by `source`.
         'gallery',
+        // "What's new" entries: written, edited, published, unpublished, archived and imported
+        // (SiteUpdate, LogsActivity, $auditCategory='updates'; updates:import writes its own rows).
+        // Readers' receipts (seen / Got it / thumbs up) are deliberately NOT audited.
+        'updates',
     ];
 
     /**

@@ -1,0 +1,25 @@
+{
+  "title": "We ask you when a reply says a listing is sold",
+  "summary": "If you tell a client that a listing is sold and it is still active on the site, we ask you whether to mark it sold.",
+  "what_changed": "When one of your replies says a listing is sold (for example \"sold na\"), a question appears at the top of My Listings and on your dashboard. Mark sold closes the listing after you confirm. Still available keeps it open and stops the question. View conversation opens the chat on that reply.",
+  "where_to_find": "The top of My Listings and your dashboard",
+  "what_to_do": "Answer when it appears. A sold listing left active keeps sending clients to a unit that is gone.",
+  "kind": "new",
+  "area": "listings",
+  "audience": [
+    "agent"
+  ],
+  "try_path": "/agent/my-listings",
+  "internal_notes": "Strong claims only, written by the agent themself, last 30 days, listing still active. listing_sold_claims.dismissed_at / dismissed_by keep the \"Still available\" answer; the admin report shows it as \"Agent says still available\". api 0a37c2e6 (migration 2026_12_13_000002).",
+  "show_popup": true,
+  "is_pinned": false,
+  "images": [
+    {
+      "file": "01-sold-claim-prompt.png",
+      "kind": "highlight",
+      "alt": "The question \"Is this listing still available?\" with a Mark sold button outlined in red and a Still available button beside it.",
+      "caption": "Mark sold closes the listing after you confirm."
+    }
+  ],
+  "feature_key": "sold_claims"
+}

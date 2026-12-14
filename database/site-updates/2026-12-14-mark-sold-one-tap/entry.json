@@ -1,0 +1,25 @@
+{
+  "title": "Mark a listing sold from its card",
+  "summary": "Close a listing straight from its card in My Listings. It asks you to confirm first, and Undo puts it back if you change your mind.",
+  "what_changed": "Each active listing card now has a Mark sold button (Mark rented for a rental). After you confirm, it saves today's date. A bar then lets you Undo or Add the sold price. A closed card shows when it was sold, with Mark available if you need to reopen it.",
+  "where_to_find": "My Listings",
+  "what_to_do": "Nothing. Try it on your next sale.",
+  "kind": "new",
+  "area": "listings",
+  "audience": [
+    "agent"
+  ],
+  "try_path": "/agent/my-listings",
+  "feature_key": "mark_sold",
+  "internal_notes": "api 0a37c2e6 + site 93f5efec. properties.sold_price is captured only (no report yet). Admins keep the Manage Listing modal; a status change by someone else sends the owner a push that cannot be undone.",
+  "show_popup": true,
+  "is_pinned": false,
+  "images": [
+    {
+      "file": "01-mark-sold.png",
+      "kind": "highlight",
+      "alt": "A listing card on a phone with the Mark sold button outlined in red, above the View Inquiry button.",
+      "caption": "Tap Mark sold on an active listing."
+    }
+  ]
+}

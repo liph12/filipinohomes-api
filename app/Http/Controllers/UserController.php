@@ -491,7 +491,20 @@ class UserController extends Controller
             ['agent' => ['agents.first_name', 'agents.middle_name', 'agents.last_name', 'agents.mobile_no']],
         );
 
-        if ($role = $request->query('role')) {
+        if ($request->query('role') === 'team_leader') {
+            // Not a role of its own: an agent who leads an active team (team_agents.is_leader), as the sidebar's
+            // team pages and TeamLeadershipService count them.
+            $query->whereExists(function ($q) {
+                $q->selectRaw('1')->from('team_agents as tl_ta')
+                    ->join('agents as tl_a', 'tl_a.id', '=', 'tl_ta.agent_id')
+                    ->join('teams as tl_t', 'tl_t.id', '=', 'tl_ta.team_id')
+                    ->whereColumn('tl_a.user_id', 'users.id')
+                    ->whereNull('tl_a.deleted_at')
+                    ->where('tl_ta.is_leader', 1)
+                    ->where('tl_ta.status', 'active')
+                    ->where('tl_t.status', 'active');
+            });
+        } elseif ($role = $request->query('role')) {
             $query->whereHas('role', fn ($q) => $q->where('name', $role));
         }
 
