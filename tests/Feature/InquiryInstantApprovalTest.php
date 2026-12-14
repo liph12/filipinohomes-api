@@ -201,11 +201,11 @@ class InquiryInstantApprovalTest extends TestCase
         $text = DB::table('inquiry_sms')->sole();
         $this->assertSame(['sent', $this->id['agentU'], $second, (int) $this->conversation()->id], [$text->status, (int) $text->agent_user_id, (int) $text->listing_id, (int) $text->conversation_id]);
         $this->assertSame(implode("\n", [
-            'New inquiry on your Listing',
+            'New inquiry on your Listing in Filipinohomes',
             '(House in Talamban)',
             '',
-            'Property Code: '.DB::table('listings')->where('id', $second)->value('code'),
-            'Inquiry #: '.$this->conversation()->chat_id,
+            'Property code: '.DB::table('listings')->where('id', $second)->value('code'),
+            'Inquiry number: '.$this->conversation()->chat_id,
             '',
             'Please reply within 24 hours on your dashboard.',
         ]), $text->body);
@@ -233,7 +233,7 @@ class InquiryInstantApprovalTest extends TestCase
         $text = DB::table('inquiry_sms')->sole();
         $chat = DB::table('chats')->orderByDesc('id')->first();
         $this->assertSame(['agent', 'sent', $this->id['agentU'], null], [$chat->type, $text->status, (int) $text->agent_user_id, $text->listing_id]);
-        $this->assertSame("New direct inquiry from your Website Builder page in Filipinohomes\n\nInquiry #: {$chat->id}\n\nPlease reply within 24 hours on your dashboard.", $text->body);
+        $this->assertSame("New direct inquiry from your Website Builder page in Filipinohomes\n\nInquiry number: {$chat->id}\n\nPlease reply within 24 hours on your dashboard.", $text->body);
         foreach (['Carlos', 'carlos@client.test', '0917 123 4567', 'condo near IT Park', 'http'] as $never) {
             $this->assertStringNotContainsString($never, $text->body, 'nothing of the client, and no web address, in the agent\'s text');
         }

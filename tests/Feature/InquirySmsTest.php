@@ -82,8 +82,8 @@ class InquirySmsTest extends TestCase
             'New inquiry on your Listing in Filipinohomes',
             '(For Sale: 2BR Condo in Lahug, Cebu City - PHP 5.2M)',
             '',
-            "Property Code: {$code}",
-            'Inquiry #: 900',
+            "Property code: {$code}",
+            'Inquiry number: 900',
             '',
             'Please reply within 24 hours on your dashboard.',
         ]), $row->body);
@@ -99,7 +99,7 @@ class InquirySmsTest extends TestCase
 
         // A short name: one credit.
         $short = $notifier->text(new Listing(['name' => 'House in Talamban', 'code' => 'CEB-16312']), 1357);
-        $this->assertSame("New inquiry on your Listing in Filipinohomes\n(House in Talamban)\n\nProperty Code: CEB-16312\nInquiry #: 1357\n\nPlease reply within 24 hours on your dashboard.", $short);
+        $this->assertSame("New inquiry on your Listing in Filipinohomes\n(House in Talamban)\n\nProperty code: CEB-16312\nInquiry number: 1357\n\nPlease reply within 24 hours on your dashboard.", $short);
         $this->assertSame(1, SmsText::credits($short));
 
         // A long one is not cut: every word of it is there, in the GSM alphabet, and the text costs more.
@@ -111,15 +111,15 @@ class InquirySmsTest extends TestCase
         $this->assertSame(3, SmsText::credits($long));
 
         // A name saved with line breaks stays on its one line.
-        $this->assertStringContainsString("(Lot for sale in Liloan)\n\nProperty Code:", $notifier->text(new Listing(['name' => "Lot for sale\n in  Liloan", 'code' => 'CEB-2']), 5));
+        $this->assertStringContainsString("(Lot for sale in Liloan)\n\nProperty code:", $notifier->text(new Listing(['name' => "Lot for sale\n in  Liloan", 'code' => 'CEB-2']), 5));
 
         // A name that reads as a web address is left out: the networks drop a text that carries a link.
         $this->assertSame(
-            "New inquiry on your Listing in Filipinohomes\n\nProperty Code: CEB-1\nInquiry #: 7\n\nPlease reply within 24 hours on your dashboard.",
+            "New inquiry on your Listing in Filipinohomes\n\nProperty code: CEB-1\nInquiry number: 7\n\nPlease reply within 24 hours on your dashboard.",
             $notifier->text(new Listing(['name' => 'See mandanibay.com for the units', 'code' => 'CEB-1']), 7),
         );
         // Nothing known of the listing, or of the inquiry: the lines that would be empty are left out.
-        $this->assertSame("New inquiry on your Listing in Filipinohomes\n\nInquiry #: 7\n\nPlease reply within 24 hours on your dashboard.", $notifier->text(null, 7));
+        $this->assertSame("New inquiry on your Listing in Filipinohomes\n\nInquiry number: 7\n\nPlease reply within 24 hours on your dashboard.", $notifier->text(null, 7));
         $this->assertSame("New inquiry on your Listing in Filipinohomes\n\nPlease reply within 24 hours on your dashboard.", $notifier->text(null));
     }
 
@@ -127,10 +127,10 @@ class InquirySmsTest extends TestCase
     {
         $notifier = app(InquirySmsNotifier::class);
 
-        $this->assertSame("New direct inquiry from your Agent Profile in Filipinohomes\n\nInquiry #: 1352\n\nPlease reply within 24 hours on your dashboard.", $notifier->directText('agent_profile', 1352));
-        $this->assertSame("New direct inquiry from your Website Builder page in Filipinohomes\n\nInquiry #: 1352\n\nPlease reply within 24 hours on your dashboard.", $notifier->directText('agent_page', 1352));
+        $this->assertSame("New direct inquiry from your Agent Profile in Filipinohomes\n\nInquiry number: 1352\n\nPlease reply within 24 hours on your dashboard.", $notifier->directText('agent_profile', 1352));
+        $this->assertSame("New direct inquiry from your Website Builder page in Filipinohomes\n\nInquiry number: 1352\n\nPlease reply within 24 hours on your dashboard.", $notifier->directText('agent_page', 1352));
         // Where it came from is not known (an older chat, a message sent from the dashboard).
-        $this->assertSame("New direct inquiry for you in Filipinohomes\n\nInquiry #: 1352\n\nPlease reply within 24 hours on your dashboard.", $notifier->directText(null, 1352));
+        $this->assertSame("New direct inquiry for you in Filipinohomes\n\nInquiry number: 1352\n\nPlease reply within 24 hours on your dashboard.", $notifier->directText(null, 1352));
         $this->assertSame(1, SmsText::credits($notifier->directText('agent_page', 9876543)));
 
         // Sent and recorded like a listing inquiry's, with no listing against it; the same one-text rule, the same switch.

@@ -332,12 +332,13 @@ class InquiryAiReplyTest extends TestCase
 
         expect($out['escalations'])->toBe(1);
         $body = $this->automated($id)->last()->body;
-        expect($body)->toStartWith("Hi Maria, we're sorry for the wait. Juan Miguel hasn't been able to reply to your inquiry about\n3BR House in Talisay\nProperty code: CEB-0007\n\nFor faster assistance")
+        $number = DB::table('conversations')->where('id', $id)->value('chat_id');
+        expect($body)->toStartWith("Hi Maria, we're sorry for the wait. Juan Miguel hasn't been able to reply to your inquiry about\n3BR House in Talisay\nProperty code: CEB-0007\nInquiry number: {$number}\n\nFor faster assistance")
             ->and($body)->not->toContain('(032) 254-8900')
             ->and($body)->toContain("📱 (+63) 977-815-0888\n")
             ->and($body)->not->toContain('call or text')
             ->and($body)->toContain('Office hours: Mon–Sat, 8:00 AM–5:00 PM')
-            ->and($body)->toContain('When you call, just give your name, some property details and our team will look up your inquiry.')
+            ->and($body)->toContain("When you call, just give your inquiry number, or your name and some property details, and our team will look up your inquiry. We'll also make sure an agent gets back to you as soon as possible.")
             ->and($body)->not->toContain('Please mention property code');
     }
 
@@ -356,7 +357,8 @@ class InquiryAiReplyTest extends TestCase
         $msgs = $this->automated($id);
         expect($msgs)->toHaveCount(1);
         expect($msgs->first()->body)
-            ->toStartWith("Hi Maria! Thank you for your inquiry about\n3BR House in Talisay\nProperty code: CEB-0007\n\nTo make sure you are assisted right away, please contact our office directly:\n📱 (+63) 977-815-0888\nOffice hours:")
+            ->toStartWith("Hi Maria! Thank you for your inquiry about\n3BR House in Talisay\nProperty code: CEB-0007\nInquiry number: ".DB::table('conversations')->where('id', $id)->value('chat_id')."\n\nTo make sure you are assisted right away, please contact our office directly:\n📱 (+63) 977-815-0888\nOffice hours:")
+            ->toContain('When you call, just give your inquiry number, or your name and some property details, and our team will look up your inquiry and assist you.')
             ->toContain('📱 09171234567')
             ->not->toContain('Juan Miguel')
             ->not->toContain("we're sorry");

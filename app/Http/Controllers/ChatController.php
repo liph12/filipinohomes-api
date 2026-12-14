@@ -202,10 +202,16 @@ class ChatController extends Controller
         }
         if ($q = trim((string) $request->query('q'))) {
             $like = '%'.$q.'%';
-            $query->where(function ($outer) use ($like) {
+            // An inquiry number, typed as "1357" or "#1357": the one the assistant gives the client and the agent's
+            // text gives the agent (chats.id), so whoever takes the call finds the inquiry by it.
+            $number = preg_match('/^#?\s*(\d{1,12})$/', $q, $m) === 1 ? (int) $m[1] : null;
+            $query->where(function ($outer) use ($like, $number) {
                 $outer->whereHas('user', fn ($u) => $u->where('name', 'like', $like))
                     ->orWhereHas('listing', fn ($l) => $l->where('name', 'like', $like))
                     ->orWhereHas('activeConversation.users', fn ($u) => $u->where('users.name', 'like', $like));
+                if ($number !== null) {
+                    $outer->orWhere('chats.id', $number);
+                }
             });
         }
 

@@ -119,7 +119,7 @@ class InquirySmsNotifier
      *
      *     New direct inquiry from your Agent Profile in Filipinohomes
      *
-     *     Inquiry #: 1352
+     *     Inquiry number: 1352
      *
      *     Please reply within 24 hours on your dashboard.
      *
@@ -133,7 +133,7 @@ class InquirySmsNotifier
 
         return implode("\n\n", array_filter([
             $from !== null ? "New direct inquiry from {$from} in Filipinohomes" : 'New direct inquiry for you in Filipinohomes',
-            $chatId ? "Inquiry #: {$chatId}" : null,
+            $chatId ? "Inquiry number: {$chatId}" : null,
             "Please reply within {$hours} hours on your dashboard.",
         ]));
     }
@@ -144,15 +144,17 @@ class InquirySmsNotifier
      *     New inquiry on your Listing in Filipinohomes
      *     (House in Talamban)
      *
-     *     Property Code: CEB-16312
-     *     Inquiry #: 1357
+     *     Property code: CEB-16312
+     *     Inquiry number: 1357
      *
      *     Please reply within 24 hours on your dashboard.
      *
      * The listing's name is given whole, never cut, so the text is as long as the name makes it: one credit only for
      * a name of about twenty characters, two for most listings, three for the longest names (SmsText::credits says
-     * which, and that is what is recorded). The inquiry's number is the one the Inquiries page shows beside the
-     * conversation ("Inquiry #1357"): the chat's. Everything is brought into the GSM alphabet first, and a line with
+     * which, and that is what is recorded). The two labels are the ones the Filipinohomes Assistant's reply to the
+     * client uses ("Property code", "Inquiry number": InquiryAiReplyService::closing), so a client who quotes theirs
+     * and the agent reading this are looking at the same words. The inquiry's number is the chat's, the one the
+     * Inquiries page shows beside the conversation. Everything is brought into the GSM alphabet first, and a line with
      * nothing to say (no name, no code, no number) is left out.
      */
     public function text(?Listing $listing, ?int $chatId = null): string
@@ -168,8 +170,8 @@ class InquirySmsNotifier
             $heading[] = "({$name})";
         }
         $facts = array_filter([
-            $code !== '' ? "Property Code: {$code}" : null,
-            $chatId ? "Inquiry #: {$chatId}" : null,
+            $code !== '' ? "Property code: {$code}" : null,
+            $chatId ? "Inquiry number: {$chatId}" : null,
         ]);
 
         return implode("\n\n", array_filter([

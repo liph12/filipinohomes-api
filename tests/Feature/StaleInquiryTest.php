@@ -799,4 +799,21 @@ class StaleInquiryTest extends TestCase
         $this->as('admin');
         $this->assertFalse(collect($this->getJson('/api/chats?type=listing&per_page=50')->json('data'))->firstWhere('id', $this->id['i2Chat'])['is_expired_for_me']);
     }
+
+    public function test_the_inbox_search_finds_an_inquiry_by_its_number(): void
+    {
+        $this->as('admin');
+        $number = $this->id['i3Chat'];
+        $found = fn (string $q) => collect($this->getJson('/api/chats?type=listing&per_page=50&q='.urlencode($q))->assertOk()->json('data'))->pluck('id')->all();
+
+        // The number the assistant gives the client and the agent's text gives the agent, with or without the "#".
+        // (Typed bare it is also looked for in the names, as any search is: "3" is in "3BR House" too.)
+        $this->assertContains($number, $found((string) $number));
+        $this->assertSame([$number], $found('#'.$number));
+        $this->assertSame([$number], $found('# '.$number));
+        // A number nobody has: nothing, and not everything.
+        $this->assertSame([], $found('99999999'));
+        // A name is still found by its name.
+        $this->assertContains($number, $found('Client i3'));
+    }
 }
