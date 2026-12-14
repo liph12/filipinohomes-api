@@ -50,6 +50,7 @@ use App\Mcp\Tools\Agent\MyEvents;
 use App\Mcp\Tools\Agent\MyFindListings;
 use App\Mcp\Tools\Agent\MyGuide;
 use App\Mcp\Tools\Agent\MyInbox;
+use App\Mcp\Tools\Agent\MyMessages;
 use App\Mcp\Tools\Agent\MyLeads;
 use App\Mcp\Tools\Agent\MyListingQuality;
 use App\Mcp\Tools\Agent\MyListings;
@@ -238,6 +239,7 @@ class FilipinoHomesServer extends Server
         // Behind the Leads and inquiries switch (Capability::Records): an agent's (and a team leader's own) inbox of listing
         // inquiries, and a team leader's team's. Read-only; nothing is marked read.
         MyInbox::class,
+        MyMessages::class,
         TeamInbox::class,
         // Behind the "Leads and inquiries" switch (Capability::Records), for agents and team leaders: live listings that
         // fit a client (or one of the caller's own buyer leads), and what listings for a place and a type are asking.

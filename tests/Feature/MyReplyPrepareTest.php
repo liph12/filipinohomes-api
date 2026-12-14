@@ -394,7 +394,7 @@ class MyReplyPrepareTest extends TestCase
         $this->assertSame($before, $this->world(), 'no message, no read mark, nothing moved');
         Bus::assertNothingDispatched();
 
-        $this->assertSame('reply_ready_for_the_agent_to_send', $box['status']);
+        $this->assertSame('reply_ready_for_the_person_to_send', $box['status']);
         $this->assertTrue($box['shown']);
         $this->assertMatchesRegularExpression('/^[A-Za-z0-9]{32}$/', $box['draft']);
         $this->assertSame('Hi Juan, thank you for your interest. When would you like to view it?', $box['reply']);
@@ -439,7 +439,7 @@ class MyReplyPrepareTest extends TestCase
             $answer = $this->prepare($this->agentKey, $this->id['own'], $words);
 
             $this->assertFalse($answer['shown']);
-            $this->assertSame('reply_saved_for_the_agent_to_send_on_the_website', $answer['status']);
+            $this->assertSame('reply_saved_for_the_person_to_send_on_the_website', $answer['status']);
             $this->assertArrayNotHasKey('reply', $answer);
             $this->assertArrayNotHasKey('messages', $answer);
             $this->assertArrayNotHasKey('draft', $answer);
@@ -454,7 +454,7 @@ class MyReplyPrepareTest extends TestCase
     {
         $this->repliesOn();
 
-        foreach ([['own', $this->leaderKey], ['member', $this->leaderKey], ['direct', $this->agentKey], ['sent_by_agent', $this->agentKey], ['deleted', $this->agentKey], ['removed', $this->agentKey]] as [$chat, $key]) {
+        foreach ([['own', $this->leaderKey], ['member', $this->leaderKey], ['sent_by_agent', $this->agentKey], ['deleted', $this->agentKey], ['removed', $this->agentKey]] as [$chat, $key]) {
             $this->refusedWith($this->tool('my_reply_prepare', ['chat_id' => $this->id[$chat], 'text' => 'Hello'], $key), self::REFUSED);
         }
 

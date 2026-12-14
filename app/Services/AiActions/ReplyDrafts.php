@@ -10,6 +10,7 @@ use App\Models\Conversation;
 use App\Models\McpPendingAction;
 use App\Models\User;
 use App\Services\AiActions\Kinds\InquiryReplyAction;
+use App\Services\AiActions\Kinds\MessageReplyAction;
 use App\Services\Chat\MessagePoster;
 use App\Services\Inquiry\InquiryExpiry;
 use App\Services\ListingDrafts\DraftSanitizer;
@@ -218,13 +219,16 @@ final class ReplyDrafts
         return $this->shorten($name === null ? null : (string) $name);
     }
 
-    /** @throws Refusal when the person has saved as many as one person may in a day */
-    private function withinLimit(User $person): void
+    /**
+     * @throws Refusal when the person has saved as many as one person may in a day (a reply to an inquiry and a reply to a direct
+     *                 message count together: both are a reply Claude wrote for them)
+     */
+    public function withinLimit(User $person): void
     {
         $max = (int) config('fhmcp.actions.reply_drafts_per_day', 30);
 
         // Rows, never the cache (it is per instance in production). A draft that was replaced or used still counts.
-        $made = McpPendingAction::query()->where('user_id', $person->id)->where('kind', InquiryReplyAction::key())
+        $made = McpPendingAction::query()->where('user_id', $person->id)->whereIn('kind', [InquiryReplyAction::key(), MessageReplyAction::key()])
             ->where('created_at', '>', now()->subDay())->count();
 
         if ($made >= $max) {

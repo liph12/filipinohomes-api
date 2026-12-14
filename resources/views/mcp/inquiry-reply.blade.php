@@ -96,7 +96,7 @@
             const { data } = parse(source);
             if (!data) return;
             if (data.shown === false) {
-                $('title').textContent = data.title || 'Reply to an inquiry';
+                $('title').textContent = data.title || 'Reply';
                 $('sub').textContent = 'This reply is opened on the website.';
                 $('thread').replaceChildren();
                 $('editor').hidden = true;
@@ -115,7 +115,7 @@
             client = data.client || null;
             listing = data.listing || null;
             $('title').textContent = 'Reply to ' + (client || 'the client');
-            $('sub').textContent = listing ? 'About ' + listing : '';
+            $('sub').textContent = listing ? 'About ' + listing : (data.kind === 'message' ? 'Direct message' : '');
             drawThread(data.messages);
             if ($('reply').value === '') $('reply').value = data.reply || '';
             counter();
@@ -181,7 +181,7 @@
         </script>
     </x-slot:head>
 
-    <h1 id="title">Reply to an inquiry</h1>
+    <h1 id="title">Reply</h1>
     <p class="sub" id="sub">Check the reply, change it if you want, then press Send.</p>
     <div id="thread" aria-label="The conversation so far"><span class="gap">Loading the conversation…</span></div>
     <div id="editor">

@@ -12,6 +12,7 @@ final class ActionKinds
         Kinds\EventCoverAction::class,
         Kinds\EventCreateAction::class,
         Kinds\InquiryReplyAction::class,
+        Kinds\MessageReplyAction::class,
         Kinds\InquiryModerationAction::class,
         Kinds\ReactivationDecisionAction::class,
         Kinds\ListingChangeAction::class,

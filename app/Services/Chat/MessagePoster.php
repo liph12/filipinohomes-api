@@ -3,6 +3,7 @@
 namespace App\Services\Chat;
 
 use App\Jobs\SendMessageNotification;
+use App\Models\BlockedUser;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\User;
@@ -20,6 +21,38 @@ use Illuminate\Support\Facades\DB;
  */
 final class MessagePoster
 {
+    /**
+     * Why this person cannot send into this conversation, in the words the website's Send answers with (a 403), or null when
+     * they can: the conversation is closed or rejected, or they are blocked from the person on the other side. For a listing chat
+     * that person is the conversation's agent; for a direct message ("Message me") the conversation has none and it is the chat's
+     * target, so a person who was banned cannot keep writing in a thread that already exists. Who may open the conversation at all
+     * (the policy) is the caller's to have asked first.
+     */
+    public function refusal(Conversation $conversation, User|int $sender): ?string
+    {
+        $senderId = $sender instanceof User ? (int) $sender->id : $sender;
+
+        if (in_array($conversation->status, ['rejected', 'closed'])) {
+            return 'Cannot send messages to a '.$conversation->status.' conversation.';
+        }
+
+        $blockTargetAgentId = (int) ($conversation->agent_user_id ?? 0);
+
+        if (! $blockTargetAgentId) {
+            $conversation->loadMissing('chat');
+
+            if ($conversation->chat?->type === 'agent') {
+                $blockTargetAgentId = (int) $conversation->chat->type_id;
+            }
+        }
+
+        if ($blockTargetAgentId && BlockedUser::isBlocking($senderId, $blockTargetAgentId)) {
+            return 'You have been blocked from this conversation.';
+        }
+
+        return null;
+    }
+
     /**
      * @param  list<string>  $attachments  URLs already checked by the caller
      * @param  bool  $afterCommit  queue the notification only once the surrounding transaction has committed (so a message

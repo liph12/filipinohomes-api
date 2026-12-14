@@ -372,6 +372,18 @@ final class McpLinks
         return self::portal(McpRole::TeamLeader, 'listing-inquiries?tab=inquiries&scope=moderating');
     }
 
+    /** The person's own Messages page (direct messages and the other chats of their inbox): the admin's, or the agent's and team leader's. */
+    public static function messages(McpRole $role): string
+    {
+        return self::portal($role, 'listing-inquiries?tab=messages');
+    }
+
+    /** One of the person's own messages, open on their Messages page (the website honours `chat` for every chat of the person's inbox). */
+    public static function messageThread(McpRole $role, int $chatId): string
+    {
+        return self::portal($role, 'listing-inquiries?tab=messages&chat='.$chatId);
+    }
+
     // ── Phase 4, my_listings and team_listings ──────────────────────────────────────────────────────────
 
     /**

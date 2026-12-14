@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Http\Resources\MessageResource;
-use App\Models\BlockedUser;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Services\Chat\MessagePoster;
@@ -81,30 +80,10 @@ class MessageController extends Controller
         // status + block checks further down still gate the send.
         $this->authorize('view', $conversation);
 
-        if (in_array($conversation->status, ['rejected', 'closed'])) {
-            abort(403, 'Cannot send messages to a ' . $conversation->status . ' conversation.');
-        }
-
-        // Sender blocked from messaging this agent? Scope-aware via the
-        // helper: catches both per-agent rows (this specific agent) and
-        // any global admin-issued ban regardless of agent.
-        //
-        // For listing chats `conversation.agent_user_id` is the agent.
-        // For agent-direct ("Message Me") chats that column is null
-        // because there's no separate "assigned agent" — the agent is
-        // the chat's target user (`chat.type_id`). Fall through to that
-        // when the conversation column is empty so a globally-banned
-        // user can't keep messaging in an existing agent-direct thread.
-        $blockTargetAgentId = (int) ($conversation->agent_user_id ?? 0);
-        if (!$blockTargetAgentId) {
-            $conversation->loadMissing('chat');
-            if ($conversation->chat?->type === 'agent') {
-                $blockTargetAgentId = (int) $conversation->chat->type_id;
-            }
-        }
-        if ($blockTargetAgentId
-            && BlockedUser::isBlocking((int) Auth::id(), $blockTargetAgentId)) {
-            abort(403, 'You have been blocked from this conversation.');
+        // Closed or rejected, or blocked from the agent on the other side: the same check the reply an agent sends from
+        // Claude goes through (MessagePoster::refusal), so the two answer alike.
+        if (($refusal = app(MessagePoster::class)->refusal($conversation, Auth::user())) !== null) {
+            abort(403, $refusal);
         }
 
         if (!empty($validated['reply_to_id'])) {

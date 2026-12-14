@@ -75,7 +75,7 @@ enum Capability: string
             self::Records => [
                 'fh_leads', 'fh_agents', 'fh_inquiries', 'fh_listings', 'fh_activity', 'fh_inquiry_summary',
                 // An agent's own, and a team leader's team (Everyone opens them to agents and team leaders).
-                'my_today', 'my_inbox', 'my_leads', 'my_listings', 'my_find_listings', 'my_market_prices',
+                'my_today', 'my_inbox', 'my_messages', 'my_leads', 'my_listings', 'my_find_listings', 'my_market_prices',
                 'team_today', 'team_inbox', 'team_listings',
                 // Listing quality and SEO checks, read-only: the company's, and an agent's own and a team leader's team's.
                 'fh_listing_quality', 'my_listing_quality', 'team_listing_quality',

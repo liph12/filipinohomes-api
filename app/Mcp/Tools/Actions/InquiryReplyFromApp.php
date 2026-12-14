@@ -9,6 +9,9 @@ use App\Mcp\Support\McpRole;
 use App\Mcp\Support\Refusal;
 use App\Models\McpPendingAction;
 use App\Models\User;
+use App\Services\AiActions\Kinds\InquiryReplyAction;
+use App\Services\AiActions\Kinds\MessageReplyAction;
+use App\Services\AiActions\MessageReplies;
 use App\Services\AiActions\PendingActions;
 use App\Services\AiActions\ReplyDrafts;
 use App\Services\McpCapabilities\CapabilitySwitch;
@@ -21,7 +24,7 @@ use Laravel\Mcp\Server\Attributes\Title;
 use Laravel\Mcp\Server\Ui\Enums\Visibility;
 
 /**
- * What the Send and Don't send buttons of the reply box (InquiryReplyApp) call. Visibility "app": the model is not offered it,
+ * What the Send and Don't send buttons of the reply box (InquiryReplyApp) call, for a reply to an inquiry or to a direct message. Visibility "app": the model is not offered it,
  * so Claude cannot send a reply; only the agent's press on the box's button makes the call. It is not the whole of the safety, and
  * does not need to be: the server holds the line itself. PendingActions::finishInChat() checks the person, their role and the
  * switches again, sends nothing into a thread that moved since the box was drawn (the box is shown the new messages and the
@@ -38,9 +41,10 @@ final class InquiryReplyFromApp extends ActionTool
         return McpRole::Agent;
     }
 
+    /** Every role has messages of its own to reply to; it is open while the same three switches as the tool that shows the box are. */
     protected function open(User $user, McpRole $role): bool
     {
-        return parent::open($user, $role)
+        return CapabilitySwitch::allows(Capability::Actions, $role)
             && CapabilitySwitch::allows(Capability::Records, $role)
             && CapabilitySwitch::allows(Capability::Replies, $role);
     }
@@ -77,7 +81,7 @@ final class InquiryReplyFromApp extends ActionTool
         $actions = app(PendingActions::class);
         $action = $actions->find($actor->user, (string) $input['draft']);
 
-        if ($action === null || $action->kind !== 'inquiry_reply') {
+        if ($action === null || ! in_array($action->kind, [InquiryReplyAction::key(), MessageReplyAction::key()], true)) {
             throw new Refusal('This reply is not there any more.');
         }
 
@@ -106,7 +110,10 @@ final class InquiryReplyFromApp extends ActionTool
     private function changed(McpActor $actor, McpPendingAction $action): array
     {
         $chat = (int) ($action->payload['chat_id'] ?? 0);
-        $box = app(ReplyDrafts::class)->box($actor->user, $chat, (string) ($action->payload['text'] ?? ''));
+        $words = (string) ($action->payload['text'] ?? '');
+        $box = $action->kind === MessageReplyAction::key()
+            ? app(MessageReplies::class)->box($actor->user, $chat, $words)
+            : app(ReplyDrafts::class)->box($actor->user, $chat, $words);
 
         return [
             'state' => 'changed',
