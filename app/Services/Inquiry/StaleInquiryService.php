@@ -31,6 +31,9 @@ class StaleInquiryService
 
     public const SORTS = ['newest', 'oldest'];
 
+    /** The table's sortable columns (sort_by), each ascending or descending (dir). */
+    public const SORT_COLUMNS = ['waiting', 'client', 'listing', 'agent', 'reason', 'status'];
+
     /** Rows of one agent shown inside the agent's card before "show more". */
     public const GROUP_ROWS = 5;
 
@@ -304,18 +307,46 @@ class StaleInquiryService
         return (int) $this->queue($regions, ['filter' => 'stale', 'age' => 'recent'])->count(DB::raw('DISTINCT c.id'));
     }
 
-    private function applySort(Builder $q, ?string $sort): Builder
+    private function applySort(Builder $q, ?string $sort, ?string $by = null, ?string $dir = null): Builder
     {
-        return $q->orderByRaw($this->waitingSql().' '.($sort === 'oldest' ? 'ASC' : 'DESC'))->orderBy('c.id');
+        if ($by === null || ! in_array($by, self::SORT_COLUMNS, true)) {
+            return $q->orderByRaw($this->waitingSql().' '.($sort === 'oldest' ? 'ASC' : 'DESC'))->orderBy('c.id');
+        }
+
+        $desc = $dir === 'desc';
+        $d = $desc ? 'DESC' : 'ASC';
+
+        if ($by === 'waiting') {
+            // The longest wait is the EARLIEST start, so "highest first" orders the start ascending.
+            return $q->orderByRaw($this->waitingSql().' '.($desc ? 'ASC' : 'DESC'))->orderBy('c.id');
+        }
+
+        if ($by === 'reason') {
+            // Worst first when descending: the agent can't sign in, then not seen, then only slow.
+            [$inactive, $bindings] = $this->inactiveSql();
+            $q->orderByRaw("(CASE WHEN {$this->unavailableSql()} THEN 3 WHEN {$inactive} THEN 2 ELSE 1 END) {$d}", $bindings);
+        } elseif ($by === 'status') {
+            $q->orderByRaw("(CASE WHEN EXISTS (SELECT 1 FROM messages ms WHERE ms.conversation_id = c.id AND ms.user_id <> ch.user_id AND ms.automated = 0) THEN 1 ELSE 0 END) {$d}");
+        } else {
+            $expr = match ($by) {
+                'client' => 'cu.name',
+                'listing' => 'l.name',
+                default => "COALESCE(NULLIF(TRIM(CONCAT(COALESCE(a.first_name, ''), ' ', COALESCE(a.last_name, ''))), ''), au.name)",
+            };
+            // Blank names last either way, then A-Z or Z-A.
+            $q->orderByRaw("({$expr} IS NULL OR {$expr} = '') ASC")->orderByRaw("{$expr} {$d}");
+        }
+
+        return $q->orderByRaw($this->waitingSql().' DESC')->orderBy('c.id');
     }
 
     /**
      * @param  list<string>|null  $regions
-     * @param  array<string, mixed>  $o  filter, region, q, age, team, sort, agent
+     * @param  array<string, mixed>  $o  filter, region, q, age, team, sort, sort_by, dir, agent
      */
     public function paginate(?array $regions, array $o, int $perPage = 25): LengthAwarePaginator
     {
-        $page = $this->applySort($this->queue($regions, $o)->select($this->columns()), $o['sort'] ?? 'newest')->paginate($perPage);
+        $page = $this->applySort($this->queue($regions, $o)->select($this->columns()), $o['sort'] ?? 'newest', $o['sort_by'] ?? null, $o['dir'] ?? null)->paginate($perPage);
 
         $thresholds = $this->thresholds();
         $page->getCollection()->transform(fn ($r) => $this->row($r, $thresholds));

@@ -520,6 +520,28 @@ class StaleInquiryTest extends TestCase
         $this->assertEqualsCanonicalizing([$this->id['i2'], $this->id['i6'], $this->id['i9']], array_slice($oldest, 0, 3));
     }
 
+    public function test_the_table_sorts_by_any_column_both_ways(): void
+    {
+        $this->as('sec');
+
+        foreach (['client' => fn ($r) => $r['client']['name'], 'agent' => fn ($r) => $r['agent']['name'], 'listing' => fn ($r) => $r['listing']['name']] as $by => $pick) {
+            $asc = array_map($pick, $this->list(['sort_by' => $by, 'dir' => 'asc'])->assertOk()->json('data'));
+            $desc = array_map($pick, $this->list(['sort_by' => $by, 'dir' => 'desc'])->assertOk()->json('data'));
+            $sorted = $asc;
+            usort($sorted, fn ($a, $b) => strcasecmp((string) $a, (string) $b));
+            $this->assertSame($sorted, $asc, "{$by} A-Z");
+            $this->assertSame(array_reverse($sorted), $desc, "{$by} Z-A");
+        }
+
+        // Waiting, highest first = the longest wait first.
+        $waits = array_column($this->list(['sort_by' => 'waiting', 'dir' => 'desc'])->json('data'), 'waiting_minutes');
+        $this->assertSame($waits, collect($waits)->sortDesc()->values()->all());
+
+        $this->list(['sort_by' => 'reason', 'dir' => 'desc'])->assertOk();
+        $this->list(['filter' => 'reassigned', 'sort_by' => 'status', 'dir' => 'asc'])->assertOk();
+        $this->list(['sort_by' => 'phone'])->assertStatus(422);
+    }
+
     public function test_agent_away_is_not_seen_or_cannot_sign_in_and_nothing_else(): void
     {
         $this->as('sec');

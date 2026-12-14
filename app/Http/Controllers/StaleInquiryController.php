@@ -13,7 +13,7 @@ use Illuminate\Validation\Rule;
  * Stale inquiries: the approved listing inquiries nobody has answered, with the agent not seen for 14 days or no reply in
  * 24 hours. For an admin (every region) and a secretary (their regions). See App\Services\Inquiry\StaleInquiryService.
  *
- *   GET  /inquiries/stale?filter=&region=&q=&age=&team=&sort=&agent=&page=
+ *   GET  /inquiries/stale?filter=&region=&q=&age=&team=&sort=&sort_by=&dir=&agent=&page=&per_page=
  *   GET  /inquiries/stale/agents                        the same, grouped by the agent who holds them
  *   GET  /inquiries/stale/{conversation}               the whole chat, read-only, with the client's contact details
  *   GET  /inquiries/stale/{conversation}/candidates    the agents it can go to
@@ -37,6 +37,8 @@ class StaleInquiryController extends Controller
             'age' => ['sometimes', 'nullable', Rule::in(StaleInquiryService::AGES)],
             'team' => ['sometimes', 'nullable', 'regex:/^(none|\d{1,10})$/'],
             'sort' => ['sometimes', 'nullable', Rule::in(StaleInquiryService::SORTS)],
+            'sort_by' => ['sometimes', 'nullable', Rule::in(StaleInquiryService::SORT_COLUMNS)],
+            'dir' => ['sometimes', 'nullable', Rule::in(['asc', 'desc'])],
             'agent' => 'sometimes|nullable|integer',
         ]);
 
@@ -47,6 +49,8 @@ class StaleInquiryController extends Controller
             'age' => $v['age'] ?? 'all',
             'team' => $v['team'] ?? null,
             'sort' => $v['sort'] ?? 'newest',
+            'sort_by' => $v['sort_by'] ?? null,
+            'dir' => $v['dir'] ?? null,
             'agent' => isset($v['agent']) ? (int) $v['agent'] : null,
         ];
     }
