@@ -23,6 +23,9 @@ enum Capability: string
     /** Preparing a change that a person confirms on the website. */
     case Actions = 'actions';
 
+    /** Answering an inquiry from a box in the Claude chat: Claude writes the reply, the agent reads it and presses Send there. */
+    case Replies = 'replies';
+
     /**
      * Whether what it opens is Claude's alone: a person who signed in through another AI is not offered it, however
      * the switch is set. The records (client names, messages, leads) and the changes are Claude's until another AI has a
@@ -45,6 +48,7 @@ enum Capability: string
             self::More => 'More answers',
             self::Records => 'Leads and inquiries',
             self::Actions => 'Changes',
+            self::Replies => 'Replies sent from the chat',
         };
     }
 
@@ -55,6 +59,7 @@ enum Capability: string
             self::More => 'How the website works, finding an agent, listing, team or event by name, a one-call morning check, and how the website is doing (maintenance, outgoing messages, the queue, the AI switches). Every answer links to the page on the website.',
             self::Records => 'Buyer and seller leads, agents\' status, inquiries and listings, each with a link to the record, who did what on the website (the activity log, without emails or IP addresses), one day\'s inquiries by office region, an agent\'s own inbox, leads and listings, and listing quality and SEO checks (photos, description, pin, price, Authority to Sell, title; which listings fall short, and what to fix). Contact details stay hidden. Claude only: another AI is not offered it.',
             self::Actions => 'Preparing a change that the person confirms on the website: an agent\'s status, an event, inquiries to accept or reject, an agent\'s reactivation request, a listing\'s status, visibility or price; and a reply to an inquiry that the agent sends themselves. Nothing changes until they do. The ones that work from a list also need Leads and inquiries. Claude only.',
+            self::Replies => 'An agent (or a team leader, for their own inquiries) answers an inquiry without leaving Claude: Claude reads the conversation and writes the reply, and a box in the chat shows it with the client\'s last messages. The agent reads it, edits it if they want and presses Send there; nothing is sent before that, and Claude cannot send by itself. Needs Leads and inquiries and Changes. The website link stays as the fallback when the box cannot be shown. Claude only.',
         };
     }
 
@@ -78,6 +83,8 @@ enum Capability: string
             // What is prepared for a person to confirm on the website (an agent's status, an event), and a reply the agent sends
             // from the inquiry's own message box.
             self::Actions => ['fh_agent_status_prepare', 'fh_inquiry_moderation_prepare', 'fh_reactivation_prepare', 'fh_event_prepare', 'fh_actions', 'my_event_prepare', 'event_cover_upload_link', 'event_cover_photo', 'event_cover_from_app', 'my_save_reply_draft', 'my_listing_change_prepare', 'my_actions'],
+            // The reply box: Claude prepares the reply (the box appears), and only the box's Send, which the AI is not offered, sends it.
+            self::Replies => ['my_reply_prepare', 'inquiry_reply_from_app'],
             default => [],
         };
     }

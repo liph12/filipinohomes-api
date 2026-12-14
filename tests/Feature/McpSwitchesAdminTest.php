@@ -114,8 +114,8 @@ class McpSwitchesAdminTest extends TestCase
 
         $rows = $this->getJson('/api/admin/mcp-capabilities')->assertOk()->json('data');
 
-        // Each capability that has a tool built on it (all three do now).
-        $this->assertSame(['more', 'records', 'actions'], array_column($rows, 'key'));
+        // Each capability that has a tool built on it (all four do now).
+        $this->assertSame(['more', 'records', 'actions', 'replies'], array_column($rows, 'key'));
         $this->assertSame('Changes', $rows[2]['title']);
         $this->assertSame(Capability::Actions->tools(), $rows[2]['tools']);
         $this->assertSame('off', $rows[2]['mode']);

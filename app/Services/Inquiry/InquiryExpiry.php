@@ -5,6 +5,7 @@ namespace App\Services\Inquiry;
 use App\Models\Chat;
 use App\Models\Conversation;
 use App\Models\User;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -79,20 +80,57 @@ class InquiryExpiry
      */
     public function expiredAmong(User $user, iterable $conversationIds): array
     {
+        return $this->among($user->role?->name === 'admin', (int) $user->id, $conversationIds);
+    }
+
+    /** expiredAmong() for a person given by id (a reader that holds no model: the AI inbox). */
+    public function expiredAmongId(int $userId, iterable $conversationIds): array
+    {
+        return $this->among($this->isAdmin($userId), $userId, $conversationIds);
+    }
+
+    /**
+     * The conversations that have expired for $user, as a query on `conversations as c` selecting nothing yet (the caller chooses
+     * its columns, or filters with it): what expiredAmong() asks of a page, and what an inbox keeps out of the lists of what is waiting
+     * for a reply. Null for an admin, who is never locked out.
+     */
+    public function expiredQuery(User $user): ?Builder
+    {
+        return $user->role?->name === 'admin' ? null : $this->build((int) $user->id);
+    }
+
+    /** expiredQuery() for a person given by id. */
+    public function expiredQueryForId(int $userId): ?Builder
+    {
+        return $this->isAdmin($userId) ? null : $this->build($userId);
+    }
+
+    /** @return list<int> */
+    private function among(bool $admin, int $userId, iterable $conversationIds): array
+    {
         $ids = collect($conversationIds)->map(fn ($id) => (int) $id)->unique()->values()->all();
 
-        if ($ids === [] || $user->role?->name === 'admin') {
+        if ($ids === [] || $admin) {
             return [];
         }
 
+        return $this->build($userId)->whereIn('c.id', $ids)->pluck('c.id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    private function isAdmin(int $userId): bool
+    {
+        return DB::table('users as u')->join('roles as r', 'r.id', '=', 'u.role_id')->where('u.id', $userId)->value('r.name') === 'admin';
+    }
+
+    private function build(int $userId): Builder
+    {
         $since = Schema::hasColumn('conversations', 'reassigned_at')
             ? 'COALESCE(c.reassigned_at, c.reviewed_at, c.created_at)'
             : 'COALESCE(c.reviewed_at, c.created_at)';
 
         return DB::table('conversations as c')
             ->join('chats as ch', 'ch.id', '=', 'c.chat_id')
-            ->whereIn('c.id', $ids)
-            ->where('c.agent_user_id', $user->id)
+            ->where('c.agent_user_id', $userId)
             ->where('c.status', 'accepted')
             ->where('ch.type', 'listing')
             ->whereColumn('ch.user_id', '!=', 'c.agent_user_id')
@@ -101,10 +139,7 @@ class InquiryExpiry
                 ->from('messages as m')
                 ->whereColumn('m.conversation_id', 'c.id')
                 ->whereColumn('m.user_id', '!=', 'ch.user_id')
-                ->where('m.automated', false))
-            ->pluck('c.id')
-            ->map(fn ($id) => (int) $id)
-            ->all();
+                ->where('m.automated', false));
     }
 
     /** Was this conversation handed from $user to another agent (and is no longer theirs)? */

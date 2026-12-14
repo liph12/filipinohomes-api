@@ -96,6 +96,7 @@ return [
         'more' => env('FH_MCP_CAP_MORE', 'off'),
         'records' => env('FH_MCP_CAP_RECORDS', 'off'),
         'actions' => env('FH_MCP_CAP_ACTIONS', 'off'),
+        'replies' => env('FH_MCP_CAP_REPLIES', 'off'),
     ],
 
     // Changes the AI prepares for a person to confirm on the website (docs/mcp.md, "Changes").

@@ -34,10 +34,16 @@ final class MySaveReplyDraft extends ActionTool
         return McpRole::Agent;
     }
 
-    /** Offered where my_inbox is too: it is where the agent's inquiries, and the chat_id this takes, come from. */
+    /**
+     * Offered where my_inbox is too: it is where the agent's inquiries, and the chat_id this takes, come from. Not offered where
+     * the reply box is (my_reply_prepare, the "Replies sent from the chat" switch): that is the same reply, sent from the chat, and
+     * its answer carries this tool's link as the fallback.
+     */
     protected function open(User $user, McpRole $role): bool
     {
-        return parent::open($user, $role) && CapabilitySwitch::allows(Capability::Records, $role);
+        return parent::open($user, $role)
+            && CapabilitySwitch::allows(Capability::Records, $role)
+            && ! CapabilitySwitch::allows(Capability::Replies, $role);
     }
 
     /** @return array<string, mixed> */

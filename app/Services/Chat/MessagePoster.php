@@ -1,0 +1,78 @@
+<?php
+
+namespace App\Services\Chat;
+
+use App\Jobs\SendMessageNotification;
+use App\Models\Conversation;
+use App\Models\Message;
+use App\Models\User;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Puts a message into a conversation and does the housekeeping that goes with it: the website's Send
+ * (MessageController::store) and the reply an agent sends from the box in Claude (ReplyDrafts::sendFromChat) both go
+ * through here, so one cannot do less than the other. Who may send, whether the inquiry is open, blocks and what the
+ * words may hold are asked by the caller before it gets here: this only writes.
+ *
+ * The notification to the other people in the thread is queued by dispatch(), which a caller inside a transaction
+ * may hold back with DB::afterCommit (see $afterCommit).
+ */
+final class MessagePoster
+{
+    /**
+     * @param  list<string>  $attachments  URLs already checked by the caller
+     * @param  bool  $afterCommit  queue the notification only once the surrounding transaction has committed (so a message
+     *                             that is undone never notifies anyone)
+     */
+    public function post(Conversation $conversation, User|int $sender, ?string $body, string $type = 'text', array $attachments = [], ?int $replyToId = null, bool $afterCommit = false): Message
+    {
+        $senderId = $sender instanceof User ? (int) $sender->id : $sender;
+
+        $message = Message::create([
+            'conversation_id' => $conversation->id,
+            'user_id' => $senderId,
+            'body' => $body,
+            'type' => $type,
+            'attachments' => $attachments !== [] ? $attachments : null,
+            'reply_to_id' => $replyToId,
+        ]);
+
+        // Touch the parent chat so it sorts to the top of the list
+        $conversation->chat->touch();
+
+        // Update sender's last_read_at so online presence reflects activity.
+        // syncWithoutDetaching (not updateExistingPivot) so a moderating
+        // admin/TL who sends into a thread they don't yet belong to gets
+        // attached as a participant — that's what lets them receive push
+        // notifications on the client's subsequent replies.
+        $conversation->users()->syncWithoutDetaching([
+            $senderId => ['last_read_at' => Carbon::now()],
+        ]);
+
+        // A new message resurfaces an archived thread: clear archived_at for
+        // every recipient (participants other than the sender) so the chat
+        // returns to their Inbox, matching Messenger. Trashed/purged rows are
+        // left untouched — those are deliberate states a message shouldn't undo.
+        $conversation->users()
+            ->newPivotStatement()
+            ->where('conversation_id', $conversation->id)
+            ->where('user_id', '!=', $senderId)
+            ->whereNotNull('archived_at')
+            ->whereNull('removed_at')
+            ->whereNull('purged_at')
+            ->update(['archived_at' => null]);
+
+        // Dispatch notification job (async, with 30-min cooldown per recipient)
+        $conversationId = (int) $conversation->id;
+        $messageId = (int) $message->id;
+
+        if ($afterCommit) {
+            DB::afterCommit(fn () => SendMessageNotification::dispatch($conversationId, $messageId, $senderId));
+        } else {
+            SendMessageNotification::dispatch($conversationId, $messageId, $senderId);
+        }
+
+        return $message;
+    }
+}

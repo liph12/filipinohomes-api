@@ -7,6 +7,8 @@ use App\Mcp\Support\McpLinks;
 use App\Mcp\Support\McpPage;
 use App\Mcp\Support\McpRole;
 use App\Mcp\Support\RecordLinks;
+use App\Mcp\Support\Refusal;
+use App\Services\Inquiry\InquiryExpiry;
 use App\Services\Inquiry\UnansweredInquiryService;
 use App\Services\Reports\Executive\ReportRange;
 use App\Support\LeftCompany;
@@ -38,6 +40,11 @@ use InvalidArgumentException;
  * timestamp, fires an event or queues anything; it is plain selects with the columns named (no model, so no hook can
  * write), and never a phone number, an email address, an address or a photo: a person's contact is a block that says
  * only what is on file. The tests watch every statement of a call.
+ *
+ * The 24-hour lock (InquiryExpiry) holds here as on the website: an inquiry the assigned agent let sit for 24 hours with no answer
+ * from our side is no longer theirs to answer. It is left out of needs_reply and unread, shown in all as expired with nothing
+ * of the client, and its thread is refused with the lock's own message. Only the assigned agent is locked (a team leader reading a
+ * member's inquiry, or an admin, is not), and a team leader's own inquiry is locked for them like any agent's.
  *
  * People who have left Filipino Homes (LeftCompany) are not in a team's inbox, a listing of theirs is not shown, and a
  * client who has since left is not named ("Former member").
@@ -218,6 +225,11 @@ final class AgentInbox
                 ->whereColumn('dv.conversation_id', 'c.id')->where('dv.user_id', $scope->viewer)
                 ->where(fn ($deleted) => $deleted->whereNotNull('dv.removed_at')->orWhereNotNull('dv.purged_at')));
 
+        // What the 24-hour lock took away from the caller is not waiting for them and has nothing unread (the website's inbox says the same).
+        if ($view !== 'all' && ($expired = $this->expiredQuery($scope)) !== null) {
+            $query->whereNotIn('c.id', $expired->select('c.id'));
+        }
+
         if ($filters['from'] !== null) {
             $query->where('c.created_at', '>=', $filters['from']);
         }
@@ -298,6 +310,24 @@ final class AgentInbox
         return $query->forPage($page, $perPage)->get()->all();
     }
 
+    /**
+     * The conversations among these that the 24-hour lock has taken away from the caller (only ones assigned to the caller
+     * themselves: a team leader's member, or an admin, is never locked).
+     *
+     * @param  list<int>  $conversationIds
+     * @return list<int>
+     */
+    private function expiredFor(InboxScope $scope, array $conversationIds): array
+    {
+        return app(InquiryExpiry::class)->expiredAmongId($scope->viewer, $conversationIds);
+    }
+
+    /** The conversations the lock has taken away from the caller, as a query on `conversations as c`; null when nothing can be (an admin). */
+    private function expiredQuery(InboxScope $scope): ?Builder
+    {
+        return app(InquiryExpiry::class)->expiredQueryForId($scope->viewer);
+    }
+
     // ── One row ─────────────────────────────────────────────────────────────
 
     /**
@@ -314,6 +344,7 @@ final class AgentInbox
         $heard = $this->activity($conversations);
         $unread = $this->unread($scope->viewer, $conversations);
         $needsReply = $view === 'needs_reply' ? array_flip($conversations) : $this->needReply($conversations);
+        $expired = array_flip($this->expiredFor($scope, $conversations));
         $pageLink = $scope->team ? McpLinks::teamInquiries() : McpLinks::agentInquiries();
 
         // Who has left Filipino Homes among the page's listing owners and clients: not shown, not named.
@@ -322,9 +353,10 @@ final class AgentInbox
         $leftOwners = $ownerIds === [] ? [] : array_flip(LeftCompany::agentIds()->whereIn('lc_a.id', $ownerIds)->pluck('id')->map(fn ($id): int => (int) $id)->all());
         $leftClients = $clientIds === [] ? [] : array_flip(LeftCompany::userIds()->whereIn('lu_a.user_id', $clientIds)->pluck('user_id')->map(fn ($id): int => (int) $id)->all());
 
-        return array_map(function (object $row) use ($scope, $heard, $unread, $needsReply, $pageLink, $leftOwners, $leftClients): array {
+        return array_map(function (object $row) use ($scope, $heard, $unread, $needsReply, $expired, $pageLink, $leftOwners, $leftClients): array {
             $id = (int) $row->conversation_id;
-            $waits = isset($needsReply[$id]);
+            $locked = isset($expired[$id]);
+            $waits = ! $locked && isset($needsReply[$id]);
             $since = $row->approved_at ?? $row->sent_at;
             $minutes = InquiryFacts::minutesSince($since);
             $said = $heard[$id] ?? null;
@@ -332,7 +364,7 @@ final class AgentInbox
             // The row's own link: the inquiry's thread, which the website opens in the person's own inbox.
             $thread = RecordLinks::thread($slug === '' ? null : $slug, (int) $row->chat_id);
 
-            return [
+            $entry = [
                 'chat_id' => (int) $row->chat_id,
                 'status' => (string) $row->status,
             ] + ($scope->team ? ['member' => $this->member($scope, (int) $row->agent_user_id)] : []) + [
@@ -382,6 +414,9 @@ final class AgentInbox
                     'inbox_page' => $pageLink,
                 ],
             ];
+
+            // Taken away by the 24-hour lock: the agent is told so and shown nothing of the client or what they wrote (as on the website).
+            return $locked ? ['expired' => true, 'client' => ['name' => null, 'role' => null], 'contact' => null, 'needs_reply' => false, 'waiting' => null, 'unread' => false, 'unread_messages' => 0, 'client_messages' => ['count' => 0, 'last_at' => null]] + $entry : $entry;
         }, $found);
     }
 
@@ -523,6 +558,11 @@ final class AgentInbox
             || DB::table('conversation_users')->where('conversation_id', $conversation->id)->where('user_id', $scope->viewer)
                 ->where(fn ($deleted) => $deleted->whereNotNull('removed_at')->orWhereNotNull('purged_at'))->exists()) {
             throw new InvalidArgumentException('No inquiry in your inbox has that chat_id.');
+        }
+
+        // Taken away by the 24-hour lock: told as the website tells it, and nothing of the thread is read.
+        if ($this->expiredFor($scope, [(int) $conversation->id]) !== []) {
+            throw new Refusal(InquiryExpiry::MESSAGE);
         }
 
         $thread = $this->reader->thread($chatId);

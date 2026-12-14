@@ -42,10 +42,11 @@ class ActionKindsTest extends TestCase
         }
 
         sort($built);
-        $opens = Capability::Actions->tools();
+        // The reply box's two tools are built on ActionTool too (they need the Changes switch), and have a switch of their own.
+        $opens = array_merge(Capability::Actions->tools(), Capability::Replies->tools());
         sort($opens);
 
-        $this->assertSame($built, $opens, 'a tool built on ActionTool or ActionsTool must be named by Capability::Actions->tools(), and the other way round');
+        $this->assertSame($built, $opens, 'a tool built on ActionTool or ActionsTool must be named by Capability::Actions->tools() or Capability::Replies->tools(), and the other way round');
         $this->assertSame([], array_diff($opens, FilipinoHomesServer::toolNames()), 'the switch names a tool the server does not have');
     }
 

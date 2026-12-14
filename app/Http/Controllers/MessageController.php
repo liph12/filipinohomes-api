@@ -3,14 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Http\Resources\MessageResource;
-use App\Jobs\SendMessageNotification;
 use App\Models\BlockedUser;
 use App\Models\Conversation;
 use App\Models\Message;
+use App\Services\Chat\MessagePoster;
 use App\Services\Inquiry\InquiryAiReplyService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Carbon\Carbon;
 
 class MessageController extends Controller
 {
@@ -115,45 +114,15 @@ class MessageController extends Controller
             }
         }
 
-        $message = Message::create([
-            'conversation_id' => $validated['conversation_id'],
-            'user_id'         => Auth::id(),
-            'body'            => $body,
-            'type'            => $type,
-            'attachments'     => !empty($attachments) ? $attachments : null,
-            'reply_to_id'     => $validated['reply_to_id'] ?? null,
-        ]);
-
-        // Touch the parent chat so it sorts to the top of the list
-        $conversation->chat->touch();
-
-        // Update sender's last_read_at so online presence reflects activity.
-        // syncWithoutDetaching (not updateExistingPivot) so a moderating
-        // admin/TL who sends into a thread they don't yet belong to gets
-        // attached as a participant — that's what lets them receive push
-        // notifications on the client's subsequent replies.
-        $conversation->users()->syncWithoutDetaching([
-            Auth::id() => ['last_read_at' => Carbon::now()],
-        ]);
-
-        // A new message resurfaces an archived thread: clear archived_at for
-        // every recipient (participants other than the sender) so the chat
-        // returns to their Inbox, matching Messenger. Trashed/purged rows are
-        // left untouched — those are deliberate states a message shouldn't undo.
-        $conversation->users()
-            ->newPivotStatement()
-            ->where('conversation_id', $conversation->id)
-            ->where('user_id', '!=', Auth::id())
-            ->whereNotNull('archived_at')
-            ->whereNull('removed_at')
-            ->whereNull('purged_at')
-            ->update(['archived_at' => null]);
-
-        // Dispatch notification job (async, with 30-min cooldown per recipient)
-        SendMessageNotification::dispatch(
-            $conversation->id,
-            $message->id,
-            Auth::id()
+        // The message and what goes with it (the chat's order, the read mark, archived threads coming back, the
+        // notification) is the same for everyone who sends: the reply an agent sends from Claude goes through it too.
+        $message = app(MessagePoster::class)->post(
+            $conversation,
+            Auth::user(),
+            $body,
+            $type,
+            $attachments,
+            $validated['reply_to_id'] ?? null,
         );
 
         // Inquiry Filipinohomes Assistant: thank the client once if they answered its

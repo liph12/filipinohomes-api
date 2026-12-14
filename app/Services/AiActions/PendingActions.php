@@ -277,6 +277,19 @@ final class PendingActions
             return $this->outcome(self::CHANGED, $action, preview: $kind->preview($action, $person), version: $now);
         }
 
+        return $this->claimAndRun($action, fn (): array => $kind->execute($action, $person));
+    }
+
+    /**
+     * Claims the action (a double press runs it once), runs `$execute` as the person inside one transaction together with marking
+     * the action done, and answers with the outcome. Shared by the confirm page's button (confirm()) and the box in the chat
+     * (finishInChat()), so the two cannot differ in how exactly-once, undo and failure work.
+     *
+     * @param  Closure(): array<string, mixed>  $execute  what the kind does; throws ActionRefused / InvalidArgumentException / ValidationException for a refusal
+     * @return array{state: string, action: McpPendingAction|null, preview: Preview|null, version: string|null, result: array<string, mixed>|null, message: string|null}
+     */
+    private function claimAndRun(McpPendingAction $action, Closure $execute): array
+    {
         $token = bin2hex(random_bytes(16));
         $claimed = McpPendingAction::query()->whereKey($action->id)->waiting()->update(['status' => McpPendingAction::EXECUTING, 'claimed_at' => now(), 'claim_token' => $token]);
 
@@ -287,8 +300,8 @@ final class PendingActions
         $action = $action->fresh() ?? $action;
 
         try {
-            $result = DB::transaction(function () use ($kind, $action, $person, $token): array {
-                $result = AiAction::run($action, fn (): array => $kind->execute($action, $person));
+            $result = DB::transaction(function () use ($execute, $action, $token): array {
+                $result = AiAction::run($action, $execute);
 
                 $done = McpPendingAction::query()->whereKey($action->id)->where('status', McpPendingAction::EXECUTING)->where('claim_token', $token)
                     ->update(['status' => McpPendingAction::DONE, 'result' => json_encode($result), 'executed_at' => now(), 'decided_at' => now(), 'claimed_at' => null, 'claim_token' => null]);
@@ -319,6 +332,54 @@ final class PendingActions
         }
 
         return $this->outcome(self::DONE, $action->fresh() ?? $action, result: $result);
+    }
+
+    /**
+     * Finishes a kind from the box in the chat (a reply the agent sends): the person pressed Send there. `$seen` is the version of
+     * what the box showed (FinishedInChat::chatVersion): a record that moved since (the client wrote again) is not acted on,
+     * it is answered as "changed" with the version it has now, so the box shows it and the person presses again. The person,
+     * their role and the switches are checked as they are now, and one press does it once (claimAndRun).
+     *
+     * @param  array<string, mixed>  $with  what the box sent besides the version
+     * @return array{state: string, action: McpPendingAction|null, preview: Preview|null, version: string|null, result: array<string, mixed>|null, message: string|null}
+     */
+    public function finishInChat(User $person, string $publicId, string $seen, array $with = []): array
+    {
+        $action = $this->find($person, $publicId);
+
+        if ($action === null) {
+            return $this->outcome(self::NOT_FOUND);
+        }
+
+        if ($action->status === McpPendingAction::EXECUTING) {
+            return $this->outcome(self::BUSY, $action);
+        }
+
+        if (! $action->isWaiting()) {
+            return $this->outcome(self::OVER, $action);
+        }
+
+        $kind = ActionKinds::for($action->kind);
+
+        if (! $kind instanceof FinishedInChat) {
+            return $this->outcome(self::NOT_CONFIRMABLE, $action);
+        }
+
+        if (! $this->mayStillSee($action, $person) || ! $kind->mayFinishInChat($action, $person)) {
+            return $this->outcome(self::NOT_ALLOWED, $action, message: 'This reply cannot be sent from here now: it may be switched off, or the inquiry is no longer open or no longer yours.');
+        }
+
+        $now = $kind->chatVersion($action, $person);
+
+        if ($now === null) {
+            return $this->outcome(self::NOT_ALLOWED, $action, message: 'This reply cannot be sent from here now: the inquiry is no longer open or no longer yours.');
+        }
+
+        if (! hash_equals($seen, $now)) {
+            return $this->outcome(self::CHANGED, $action, version: $now);
+        }
+
+        return $this->claimAndRun($action, fn (): array => $kind->finishInChat($action, $person, $with));
     }
 
     /** The person declines it. False when it is not waiting any more. */

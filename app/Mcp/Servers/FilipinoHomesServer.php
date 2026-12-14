@@ -22,6 +22,8 @@ use App\Mcp\Tools\Actions\FhReactivationPrepare;
 use App\Mcp\Tools\Actions\MyActions;
 use App\Mcp\Tools\Actions\MyEventPrepare;
 use App\Mcp\Tools\Actions\MyListingChangePrepare;
+use App\Mcp\Tools\Actions\InquiryReplyFromApp;
+use App\Mcp\Tools\Actions\MyReplyPrepare;
 use App\Mcp\Tools\Actions\MySaveReplyDraft;
 use App\Mcp\Tools\Admin\FhActivity;
 use App\Mcp\Tools\Admin\FhAgents;
@@ -78,6 +80,7 @@ use App\Mcp\Tools\TeamLeader\TeamMetricsCatalog;
 use App\Mcp\Tools\TeamLeader\TeamRoster;
 use App\Mcp\Tools\TeamLeader\TeamToday;
 use App\Mcp\Apps\EventCoverApp;
+use App\Mcp\Apps\InquiryReplyApp;
 use App\Mcp\Apps\ListingsApp;
 use App\Mcp\Apps\LoanApp;
 use App\Mcp\Apps\MagazinesApp;
@@ -256,6 +259,8 @@ class FilipinoHomesServer extends Server
         FhInquiryModerationPrepare::class,
         FhReactivationPrepare::class,
         MySaveReplyDraft::class,
+        MyReplyPrepare::class,
+        InquiryReplyFromApp::class,
         MyListingChangePrepare::class,
     ];
 
@@ -279,9 +284,10 @@ class FilipinoHomesServer extends Server
         FixMyListings::class,
     ];
 
-    /** The boxes Claude shows in the chat (MCP Apps; they turn on the server's UI extension): "Add cover photo", and the magazines' covers. */
+    /** The boxes Claude shows in the chat (MCP Apps; they turn on the server's UI extension): "Add cover photo", "Reply to an inquiry", and the magazines' covers. */
     protected array $resources = [
         EventCoverApp::class,
+        InquiryReplyApp::class,
         MagazinesApp::class,
         ZonalApp::class,
         ListingsApp::class,

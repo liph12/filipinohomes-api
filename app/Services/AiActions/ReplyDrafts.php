@@ -3,11 +3,17 @@
 namespace App\Services\AiActions;
 
 use App\Mcp\Support\McpActor;
+use App\Mcp\Support\McpOutput;
 use App\Mcp\Support\Refusal;
+use App\Models\BlockedUser;
+use App\Models\Conversation;
 use App\Models\McpPendingAction;
 use App\Models\User;
 use App\Services\AiActions\Kinds\InquiryReplyAction;
+use App\Services\Chat\MessagePoster;
+use App\Services\Inquiry\InquiryExpiry;
 use App\Services\ListingDrafts\DraftSanitizer;
+use App\Services\McpInquiries\InboxReader;
 use App\Services\McpInquiries\InboxScope;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -31,6 +37,9 @@ final class ReplyDrafts
 {
     public const MAX_CHARS = 1000;
 
+    /** How many of the thread's last messages the box in the chat shows next to the reply. */
+    public const BOX_MESSAGES = 3;
+
     /** What is said for every inquiry that is not the person's to reply to: it is not there, or it is not theirs. */
     public const NOT_THERE = 'There is no inquiry with that id.';
 
@@ -47,10 +56,7 @@ final class ReplyDrafts
     public function ready(User $person, int $chatId, string $text): array
     {
         $inquiry = $this->inquiryOf($person, $chatId) ?? throw new Refusal(self::NOT_THERE);
-
-        if ($inquiry->status !== 'accepted') {
-            throw new Refusal('That inquiry is closed, so a reply cannot be sent in it.');
-        }
+        $this->mustBeOpen($inquiry);
 
         return ['chat_id' => $chatId, 'text' => $this->clean($text), 'listing' => $inquiry->listing];
     }
@@ -59,7 +65,7 @@ final class ReplyDrafts
      * Saves the draft: the rules above, then the day's limit counted again under a lock on the person's row (so that several
      * saves at once cannot all slip under it), and the draft kept by PendingActions.
      *
-     * @return array{action: McpPendingAction, listing: string|null, characters: int}
+     * @return array{action: McpPendingAction, listing: string|null, characters: int, text: string}
      *
      * @throws Refusal when it cannot be saved
      */
@@ -74,7 +80,7 @@ final class ReplyDrafts
             return app(PendingActions::class)->propose($actor->user, $actor->role, InquiryReplyAction::key(), ['chat_id' => $reply['chat_id'], 'text' => $reply['text']], 'chat', $reply['chat_id'], $actor->key, $actor->connection);
         });
 
-        return ['action' => $action, 'listing' => $reply['listing'], 'characters' => mb_strlen($reply['text'])];
+        return ['action' => $action, 'listing' => $reply['listing'], 'characters' => mb_strlen($reply['text']), 'text' => $reply['text']];
     }
 
     /**
@@ -84,7 +90,7 @@ final class ReplyDrafts
      * A plain select with its columns named: it takes no message, no contact detail and writes nothing, so asking
      * does not mark a thread read.
      *
-     * @return object{status: string, listing: string|null}|null
+     * @return object{status: string, listing: string|null, conversation_id: int, agent_user_id: int, expired: bool}|null
      */
     public function inquiryOf(User $person, int $chatId): ?object
     {
@@ -108,7 +114,99 @@ final class ReplyDrafts
             return null;
         }
 
-        return (object) ['status' => (string) $found->status, 'listing' => $this->shorten($found->listing_name === null ? null : (string) $found->listing_name)];
+        return (object) [
+            'status' => (string) $found->status,
+            'listing' => $this->shorten($found->listing_name === null ? null : (string) $found->listing_name),
+            'conversation_id' => (int) $found->id,
+            'agent_user_id' => (int) $found->agent_user_id,
+            // The 24-hour lock (InquiryExpiry): an inquiry the assigned agent let sit is no longer theirs to answer, here as on the website.
+            'expired' => in_array((int) $found->id, app(InquiryExpiry::class)->expiredAmong($person, [(int) $found->id]), true),
+        ];
+    }
+
+    /**
+     * What the box in the chat shows for a reply: the last messages of the thread (who wrote, when, the words, as plain text: the box
+     * draws them with textContent, never as markup), the client's first name, and the version a press of Send has to carry. Reading
+     * marks nothing read and writes nothing. `fits` is false when the words hold something a phone number or an email address would
+     * look like: an answer to the AI is scrubbed of those, so such a reply could not be shown as it will be sent, and it is opened on
+     * the website instead.
+     *
+     * @return array{listing: string|null, client: string|null, messages: list<array{from: string, at: string|null, text: string|null}>, version: string, fits: bool}
+     *
+     * @throws Refusal when the inquiry is not the person's, or is not open
+     */
+    public function box(User $person, int $chatId, string $words): array
+    {
+        $inquiry = $this->inquiryOf($person, $chatId) ?? throw new Refusal(self::NOT_THERE);
+        $thread = app(InboxReader::class)->thread($chatId);
+
+        $messages = array_map(fn (array $message): array => [
+            'from' => (string) $message['from'],
+            'at' => $message['at'] === null ? null : (string) $message['at'],
+            'text' => is_array($message['text']) ? (string) ($message['text']['text'] ?? '') : null,
+        ], array_slice($thread['messages'], -self::BOX_MESSAGES));
+
+        $client = $thread['client']['name'];
+        $client = is_array($client) ? (string) ($client['text'] ?? '') : (string) $client;
+
+        return [
+            'listing' => $inquiry->listing,
+            'client' => $client === '' ? null : (string) (preg_split('/\s+/u', trim($client))[0] ?? null),
+            'messages' => $messages,
+            'version' => $this->threadVersion($inquiry->conversation_id),
+            'fits' => McpOutput::clean($words) === $words,
+        ];
+    }
+
+    /**
+     * Changes when the thread does (a message written, edited or unsent, or the inquiry closed): what a press of Send is held to,
+     * so that a reply is only ever sent into the thread as the agent saw it.
+     */
+    public function threadVersion(int $conversationId): string
+    {
+        $newest = DB::table('messages')->where('conversation_id', $conversationId)->whereIn('status', ['active', 'updated'])
+            ->selectRaw('COUNT(*) as total, MAX(id) as last_id, MAX(updated_at) as last_change')->first();
+        $status = (string) DB::table('conversations')->where('id', $conversationId)->value('status');
+
+        return hash('sha256', 'reply|'.$conversationId.'|'.$status.'|'.(int) ($newest->total ?? 0).'|'.(int) ($newest->last_id ?? 0).'|'.(string) ($newest->last_change ?? ''));
+    }
+
+    /**
+     * Sends the reply into the inquiry as the agent, through the same code as the website's Send (MessagePoster), and says what was
+     * sent. The words are the ones the box showed, checked again like any reply (plain text, 1 to 1,000 characters, links only to
+     * the site). It does what the website's Send does and nothing the website's Send does not: it is inside the transaction
+     * PendingActions holds, so a message that is undone notifies nobody.
+     *
+     * @return array{message_id: int, text: string}
+     *
+     * @throws Refusal when the inquiry is not the person's or is not open, the words are not allowed, or the agent is blocked here
+     */
+    public function sendReply(User $person, int $chatId, string $words): array
+    {
+        $inquiry = $this->inquiryOf($person, $chatId) ?? throw new Refusal(self::NOT_THERE);
+        $this->mustBeOpen($inquiry);
+        $clean = $this->clean($words);
+
+        if (BlockedUser::isBlocking((int) $person->id, $inquiry->agent_user_id)) {
+            throw new Refusal('You have been blocked from this conversation.');
+        }
+
+        $conversation = Conversation::query()->with('chat')->findOrFail($inquiry->conversation_id);
+        $message = app(MessagePoster::class)->post($conversation, $person, $clean, 'text', [], null, afterCommit: true);
+
+        return ['message_id' => (int) $message->id, 'text' => $clean];
+    }
+
+    /** @throws Refusal when no reply can be sent in the inquiry: the 24-hour lock took it away, or it is closed */
+    private function mustBeOpen(object $inquiry): void
+    {
+        if ($inquiry->expired) {
+            throw new Refusal(InquiryExpiry::MESSAGE);
+        }
+
+        if ($inquiry->status !== 'accepted') {
+            throw new Refusal('That inquiry is closed, so a reply cannot be sent in it.');
+        }
     }
 
     /** The name of the listing a chat is about, short enough for a list; null when it has none. Never the client. */
@@ -134,8 +232,12 @@ final class ReplyDrafts
         }
     }
 
-    /** @throws Refusal */
-    private function clean(string $text): string
+    /**
+     * The words as they will be kept or sent, once the rules have passed them.
+     *
+     * @throws Refusal
+     */
+    public function clean(string $text): string
     {
         try {
             // Plain text with its line breaks; markup, control and invisible characters are taken out (as for a listing's text).

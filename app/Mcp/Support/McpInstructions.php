@@ -94,12 +94,21 @@ final class McpInstructions
         TEXT;
 
     /** The same for an agent or a team leader, told only to one who is offered the tools (the Leads and inquiries switch too: the ids come from my_inbox and my_listings). */
-    private const CHANGES_OWN_RECORDS = <<<'TEXT'
-        Changes: my_save_reply_draft saves a reply you wrote for one of the agent's own inquiries (the chat_id from my_inbox) as a draft: you cannot send it. The agent opens the link, reads and edits the reply in the inquiry's message box, and presses Send on the website. my_listing_change_prepare prepares ONE change to one of the agent's own listings (the listing_id from my_listings): a status (sold, rented, leased or active again, with the day it happened, YYYY-MM-DD, and an optional remark), public or private, or a new price. Never two kinds at once, and nothing changes until the agent opens the link and presses the button on the website, so say what it will do, never that it is done.
+    private const CHANGES_OWN_REPLY_DRAFT = <<<'TEXT'
+        Changes: my_save_reply_draft saves a reply you wrote for one of the agent's own inquiries (the chat_id from my_inbox) as a draft: you cannot send it. The agent opens the link, reads and edits the reply in the inquiry's message box, and presses Send on the website.
+        TEXT;
+
+    /** Offered while the "Replies sent from the chat" switch lets the person in: the same reply, sent from a box in the chat. */
+    private const CHANGES_OWN_REPLY_BOX = <<<'TEXT'
+        Changes: my_reply_prepare prepares a reply you wrote for one of the agent's own inquiries (the chat_id from my_inbox) and shows it in a box in the chat, with the client's last messages: the agent reads it, edits it if they want and presses Send in the box. You cannot send it: only their press sends. Say the reply is ready for them to check and send, never that it was sent, and do not repeat the reply or the messages: the box shows them. When they come back and say they sent it, or ask what happened, call my_actions: a reply is done once it was sent. Do one inquiry at a time and wait for them to send or drop it before the next. If the box does not appear for them, give them the link from the answer. Write only what the thread and the listing's facts support, and nothing the agent did not say (no price, viewing time or promise of theirs).
+        TEXT;
+
+    private const CHANGES_OWN_LISTING = <<<'TEXT'
+        my_listing_change_prepare prepares ONE change to one of the agent's own listings (the listing_id from my_listings): a status (sold, rented, leased or active again, with the day it happened, YYYY-MM-DD, and an optional remark), public or private, or a new price. Never two kinds at once, and nothing changes until the agent opens the link and presses the button on the website, so say what it will do, never that it is done.
         TEXT;
 
     private const CHANGES_OWN_RULES = <<<'TEXT'
-        Nothing you prepare changes anything or reaches a client by itself: give the person the link, say what it will do, and never say a reply was sent or a change was made. When they come back and say it is done, or ask what happened, call my_actions and say only what it says: a change is made only when its status is done, and a reply draft is done once the agent has sent it. Never ask for a confirmation in the chat: the button is on the website.
+        Nothing you prepare changes anything or reaches a client by itself: give the person the link, say what it will do, and never say a reply was sent or a change was made. When they come back and say it is done, or ask what happened, call my_actions and say only what it says: a change is made only when its status is done, and a reply draft is done once the agent has sent it. Never ask for a confirmation in the chat (no "reply yes to send"): the button is on the website, or, for a reply, in the box.
         TEXT;
 
     /** Company events, while the "Changes" switch lets this person in: an admin's tool is for any event. */
@@ -130,7 +139,14 @@ final class McpInstructions
             return self::CHANGES_ADMIN_STATUS.($records ? ' '.self::CHANGES_ADMIN_RECORDS : '').' '.self::CHANGES_ADMIN_RULES;
         }
 
-        return $records ? self::CHANGES_OWN_RECORDS.' '.self::CHANGES_OWN_RULES : 'Changes: '.self::CHANGES_OWN_RULES;
+        if (! $records) {
+            return 'Changes: '.self::CHANGES_OWN_RULES;
+        }
+
+        // The reply goes one of two ways (the box in the chat, or a link to the website), never both: the link tool is hidden while the box is on.
+        $reply = CapabilitySwitch::allows(Capability::Replies, $role) ? self::CHANGES_OWN_REPLY_BOX : self::CHANGES_OWN_REPLY_DRAFT;
+
+        return $reply.' '.self::CHANGES_OWN_LISTING.' '.self::CHANGES_OWN_RULES;
     }
 
     /** The prepared-listing paragraph: starting from a lead is told only where leads are readable (the Leads and inquiries switch). */

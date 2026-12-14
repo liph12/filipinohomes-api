@@ -91,6 +91,7 @@ final class AgentKnowledge
         'my_events' => ['agent', 'the events you created'],
         'my_event_prepare' => ['agent', 'save a new event (not public yet), or prepare a change to one of yours that you confirm on the website'],
         'my_save_reply_draft' => ['agent', 'a reply to one of your inquiries, saved as a draft you read, edit and send on the website'],
+        'my_reply_prepare' => ['agent', 'a reply to one of your inquiries, shown in a box in the chat with the client\'s last messages: you read it, edit it and press Send there'],
         'my_listing_change_prepare' => ['agent', 'prepare marking one of your listings sold, rented or leased, making it public or private, or changing its price, which you confirm on the website'],
         'my_actions' => ['agent', 'what became of the changes and reply drafts prepared for you: waiting, made, cancelled or run out'],
         'save_listing_draft' => ['agent', 'prepare a listing from a flyer, a description or one of your seller leads, to finish on the website'],
@@ -414,6 +415,7 @@ final class AgentKnowledge
                 $leader ? 'As a team leader you also approve your members\' pending inquiries, in Team Inquiries (see team).' : null,
                 self::line('my_inbox', 'my_inbox lists what needs a reply and what is unread, and opens one thread without marking it read.'),
                 self::line('my_save_reply_draft', 'my_save_reply_draft saves a reply Claude wrote for one of your inquiries as a draft. It is not sent: you open the link, the reply is in the message box of that inquiry, and you read it, edit it and press Send on the website.'),
+                self::line('my_reply_prepare', 'my_reply_prepare writes a reply to one of your inquiries and shows it in a box in the chat, with the client\'s last messages. You read it, edit it if you want and press Send in the box. Nothing is sent before that, and Claude cannot send it for you.'),
             ],
             'pages' => [
                 ['My Inquiries', '/agent/listing-inquiries', 'clients\' inquiries on your listings', ['tab' => 'inquiries', 'scope' => 'mine']],
@@ -638,7 +640,7 @@ final class AgentKnowledge
             'how' => [
                 $open === [] ? 'No tool is open to you right now.' : 'Open to you right now: '.implode('; ', $open).'.',
                 $not === [] ? null : 'Not open to you right now: '.implode('; ', $not).'.',
-                'They only read, except the prepared listing (it saves a listing only you can see), my_event_prepare, which saves a new event (not public yet) and prepares a change to one of your events for you to confirm on the website, and my_save_reply_draft, which keeps a reply for you to read, edit and send yourself. my_actions reads what became of them. None shows a phone number or an email address: a record has a link to its page on the website.',
+                'They only read, except the prepared listing (it saves a listing only you can see), my_event_prepare, which saves a new event (not public yet) and prepares a change to one of your events for you to confirm on the website, and my_save_reply_draft or my_reply_prepare, which keep a reply for you to read, edit and send yourself (on the website, or in a box in the chat). my_actions reads what became of them. None shows a phone number or an email address: a record has a link to its page on the website.',
             ],
             'pages' => [
                 ['AI page', '/agent/ai-connections', 'connect Claude, and your prepared listings'],

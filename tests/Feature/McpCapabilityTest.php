@@ -63,7 +63,9 @@ class McpCapabilityTest extends TestCase
 
     public function test_a_capability_is_listed_for_the_admin_only_once_a_tool_is_built_on_it(): void
     {
-        $this->assertSame([Capability::More, Capability::Records, Capability::Actions], Capability::shippedOnes());
+        $this->assertSame([Capability::More, Capability::Records, Capability::Actions, Capability::Replies], Capability::shippedOnes());
+        $this->assertSame(['my_reply_prepare', 'inquiry_reply_from_app'], Capability::Replies->tools());
+        $this->assertSame('fhmcp.cap.replies', Capability::Replies->key());
         $this->assertSame(['fh_agent_status_prepare', 'fh_inquiry_moderation_prepare', 'fh_reactivation_prepare', 'fh_event_prepare', 'fh_actions', 'my_event_prepare', 'event_cover_upload_link', 'event_cover_photo', 'event_cover_from_app', 'my_save_reply_draft', 'my_listing_change_prepare', 'my_actions'], Capability::Actions->tools());
         $this->assertSame(['fh_site_guide', 'fh_find', 'fh_today', 'fh_system_status'], Capability::More->tools());
         $this->assertSame('fhmcp.cap.more', Capability::More->key());
@@ -125,6 +127,7 @@ class McpCapabilityTest extends TestCase
         CapabilitySwitch::set(Capability::More, CapabilitySwitch::ON);
         CapabilitySwitch::set(Capability::Records, CapabilitySwitch::ON);
         CapabilitySwitch::set(Capability::Actions, CapabilitySwitch::ON);
+        CapabilitySwitch::set(Capability::Replies, CapabilitySwitch::ON);
 
         // A key, and a person who signed in through Claude: offered all of it.
         foreach ([null, OAuthClients::HOSTED, OAuthClients::LOOPBACK] as $client) {
@@ -141,6 +144,7 @@ class McpCapabilityTest extends TestCase
         $this->assertTrue(CapabilitySwitch::allows(Capability::More, McpRole::Admin));
         $this->assertFalse(CapabilitySwitch::allows(Capability::Records, McpRole::Admin));
         $this->assertFalse(CapabilitySwitch::allows(Capability::Actions, McpRole::Admin));
+        $this->assertFalse(CapabilitySwitch::allows(Capability::Replies, McpRole::Admin));
         $this->assertSame('on', CapabilitySwitch::mode(Capability::Records), 'the switch itself is untouched');
 
         request()->attributes->remove('mcp.connection');

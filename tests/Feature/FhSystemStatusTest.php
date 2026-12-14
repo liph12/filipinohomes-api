@@ -410,7 +410,7 @@ class FhSystemStatusTest extends TestCase
         $this->assertSame('admins', $ai['sign_in']);
         $this->assertSame('off', $ai['chatgpt_sign_in']);
         $this->assertSame('off', $ai['prepared_listings']);
-        $this->assertSame(['More answers' => 'admins', 'Leads and inquiries' => 'admins', 'Changes' => 'off'], $ai['what_the_ai_can_do']);
+        $this->assertSame(['More answers' => 'admins', 'Leads and inquiries' => 'admins', 'Changes' => 'off', 'Replies sent from the chat' => 'off'], $ai['what_the_ai_can_do']);
         $this->assertSame(['denied' => 1, 'ok' => 2], $ai['calls_last_24h']);
         $this->assertSame([], $ai['connections']);
     }

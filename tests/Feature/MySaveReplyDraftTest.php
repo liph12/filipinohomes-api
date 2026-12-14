@@ -12,6 +12,7 @@ use App\Services\AiActions\ActionKinds;
 use App\Services\AiActions\Kinds\InquiryReplyAction;
 use App\Services\AiActions\PendingActions;
 use App\Services\AiActions\ReplyDrafts;
+use App\Services\Inquiry\InquiryExpiry;
 use App\Services\McpCapabilities\CapabilitySwitch;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
@@ -154,7 +155,7 @@ class MySaveReplyDraftTest extends TestCase
 
     private function inquiry(int $listing, int $client, string $status, ?int $agentUser, array $messages = [], array $conversation = []): int
     {
-        return $this->makeInquiry($listing, $client, '2026-11-09 09:00', ['status' => $status, 'agent_user_id' => $agentUser, 'reviewed_at' => $this->utc('2026-11-09 09:10')] + $conversation, $messages);
+        return $this->makeInquiry($listing, $client, '2026-11-09 09:00', ['status' => $status, 'agent_user_id' => $agentUser, 'reviewed_at' => $this->utc('2026-11-10 10:00')] + $conversation, $messages);
     }
 
     private function conversationOf(int $chat): int
@@ -558,10 +559,17 @@ class MySaveReplyDraftTest extends TestCase
             foreach ($this->chats() as $chat) {
                 $inbox = $this->tool('my_inbox', ['chat_id' => $chat], $key);
                 $draft = $this->save($key, $chat, 'Hello');
-                $listed = ! $inbox['is_error'];
+                // One the 24-hour lock took away is theirs and still answered, in the lock's own words, by both.
+                $locked = $inbox['is_error'] && $inbox['text'] === InquiryExpiry::MESSAGE;
+                $listed = ! $inbox['is_error'] || $locked;
 
                 // A chat in the person's inbox gets a draft or, if it is closed, a plain reason; anything else the one answer.
                 $this->assertSame($listed, ! ($draft['is_error'] && $draft['text'] === self::REFUSED), "chat {$chat}: my_inbox and the draft disagree about whether it is theirs");
+
+                if ($locked) {
+                    $this->assertSame(InquiryExpiry::MESSAGE, $draft['text'], "chat {$chat}: the lock is told alike");
+                }
+
                 $seen += $listed ? 1 : 0;
             }
         }
@@ -677,8 +685,9 @@ class MySaveReplyDraftTest extends TestCase
         $this->assertTrue($this->save($this->agentKey, $this->id['own_two'], 'Still too many')['is_error']);
         $this->saved($this->save($this->leaderKey, $this->id['leader_own'], 'A leader is not held to the agent\'s count'));
 
-        // A rolling day: the oldest fall out of the count.
+        // A rolling day: the oldest fall out of the count. (A day on, the inquiry is past the 24-hour lock unless it was approved again.)
         Carbon::setTestNow(now()->addHours(24)->addMinute());
+        DB::table('conversations')->where('chat_id', $this->id['own_two'])->update(['reviewed_at' => now()->toDateTimeString()]);
         $this->saved($this->save($this->agentKey, $this->id['own_two'], 'A day later'));
     }
 
@@ -850,6 +859,8 @@ class MySaveReplyDraftTest extends TestCase
         $this->assertNotEmpty($statements);
 
         foreach ($statements as $sql) {
+            // The 24-hour lock only asks whether our side has answered (`select 1`): no message is read, and none is named.
+            $sql = (string) preg_replace('/not exists \(select 1 from "messages" as "m"[^)]*\)/i', '', $sql);
             $this->assertDoesNotMatchRegularExpression('/\b(?:from|join|into|update)\s+["`]?messages\b/i', $sql);
             $this->assertDoesNotMatchRegularExpression('/(mobile_no|whats_app_no|\bemail\b|\bpassword\b|avatar)/i', $sql);
         }

@@ -79,6 +79,8 @@ class FhMyInboxTest extends TestCase
 
         // Held in UTC like the app's own clock.
         Carbon::setTestNow(Carbon::parse('2026-11-10 14:00', 'Asia/Manila')->utc());
+        // These fixtures reach back days; the 24-hour lock (InquiryExpiry) has its own tests (InquiryExpiryInboxTest), so here it is out of the way.
+        config(['inquiries.stale.reply_hours' => 24 * 365]);
         config(['fhmcp.consent_url' => self::SITE.'/connect/claude']);
         $this->createExecutiveReportTables();
 
