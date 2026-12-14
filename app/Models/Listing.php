@@ -276,6 +276,12 @@ class Listing extends Model implements Auditable
         static::updated(function (Listing $listing) {
             self::dispatchIndexNowFor($listing);
 
+            // A boost began, ended or changed its end date: the homepage's Featured section is refreshed at once
+            // and not when its five-minute cache runs out (see FeaturedRailCachePurger).
+            if ($listing->wasChanged(['is_featured', 'featured_until'])) {
+                app(\App\Services\Listing\FeaturedRailCachePurger::class)->purge();
+            }
+
             if (! $listing->wasChanged(self::AGENT_CARD_COLUMNS)) {
                 return;
             }

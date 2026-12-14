@@ -39,6 +39,11 @@ class ExpireFeaturedListings extends Command
             })
             ->update(['is_featured' => false, 'featured_until' => null]);
 
+        // These are written straight to the table (no model events), so the homepage is told here.
+        if ($count + $ats > 0) {
+            app(\App\Services\Listing\FeaturedRailCachePurger::class)->purgeNow();
+        }
+
         $this->info("Expired {$count} featured listing(s); un-featured {$ats} more whose Authority to Sell expired or was rejected.");
 
         return 0;

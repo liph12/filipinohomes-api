@@ -27,6 +27,8 @@ class AppServiceProvider extends ServiceProvider
         // request — a plain `app(AgentCachePurger::class)` resolution
         // would otherwise hand back a fresh, empty instance every time.
         $this->app->singleton(AgentCachePurger::class);
+        // The same for the homepage's Featured section: one call however many boosts a request changes.
+        $this->app->singleton(\App\Services\Listing\FeaturedRailCachePurger::class);
     }
 
     public function boot(): void

@@ -15,6 +15,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
@@ -281,6 +282,51 @@ class ListingFeaturingTest extends TestCase
         $this->ats($old);
         DB::table('listings')->where('id', $old)->update(['verification_status' => null]);
         $this->assertContains($old, $this->rail());
+    }
+
+    public function test_a_boost_and_its_removal_refresh_the_homepage_at_once(): void
+    {
+        config(['services.frontend.url' => 'https://site.test', 'services.frontend.revalidation_secret' => 'test-secret']);
+        Http::fake(['site.test/*' => Http::response(['revalidated' => true])]);
+        $refreshes = fn () => Http::recorded(fn ($request) => $request->url() === 'https://site.test/api/revalidate'
+            && $request->hasHeader('x-revalidation-token', 'test-secret')
+            && $request['tags'] === ['home-featured-listings'])->count();
+
+        $l1 = $this->id['L1'];
+        $this->ats($l1);
+        $this->as($this->id['admin']);
+
+        // Nothing is sent for a boost that is refused, or for a change that is not about the boost.
+        $this->boost($l1, 5)->assertStatus(422);
+        Listing::findOrFail($l1)->update(['price' => 4321000]);
+        $this->getJson('/api/all-listings?per_page=5')->assertOk();
+        $this->assertSame(0, $refreshes());
+
+        // A boost tells the site once, and so does ending it.
+        $this->boost($l1, 7)->assertOk();
+        $this->assertSame(1, $refreshes());
+        $this->deleteJson("/api/listings/{$l1}/boost")->assertOk();
+        $this->assertSame(2, $refreshes());
+
+        // The daily command that ends boosts tells it too, when it ended any; not when it found none.
+        Artisan::call('listings:expire-featured');
+        $this->assertSame(2, $refreshes());
+        DB::table('listings')->where('id', $l1)->update(['is_featured' => 1, 'featured_until' => now()->subDay()]);
+        Artisan::call('listings:expire-featured');
+        $this->assertSame(3, $refreshes());
+    }
+
+    public function test_a_boost_is_saved_when_the_site_cannot_be_reached(): void
+    {
+        config(['services.frontend.url' => 'https://site.test', 'services.frontend.revalidation_secret' => 'test-secret']);
+        Http::fake(['site.test/*' => Http::response('down', 503)]);
+
+        $l1 = $this->id['L1'];
+        $this->ats($l1);
+        $this->as($this->id['admin']);
+
+        $this->boost($l1, 7)->assertOk()->assertJsonPath('is_featured', true);
+        $this->assertTrue($this->featured($l1));
     }
 
     public function test_a_boost_ends_by_itself_on_its_date(): void
