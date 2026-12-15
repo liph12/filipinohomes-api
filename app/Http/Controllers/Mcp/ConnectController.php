@@ -103,7 +103,7 @@ class ConnectController extends Controller
         $shown = $request->validate(['account_id' => ['required', 'integer']])['account_id'];
 
         try {
-            return response()->json(['redirect_to' => $authorizations->approve($handle, $request->user(), Impersonation::isImpersonated($request->user()), (int) $shown)], 200, ['Cache-Control' => 'no-store']);
+            return response()->json(['redirect_to' => $authorizations->approve($handle, $request->user(), Impersonation::isImpersonated($request->user()), (int) $shown, $request->ip(), $request->userAgent())], 200, ['Cache-Control' => 'no-store']);
         } catch (OAuthError $e) {
             return $this->fail($e);
         }

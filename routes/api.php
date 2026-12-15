@@ -1324,6 +1324,10 @@ Route::middleware('strip.tags')->group(function () {
                 Route::put('/admin/mcp-oauth/providers/{provider}', [\App\Http\Controllers\Admin\McpConnectionController::class, 'updateProvider'])->middleware('throttle:20,1,mcp-oauth-switch');
                 Route::post('/admin/mcp-oauth/notify-address-change', [\App\Http\Controllers\Admin\McpConnectionController::class, 'notifyAddressChange'])->middleware('throttle:3,1,mcp-address-notify');
                 Route::get('/admin/mcp-connections', [\App\Http\Controllers\Admin\McpConnectionController::class, 'index']);
+                // Grouped by person (the Connections table), one person in full (View details), and ending all of one person's.
+                Route::get('/admin/mcp-connections/people', [\App\Http\Controllers\Admin\McpConnectionController::class, 'people']);
+                Route::get('/admin/mcp-connections/people/{userId}', [\App\Http\Controllers\Admin\McpConnectionController::class, 'person'])->whereNumber('userId');
+                Route::post('/admin/mcp-connections/people/{userId}/disconnect', [\App\Http\Controllers\Admin\McpConnectionController::class, 'disconnectPerson'])->whereNumber('userId')->middleware('throttle:20,1,mcp-disconnect-person');
                 Route::delete('/admin/mcp-connections/{id}', [\App\Http\Controllers\Admin\McpConnectionController::class, 'destroy'])->whereNumber('id');
                 Route::post('/admin/mcp-connections/disconnect-all', [\App\Http\Controllers\Admin\McpConnectionController::class, 'disconnectAll'])->middleware('throttle:3,1,mcp-disconnect-all');
 

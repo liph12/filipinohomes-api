@@ -16,7 +16,10 @@ use App\Services\McpOAuth\OAuthSwitch;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
 /**
@@ -99,6 +102,190 @@ class McpConnectionController extends Controller
             'data' => $page->getCollection()->map(fn (McpConnection $connection): array => $this->present($connection, (int) ($calls[$connection->id] ?? 0)))->values(),
             'meta' => ['total' => $page->total(), 'page' => $page->currentPage(), 'per_page' => $page->perPage(), 'last_page' => $page->lastPage()],
         ]);
+    }
+
+    /**
+     * GET /admin/mcp-connections/people: one row for each person who has ever connected an AI, with what their connections
+     * add up to. Every person at once (a few hundred at most): the page sorts, filters, counts and pages them itself.
+     * Calls are kept 90 days (mcp:prune-oauth), so "all" is the last 90 days.
+     */
+    public function people(): JsonResponse
+    {
+        $now = now();
+        $week = $now->copy()->subDays(7);
+        $month = $now->copy()->subDays(30);
+        $active = 'case when revoked_at is null and expires_at > ? then 1 else 0 end';
+
+        $groups = DB::table('mcp_connections')
+            ->select('user_id')
+            ->selectRaw('count(*) as total')
+            ->selectRaw("sum($active) as active", [$now])
+            ->selectRaw('min(created_at) as first_connected_at, max(created_at) as last_connected_at, max(last_used_at) as last_used_at, max(id) as latest_id')
+            ->groupBy('user_id')
+            ->limit(5000)
+            ->get();
+
+        $userIds = $groups->pluck('user_id')->all();
+
+        $users = User::query()->whereIn('id', $userIds)->get(['id', 'name', 'email'])->keyBy('id');
+        $roles = DB::table('mcp_connections')->whereIn('id', $groups->pluck('latest_id')->all())->pluck('role', 'user_id');
+
+        $apps = DB::table('mcp_connections')
+            ->select('user_id', 'client_id')
+            ->selectRaw('count(*) as total')
+            ->selectRaw("sum($active) as active", [$now])
+            ->groupBy('user_id', 'client_id')
+            ->get()
+            ->groupBy('user_id');
+
+        $calls = DB::table('mcp_calls as k')
+            ->join('mcp_connections as c', 'c.id', '=', 'k.mcp_connection_id')
+            ->select('c.user_id')
+            ->selectRaw('sum(case when k.created_at >= ? then 1 else 0 end) as d7', [$week])
+            ->selectRaw('sum(case when k.created_at >= ? then 1 else 0 end) as d30', [$month])
+            ->selectRaw('count(*) as total')
+            ->groupBy('c.user_id')
+            ->get()
+            ->keyBy('user_id');
+
+        $rows = $groups->map(function ($g) use ($users, $roles, $apps, $calls): array {
+            $user = $users->get($g->user_id);
+            $call = $calls->get($g->user_id);
+
+            return [
+                'user_id' => (int) $g->user_id,
+                'name' => $user?->name,
+                'email' => $user?->email,
+                'role' => $roles->get($g->user_id),
+                'connections' => (int) $g->total,
+                'active' => (int) $g->active,
+                'apps' => collect($apps->get($g->user_id, []))->map(fn ($a): array => [
+                    'client' => OAuthClients::name($a->client_id),
+                    'provider' => OAuthClients::providerOf($a->client_id),
+                    'connections' => (int) $a->total,
+                    'active' => (int) $a->active,
+                ])->sortByDesc('active')->values()->all(),
+                'first_connected_at' => self::iso($g->first_connected_at),
+                'last_connected_at' => self::iso($g->last_connected_at),
+                'last_used_at' => self::iso($g->last_used_at),
+                'calls_7d' => (int) ($call->d7 ?? 0),
+                'calls_30d' => (int) ($call->d30 ?? 0),
+                'calls_total' => (int) ($call->total ?? 0),
+            ];
+        })->values();
+
+        return response()->json(['data' => $rows, 'generated_at' => $now->toIso8601String()]);
+    }
+
+    /**
+     * GET /admin/mcp-connections/people/{userId}: one person's connections in full, where each was made from (the browser
+     * the person said yes in, kept since 2026-12-15), the addresses its requests came from, and what the AI asked lately.
+     */
+    public function person(int $userId): JsonResponse
+    {
+        $user = User::query()->find($userId, ['id', 'name', 'email']);
+        $connections = McpConnection::query()->where('user_id', $userId)->orderByDesc('id')->get();
+
+        if ($user === null || $connections->isEmpty()) {
+            return response()->json(['message' => 'This person has no AI connections.'], 404);
+        }
+
+        $ids = $connections->pluck('id')->all();
+        $week = now()->subDays(7);
+        $month = now()->subDays(30);
+
+        $counts = DB::table('mcp_calls')
+            ->whereIn('mcp_connection_id', $ids)
+            ->select('mcp_connection_id')
+            ->selectRaw('sum(case when created_at >= ? then 1 else 0 end) as d7', [$week])
+            ->selectRaw('sum(case when created_at >= ? then 1 else 0 end) as d30', [$month])
+            ->selectRaw('count(*) as total, max(created_at) as last_call_at')
+            ->groupBy('mcp_connection_id')
+            ->get()
+            ->keyBy('mcp_connection_id');
+
+        $ips = DB::table('mcp_calls')
+            ->whereIn('mcp_connection_id', $ids)
+            ->whereNotNull('ip')
+            ->select('mcp_connection_id', 'ip')
+            ->selectRaw('count(*) as n, max(created_at) as last_at')
+            ->groupBy('mcp_connection_id', 'ip')
+            ->orderByDesc('n')
+            ->get()
+            ->groupBy('mcp_connection_id');
+
+        $withSummary = Schema::hasColumn('mcp_calls', 'summary');
+        $activity = DB::table('mcp_calls')
+            ->whereIn('mcp_connection_id', $ids)
+            ->orderByDesc('id')
+            ->limit(100)
+            ->get(array_merge(['id', 'mcp_connection_id', 'tool', 'outcome', 'error', 'duration_ms', 'ip', 'created_at'], $withSummary ? ['summary'] : []))
+            ->map(fn ($c): array => [
+                'id' => (int) $c->id,
+                'connection_id' => (int) $c->mcp_connection_id,
+                'tool' => $c->tool,
+                'outcome' => $c->outcome,
+                'error' => $c->error,
+                'summary' => $c->summary ?? null,
+                'duration_ms' => (int) $c->duration_ms,
+                'ip' => $c->ip,
+                'created_at' => self::iso($c->created_at),
+            ])->values();
+
+        $tools = DB::table('mcp_calls')
+            ->whereIn('mcp_connection_id', $ids)
+            ->where('created_at', '>=', $month)
+            ->select('tool')
+            ->selectRaw('count(*) as n')
+            ->groupBy('tool')
+            ->orderByDesc('n')
+            ->limit(10)
+            ->get()
+            ->map(fn ($t): array => ['tool' => $t->tool, 'calls' => (int) $t->n])->values();
+
+        $tracks = McpConnections::tracksSignin();
+
+        return response()->json([
+            'person' => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email],
+            'tracks_signin' => $tracks,
+            'connections' => $connections->map(function (McpConnection $connection) use ($counts, $ips, $tracks): array {
+                $count = $counts->get($connection->id);
+
+                return $this->present($connection, (int) ($count->d7 ?? 0)) + [
+                    'kind' => $connection->client_kind,
+                    'calls_30d' => (int) ($count->d30 ?? 0),
+                    'calls_total' => (int) ($count->total ?? 0),
+                    'last_call_at' => self::iso($count->last_call_at ?? null),
+                    'signin' => $tracks ? ['ip' => $connection->signin_ip, 'user_agent' => $connection->signin_user_agent] : null,
+                    'request_ips' => collect($ips->get($connection->id, []))->take(5)->map(fn ($r): array => [
+                        'ip' => $r->ip,
+                        'calls' => (int) $r->n,
+                        'last_at' => self::iso($r->last_at),
+                    ])->values()->all(),
+                ];
+            })->values(),
+            'activity' => $activity,
+            'tools' => $tools,
+        ]);
+    }
+
+    /** POST /admin/mcp-connections/people/{userId}/disconnect: end every connection this person still has. */
+    public function disconnectPerson(Request $request, int $userId): JsonResponse
+    {
+        $ended = 0;
+
+        McpConnection::query()->where('user_id', $userId)->active()->get()->each(function (McpConnection $connection) use ($request, &$ended): void {
+            McpConnections::end($connection, $request->user(), McpConnections::ADMIN);
+            $ended++;
+        });
+
+        return response()->json(['ended' => $ended]);
+    }
+
+    /** A stored time (as the database gives it back) in the form the other answers use. */
+    private static function iso(mixed $value): ?string
+    {
+        return $value === null || $value === '' ? null : Carbon::parse((string) $value)->toIso8601String();
     }
 
     /** DELETE /admin/mcp-connections/{id}: end one. Claude would have to sign in again. */

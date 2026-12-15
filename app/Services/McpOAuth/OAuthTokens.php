@@ -156,7 +156,11 @@ final class OAuthTokens
                 'resource' => $request->resource ?? (McpUrl::canonical(McpUrl::server()) ?? McpUrl::server()),
                 'scope' => 'fh:read',
                 'expires_at' => self::connectionEnds(),
-            ]);
+            ] + (McpConnections::tracksSignin() ? [
+                // Where the person said yes (their browser, not the AI's servers): the request is pruned a day later.
+                'signin_ip' => $request->approved_ip,
+                'signin_user_agent' => $request->approved_user_agent,
+            ] : []));
 
             McpOauthRequest::query()->whereKey($request->id)->update(['mcp_connection_id' => $connection->id]);
             McpConnections::retireBeyondCap($user, $connection);

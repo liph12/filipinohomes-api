@@ -29,6 +29,8 @@ class McpConnection extends Model
         'revoked_at',
         'revoked_by',
         'revoked_reason',
+        'signin_ip',
+        'signin_user_agent',
     ];
 
     protected $casts = [

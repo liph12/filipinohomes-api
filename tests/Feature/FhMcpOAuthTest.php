@@ -62,7 +62,7 @@ class FhMcpOAuthTest extends TestCase
         Carbon::setTestNow(Carbon::parse('2026-11-10 06:00', 'UTC'));
         $this->createExecutiveReportTables();
 
-        foreach (['2026_11_24_000001_create_mcp_keys_and_calls_tables.php', '2026_11_24_000002_add_who_to_mcp_keys_table.php', '2026_11_24_000003_let_mcp_keys_be_permanent.php', '2026_11_24_000004_create_mcp_oauth_tables.php'] as $file) {
+        foreach (['2026_11_24_000001_create_mcp_keys_and_calls_tables.php', '2026_11_24_000002_add_who_to_mcp_keys_table.php', '2026_11_24_000003_let_mcp_keys_be_permanent.php', '2026_11_24_000004_create_mcp_oauth_tables.php', '2026_12_15_000001_add_signin_device_to_mcp_connections.php'] as $file) {
             (require database_path('migrations/'.$file))->up();
         }
 
@@ -1083,6 +1083,97 @@ class FhMcpOAuthTest extends TestCase
         $this->assertSame(['Maria Santos'], $found->pluck('person.name')->all());
         $this->assertCount(0, $this->getJson('/api/admin/mcp-connections?q=nobody')->json('data'));
         $this->assertCount(0, $this->getJson('/api/admin/mcp-connections?q=%25')->json('data'), 'a percent sign is a character, not a wildcard');
+    }
+
+    public function test_the_people_list_groups_connections_by_person_and_counts_their_calls(): void
+    {
+        DB::table('users')->where('id', $this->id['u1'])->update(['name' => 'Maria Santos', 'email' => 'maria@example.com']);
+        DB::table('users')->where('id', $this->id['u3'])->update(['name' => 'Pedro Reyes']);
+
+        $first = $this->connect($this->id['u1'])['tokens'];
+        $second = $this->connect($this->id['u1'])['tokens'];
+        $this->connect($this->id['u3']);
+        $this->mcp('tools/call', $first['access_token'], ['name' => 'my_metric', 'arguments' => (object) ['metric' => 'listings.total']])->assertOk();
+        $this->mcp('tools/call', $second['access_token'], ['name' => 'my_metric', 'arguments' => (object) ['metric' => 'listings.total']])->assertOk();
+
+        $this->as($this->id['admin2']);
+        $rows = collect($this->getJson('/api/admin/mcp-connections/people')->assertOk()->json('data'))->keyBy('name');
+
+        $this->assertSame(['Maria Santos', 'Pedro Reyes'], $rows->keys()->sort()->values()->all(), 'one row per person');
+        $maria = $rows['Maria Santos'];
+        $this->assertSame($this->id['u1'], $maria['user_id']);
+        $this->assertSame('maria@example.com', $maria['email']);
+        $this->assertSame('agent', $maria['role']);
+        $this->assertSame(2, $maria['connections']);
+        $this->assertSame(2, $maria['active']);
+        $this->assertSame([['client' => 'Claude', 'provider' => 'claude', 'connections' => 2, 'active' => 2]], $maria['apps']);
+        $this->assertSame([2, 2, 2], [$maria['calls_7d'], $maria['calls_30d'], $maria['calls_total']]);
+        $this->assertSame(0, $rows['Pedro Reyes']['calls_total']);
+        $this->assertNotNull($maria['first_connected_at']);
+    }
+
+    public function test_view_details_says_where_each_connection_was_made_and_what_the_ai_asked(): void
+    {
+        $tokens = $this->connect($this->id['u1'])['tokens'];
+        $this->mcp('tools/call', $tokens['access_token'], ['name' => 'my_metric', 'arguments' => (object) ['metric' => 'listings.total']])->assertOk();
+
+        // The browser the person said yes in is the trace of the device; it is copied off the request, which is pruned.
+        $agent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.2.3 Chrome/130.0 Electron/33.0 Safari/537.36';
+        $verifier = $this->verifier();
+        $handle = $this->handleOf($this->authorize($verifier)->assertStatus(302));
+        $this->as($this->id['u1']);
+        $back = $this->parts((string) $this->withHeaders(['User-Agent' => $agent])->postJson('/api/mcp/connect/requests/'.$handle.'/approve', ['account_id' => $this->id['u1']])->assertOk()->json('redirect_to'));
+        $this->token(['grant_type' => 'authorization_code', 'code' => $back['code'], 'redirect_uri' => self::CLAUDE, 'client_id' => 'claude', 'code_verifier' => $verifier, 'resource' => self::SERVER])->assertOk();
+
+        $this->as($this->id['admin2']);
+        $details = $this->getJson('/api/admin/mcp-connections/people/'.$this->id['u1'])->assertOk();
+
+        $this->assertTrue($details->json('tracks_signin'));
+        $this->assertSame($this->id['u1'], $details->json('person.id'));
+        $connections = collect($details->json('connections'));
+        $this->assertCount(2, $connections);
+        $this->assertSame($agent, $connections->first()['signin']['user_agent'], 'newest first, with the browser that said yes');
+        $this->assertSame('127.0.0.1', $connections->first()['signin']['ip']);
+        $this->assertSame(1, $connections->last()['calls_total']);
+        $this->assertSame('127.0.0.1', $connections->last()['request_ips'][0]['ip']);
+        $this->assertSame(['my_metric'], collect($details->json('activity'))->pluck('tool')->all());
+        $this->assertSame([['tool' => 'my_metric', 'calls' => 1]], $details->json('tools'));
+        $this->assertStringNotContainsString($tokens['access_token'], $details->getContent());
+
+        $this->getJson('/api/admin/mcp-connections/people/'.$this->id['u3'])->assertNotFound();
+    }
+
+    public function test_signing_in_still_works_on_a_server_whose_device_migration_has_not_run_yet(): void
+    {
+        (require database_path('migrations/2026_12_15_000001_add_signin_device_to_mcp_connections.php'))->down();
+
+        $tokens = $this->connect($this->id['u1'])['tokens'];
+        $this->mcp('tools/list', $tokens['access_token'])->assertOk();
+
+        $this->as($this->id['admin2']);
+        $this->getJson('/api/admin/mcp-connections/people')->assertOk()->assertJsonCount(1, 'data');
+        $details = $this->getJson('/api/admin/mcp-connections/people/'.$this->id['u1'])->assertOk();
+        $this->assertFalse($details->json('tracks_signin'));
+        $this->assertNull($details->json('connections.0.signin'));
+    }
+
+    public function test_an_admin_can_end_all_of_one_persons_connections_and_nobody_elses(): void
+    {
+        $maria = [$this->connect($this->id['u1'])['tokens'], $this->connect($this->id['u1'])['tokens']];
+        $pedro = $this->connect($this->id['u3'])['tokens'];
+
+        $this->as($this->id['u1']);
+        $this->postJson('/api/admin/mcp-connections/people/'.$this->id['u1'].'/disconnect')->assertForbidden();
+        $this->getJson('/api/admin/mcp-connections/people')->assertForbidden();
+
+        $this->as($this->id['admin2']);
+        $this->postJson('/api/admin/mcp-connections/people/'.$this->id['u1'].'/disconnect')->assertOk()->assertJsonPath('ended', 2);
+
+        foreach ($maria as $tokens) {
+            $this->mcp('tools/list', $tokens['access_token'])->assertStatus(401);
+        }
+        $this->mcp('tools/list', $pedro['access_token'])->assertOk();
+        $this->assertSame(['admin'], McpConnection::query()->where('user_id', $this->id['u1'])->pluck('revoked_reason')->unique()->values()->all());
     }
 
     public function test_an_admin_can_end_every_connection_at_once_and_it_is_not_a_side_effect_of_the_switch(): void

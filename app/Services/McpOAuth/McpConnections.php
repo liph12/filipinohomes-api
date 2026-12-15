@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\AiActions\PendingActions;
 use App\Services\ExpoPushService;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 /**
@@ -34,6 +35,17 @@ final class McpConnections
 
     /** The person signed out everywhere (or had their password reset): nothing opened by that login outlives it. */
     public const LOGGED_OUT = 'logged_out';
+
+    /**
+     * Whether the sign-in device columns exist (migration 2026_12_15_000001). Code reaches a server before its migration is run
+     * by hand there: until then nothing is written to them, so a sign-in never fails over them. Looked up each time, never
+     * remembered: it is asked only while someone signs in or an admin opens the list, and a long-lived worker then starts
+     * writing them the moment the migration has run.
+     */
+    public static function tracksSignin(): bool
+    {
+        return Schema::hasColumn('mcp_connections', 'signin_ip') && Schema::hasColumn('mcp_oauth_requests', 'approved_ip');
+    }
 
     public static function end(McpConnection $connection, ?User $by, string $reason): void
     {

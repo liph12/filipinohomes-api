@@ -141,7 +141,7 @@ final class OAuthAuthorizations
      *
      * @throws OAuthError
      */
-    public function approve(string $handle, User $user, bool $impersonated, int $shownAccount): string
+    public function approve(string $handle, User $user, bool $impersonated, int $shownAccount, ?string $ip = null, ?string $userAgent = null): string
     {
         if ($shownAccount !== $user->id) {
             throw new OAuthError('account_changed', 'The account has changed. Please check it and try again.', 403);
@@ -157,13 +157,21 @@ final class OAuthAuthorizations
 
         $code = Str::random(48);
 
-        $answered = McpOauthRequest::query()->whereKey($request->id)->whereNull('decision')->update([
+        $answer = [
             'decision' => McpOauthRequest::APPROVED,
             'user_id' => $user->id,
             'role' => $role->value,
             'code_hash' => hash('sha256', $code),
             'code_expires_at' => now()->addSeconds(self::CODE_SECONDS),
-        ]);
+        ];
+
+        // The person's own browser said yes: the only trace of the device and app the AI was connected on.
+        if (McpConnections::tracksSignin()) {
+            $answer['approved_ip'] = $ip === null ? null : mb_substr($ip, 0, 45);
+            $answer['approved_user_agent'] = $userAgent === null || $userAgent === '' ? null : mb_substr($userAgent, 0, 255);
+        }
+
+        $answered = McpOauthRequest::query()->whereKey($request->id)->whereNull('decision')->update($answer);
 
         if ($answered !== 1) {
             throw new OAuthError('answered', 'This sign-in has already been answered.', 409);
