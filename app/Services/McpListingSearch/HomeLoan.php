@@ -15,7 +15,8 @@ use InvalidArgumentException;
  *
  * The arithmetic is ASA-GPT's own, so that Claude and ASA give the same figures: CostCommandService::insight() (its
  * "what will it really cost to buy?") and AffordCommandService::insight() (its "what can I afford?"), with their
- * defaults (20% down, 20 years, 6.5% a year) and their table across terms at Pag-IBIG's and the banks' usual rates. They
+ * defaults (20% down, and the bank's rate and term from the site's loan rates, AssumeFinanceSettings) and their table
+ * across terms at Pag-IBIG's and the banks' rates from the same settings. They
  * only calculate here: no model is called and nothing is read but the listing's price.
  *
  * A listing is one that is live (PublicListings' rule) and for sale or foreclosed: one for rent has no loan, and an
@@ -178,7 +179,7 @@ final class HomeLoan
     }
 
     /**
-     * ASA's table (terms down, rates across) as rows a reader can take in: [years => 20, "Pag-IBIG 6.25%" => …, …].
+     * ASA's table (terms down, rates across) as rows a reader can take in: [years => 20, "Pag-IBIG 5.75%" => …, …].
      *
      * @param  list<array{label: string, rate: float}>  $rates
      * @param  list<array{years: int, cells: list<array<string, mixed>>}>  $table

@@ -4,6 +4,7 @@ namespace App\Services\OpenAI;
 
 use App\Models\Listing;
 use App\Services\AI\Claude;
+use App\Services\Listing\AssumeFinanceSettings;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -21,10 +22,6 @@ class CostCommandService extends CacheService
     use InsightStream;
 
     private const DEFAULT_DOWN_PCT = 20.0;
-
-    private const DEFAULT_TERM_YEARS = 20;
-
-    private const DEFAULT_RATE_PCT = 6.5;
 
     /** Banks usually lend against about this share of monthly income. */
     private const INCOME_SHARE = 0.35;
@@ -117,8 +114,11 @@ class CostCommandService extends CacheService
     public function insight(float $price, array $asked, ?array $card, ?string $name): array
     {
         $downPct = $asked['down_pct'] > 0 ? min(90.0, $asked['down_pct']) : self::DEFAULT_DOWN_PCT;
-        $years = $asked['term_years'] > 0 ? min(30, (int) $asked['term_years']) : self::DEFAULT_TERM_YEARS;
-        $rate = $asked['rate_pct'] > 0 ? min(20.0, $asked['rate_pct']) : self::DEFAULT_RATE_PCT;
+        // Not said: the site's loan rates (AssumeFinanceSettings), the same as every other monthly figure.
+        $loanRates = app(AssumeFinanceSettings::class);
+        $usual = $loanRates->usual();
+        $years = $asked['term_years'] > 0 ? min(30, (int) $asked['term_years']) : $usual['term_years'];
+        $rate = $asked['rate_pct'] > 0 ? min(20.0, $asked['rate_pct']) : $usual['rate_pct'];
         $cash = $asked['cash'];
 
         $down = $price * $downPct / 100;
@@ -135,7 +135,7 @@ class CostCommandService extends CacheService
         $feesTotal = array_sum(array_column($fees, 'amount'));
 
         $monthly = $loan > 0 ? self::paymentFor($loan, $rate, $years) : 0.0;
-        $rates = [['label' => 'Pag-IBIG 6.25%', 'rate' => 6.25], ['label' => 'Bank 7%', 'rate' => 7.0], ['label' => 'Bank 8%', 'rate' => 8.0]];
+        $rates = $loanRates->comparison();
         $table = [];
         foreach ([10, 15, 20, 25, 30] as $t) {
             $row = ['years' => $t, 'cells' => []];

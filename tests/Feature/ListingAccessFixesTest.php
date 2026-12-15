@@ -111,6 +111,41 @@ class ListingAccessFixesTest extends TestCase
         $this->getJson('/api/assume-config')->assertOk();
     }
 
+    public function test_the_pagibig_promotion_ends_by_itself_and_every_loan_figure_follows_the_settings(): void
+    {
+        $this->as($this->id['admin']);
+        $this->putJson('/api/admin/assume-settings', [
+            'bank_rate_pct' => 8, 'bank_term_years' => 25, 'pagibig_rate_pct' => 5.5, 'pagibig_term_years' => 30,
+            'pagibig_promo_ends_on' => '2026-12-31', 'pagibig_regular_rate_pct' => 6.5, 'pagibig_max_loan' => 6000000, 'dti_ratio' => 0.35,
+        ])->assertOk()->assertJson(['pagibig_rate_pct' => 5.5, 'pagibig_promo_ends_on' => '2026-12-31', 'pagibig_regular_rate_pct' => 6.5]);
+        $this->app['auth']->forgetGuards();
+
+        // The last day of the promotion (Manila) still has the promotional rate…
+        Carbon::setTestNow(Carbon::parse('2026-12-31 23:30', 'Asia/Manila'));
+        $this->getJson('/api/assume-config')->assertOk()->assertJson(['pagibig_rate_pct' => 5.5, 'pagibig_promo_active' => true]);
+        $this->assertSame(
+            [['label' => 'Pag-IBIG 5.5%', 'rate' => 5.5], ['label' => 'Bank 8%', 'rate' => 8.0], ['label' => 'Bank 9%', 'rate' => 9.0]],
+            app(\App\Services\Listing\AssumeFinanceSettings::class)->comparison(),
+        );
+
+        // …and the next day everyone gets the regular one, with nobody touching the settings.
+        Carbon::setTestNow(Carbon::parse('2027-01-01 00:05', 'Asia/Manila'));
+        $this->getJson('/api/assume-config')->assertOk()->assertJson(['pagibig_rate_pct' => 6.5, 'pagibig_promo_rate_pct' => 5.5, 'pagibig_promo_active' => false]);
+        $asa = app(\App\Services\OpenAI\CostCommandService::class)->insight(4_500_000, ['listing_id' => 0, 'price' => 4_500_000, 'down_pct' => 0, 'term_years' => 0, 'rate_pct' => 0, 'cash' => false], null, null);
+        $this->assertSame([8.0, 25], [$asa['rate_pct'], $asa['term_years']], 'not asked: the bank rate and term from the settings');
+        $this->assertSame('Pag-IBIG 6.5%', $asa['rates'][0]['label']);
+
+        // The admin form still shows the promotional rate as entered, so saving it again does not lose it.
+        $this->as($this->id['admin']);
+        $this->getJson('/api/admin/assume-settings')->assertOk()->assertJson(['pagibig_rate_pct' => 5.5, 'pagibig_promo_active' => false]);
+
+        // A promotion with no end date never ends; a date that does not exist is refused.
+        $this->putJson('/api/admin/assume-settings', ['bank_rate_pct' => 8, 'bank_term_years' => 25, 'pagibig_rate_pct' => 5.5, 'pagibig_term_years' => 30, 'pagibig_promo_ends_on' => null, 'pagibig_max_loan' => 6000000, 'dti_ratio' => 0.35])->assertOk();
+        $this->getJson('/api/assume-config')->assertJson(['pagibig_rate_pct' => 5.5, 'pagibig_promo_active' => true]);
+        $this->putJson('/api/admin/assume-settings', ['bank_rate_pct' => 8, 'bank_term_years' => 25, 'pagibig_rate_pct' => 5.5, 'pagibig_term_years' => 30, 'pagibig_promo_ends_on' => '2027-02-30', 'pagibig_max_loan' => 6000000, 'dti_ratio' => 0.35])->assertUnprocessable();
+        Carbon::setTestNow();
+    }
+
     // ── A property's attributes ─────────────────────────────────────────────
 
     public function test_only_an_admin_writes_a_property_attribute_and_nobody_else_can_overwrite_one(): void

@@ -145,6 +145,10 @@ return [
         // Videos upload as 'public' — pre-audit YouTube force-locks them to
         // private anyway, so there's nothing to flip later per video.
         'privacy_status' => env('YOUTUBE_PRIVACY_STATUS', 'public'),
+        // Whether listing pages embed the uploaded slideshows. Off until the
+        // channel passes the audit: before it, YouTube locks every API upload
+        // private and the player would only say "Video unavailable".
+        'show_on_site' => (bool) env('YOUTUBE_SHOW_ON_SITE', false),
     ],
 
     /**

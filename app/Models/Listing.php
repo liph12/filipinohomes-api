@@ -111,7 +111,7 @@ class Listing extends Model implements Auditable
         'property_id', 'category_id', 'agent_id', 'seo_tags', 'created_at', 'updated_at',
         'verification_status', 'audit_notes', 'audit_checklist', 'audited_by', 'audited_at',
         'agent_edited_fields', 'audit_edited_fields', 're_submitted_at',
-        'photos_variants_generated_at',
+        'photos_variants_generated_at', 'video_url',
     ];
 
     protected $casts = [

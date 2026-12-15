@@ -3,6 +3,7 @@
 namespace App\Services\OpenAI;
 
 use App\Models\Listing;
+use App\Services\Listing\AssumeFinanceSettings;
 use App\Services\Listing\PriceGuideService;
 use App\Services\AI\Claude;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -22,10 +23,6 @@ class InvestCommandService extends CacheService
     use InsightStream;
 
     private const DEFAULT_DOWN_PCT = 20.0;
-
-    private const DEFAULT_TERM_YEARS = 20;
-
-    private const DEFAULT_RATE_PCT = 6.5;
 
     private const CLOSING_PCT = 4.0;
 
@@ -216,8 +213,11 @@ class InvestCommandService extends CacheService
     public function insight(float $price, float $rent, string $rentSource, ?int $rentPeers, array $asked, ?array $scope): array
     {
         $downPct = $asked['down_pct'] > 0 ? min(90.0, $asked['down_pct']) : self::DEFAULT_DOWN_PCT;
-        $years = $asked['term_years'] > 0 ? min(30, (int) $asked['term_years']) : self::DEFAULT_TERM_YEARS;
-        $rate = $asked['rate_pct'] > 0 ? min(20.0, $asked['rate_pct']) : self::DEFAULT_RATE_PCT;
+        // Not said: the site's loan rates (AssumeFinanceSettings), the same as every other monthly figure.
+        $loanRates = app(AssumeFinanceSettings::class);
+        $usual = $loanRates->usual();
+        $years = $asked['term_years'] > 0 ? min(30, (int) $asked['term_years']) : $usual['term_years'];
+        $rate = $asked['rate_pct'] > 0 ? min(20.0, $asked['rate_pct']) : $usual['rate_pct'];
 
         $owningMonthly = $price * self::OWNING_PCT_PER_YEAR / 100 / 12;
         $netRentMonthly = $rent * (12 - self::VACANCY_MONTHS) / 12 - $owningMonthly;
@@ -277,7 +277,7 @@ class InvestCommandService extends CacheService
         }
 
         $byDown = array_map(fn ($dp) => $calc((float) $dp, $rate), [20, 30, 50]);
-        $byRate = array_map(fn ($r) => ['label' => $r['label'], 'rate' => $r['rate']] + $calc($downPct, $r['rate']), [['label' => 'Pag-IBIG 6.25%', 'rate' => 6.25], ['label' => 'Bank 7%', 'rate' => 7.0], ['label' => 'Bank 8%', 'rate' => 8.0]]);
+        $byRate = array_map(fn ($r) => ['label' => $r['label'], 'rate' => $r['rate']] + $calc($downPct, $r['rate']), $loanRates->comparison());
 
         $cf = (float) $main['cash_flow_monthly'];
         $strongYield = $areaYield !== null ? $grossYield >= $areaYield : $grossYield >= 5.0;

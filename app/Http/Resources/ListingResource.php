@@ -45,8 +45,15 @@ class ListingResource extends JsonResource
             'og_card_options' => $this->og_card_options,
             // Auto-generated YouTube slideshow (youtube:process-uploads).
             // The detail page embeds the player + emits VideoObject schema
-            // (uploadDate comes from youtube_video_uploaded_at).
-            'youtube_video_id' => $this->youtube_video_id,
+            // (uploadDate comes from youtube_video_uploaded_at). Only once the
+            // uploads are watchable (services.youtube.show_on_site): until the
+            // channel passes YouTube's audit every upload is locked private, and
+            // the page would show "Video unavailable".
+            'youtube_video_id' => config('services.youtube.show_on_site') && $this->youtube_video_status === 'uploaded'
+                ? $this->youtube_video_id
+                : null,
+            // The agent's own video link (null until migration 2026_12_15_000001 has run).
+            'video_url' => $this->video_url ?? null,
             'youtube_video_uploaded_at' => $this->youtube_video_uploaded_at,
             // Responsive srcset per photo (index-aligned with featured_photo),
             // computed by convention — emitted ONLY when this record's variants

@@ -3,6 +3,7 @@
 namespace App\Services\OpenAI;
 
 use App\Services\AI\Claude;
+use App\Services\Listing\AssumeFinanceSettings;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -10,18 +11,14 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  *
  * The model only EXTRACTS the inputs (a monthly budget or an income, a down payment, a term, a
  * rate, a place and a type when said); the numbers are the standard amortisation formula with
- * Philippine defaults — 20% down, 20 years, 6.5% — and a table across terms and rates so the
- * buyer sees how each lever moves the ceiling. Streams a panel like the other reports.
+ * 20% down and the site's loan rates (AssumeFinanceSettings: the bank's rate and term when none is said) and a table
+ * across terms and rates so the buyer sees how each lever moves the ceiling. Streams a panel like the other reports.
  */
 class AffordCommandService extends CacheService
 {
     use InsightStream;
 
     private const DEFAULT_DOWN_PCT = 20.0;
-
-    private const DEFAULT_TERM_YEARS = 20;
-
-    private const DEFAULT_RATE_PCT = 6.5;
 
     /** A bank will usually lend against this share of take-home income. */
     public const INCOME_SHARE = 0.35;
@@ -56,7 +53,7 @@ class AffordCommandService extends CacheService
         $followUps = array_values(array_filter([
             $spot ? ['label' => "{$what} in {$spot} under {$cap}", 'prompt' => "Show me {$what} for sale in {$spot} under {$cap}"] : ['label' => "Condos under {$cap}", 'prompt' => "Show me condos for sale under {$cap}"],
             $spot ? ['label' => "Typical prices in {$spot}", 'prompt' => "How much are {$what} in {$spot}?"] : null,
-            ['label' => 'With 10% down instead', 'prompt' => sprintf('What can I afford at %s a month with 10%% down payment over %d years?', PriceCommandService::peso($monthly), $asked['term_years'] ?: self::DEFAULT_TERM_YEARS)],
+            ['label' => 'With 10% down instead', 'prompt' => sprintf('What can I afford at %s a month with 10%% down payment over %d years?', PriceCommandService::peso($monthly), $asked['term_years'] ?: $insight['term_years'])],
         ]));
 
         return $this->streamInsight('afford', 'afford', $insight, $text, $followUps, $req);
@@ -68,14 +65,16 @@ class AffordCommandService extends CacheService
     public function insight(float $monthly, array $asked): array
     {
         $down = $asked['down_payment_pct'] > 0 ? min(90.0, $asked['down_payment_pct']) : self::DEFAULT_DOWN_PCT;
-        $years = $asked['term_years'] > 0 ? min(30, (int) $asked['term_years']) : self::DEFAULT_TERM_YEARS;
-        $rate = $asked['rate_pct'] > 0 ? min(20.0, $asked['rate_pct']) : self::DEFAULT_RATE_PCT;
+        $loanRates = app(AssumeFinanceSettings::class);
+        $usual = $loanRates->usual();
+        $years = $asked['term_years'] > 0 ? min(30, (int) $asked['term_years']) : $usual['term_years'];
+        $rate = $asked['rate_pct'] > 0 ? min(20.0, $asked['rate_pct']) : $usual['rate_pct'];
 
         $loan = self::loanFor($monthly, $rate, $years);
         $price = $loan / (1 - $down / 100);
 
         $terms = [10, 15, 20, 25, 30];
-        $rates = [['label' => 'Pag-IBIG 6.25%', 'rate' => 6.25], ['label' => 'Bank 7%', 'rate' => 7.0], ['label' => 'Bank 8%', 'rate' => 8.0]];
+        $rates = $loanRates->comparison();
         $table = [];
         foreach ($terms as $t) {
             $row = ['years' => $t, 'cells' => []];

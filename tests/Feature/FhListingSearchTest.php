@@ -927,14 +927,16 @@ class FhListingSearchTest extends TestCase
         $this->assertNull($loan['listing']);
         $this->assertSame(['pct' => 20, 'amount' => 900_000], $loan['down_payment']);
         $this->assertSame(3_600_000, $loan['loan']);
-        $this->assertSame(26_841, $loan['monthly_payment']);
+        // Not given: the site's loan rates (AssumeFinanceSettings defaults: bank 7.75% over 20 years).
+        $this->assertSame(29_554, $loan['monthly_payment']);
         $this->assertSame($asa['monthly'], (float) $loan['monthly_payment']);
         $this->assertSame([$asa['fees_total'], $asa['cash_upfront'], $asa['total_interest'], $asa['income_needed']], array_map('floatval', [$loan['fees_total'], $loan['cash_upfront'], $loan['total_interest'], $loan['income_needed']]));
         $this->assertSame(1_092_500, $loan['cash_upfront']);
-        $this->assertSame(['years' => 20, 'Pag-IBIG 6.25%' => 26_313, 'Bank 7%' => 27_911, 'Bank 8%' => 30_112], $loan['monthly_by_term_and_rate'][2]);
+        // Pag-IBIG at its promotional rate (the test clock is before the promotion ends), the bank's, and one point higher.
+        $this->assertSame(['years' => 20, 'Pag-IBIG 5.75%' => 25_275, 'Bank 7.75%' => 29_554, 'Bank 8.75%' => 31_814], $loan['monthly_by_term_and_rate'][2]);
         $this->assertSame([10, 15, 20, 25, 30], array_column($loan['monthly_by_term_and_rate'], 'years'));
         $this->assertSame('Documentary stamp tax', $loan['fees'][0]['label']);
-        $this->assertSame('Not given, so the usual is used: 20% down, 20 years, 6.5% a year.', $loan['notes'][0]);
+        $this->assertSame('Not given, so the usual is used: 20% down, 20 years, 7.75% a year.', $loan['notes'][0]);
 
         // What is given is used, and nothing is said to be assumed.
         $mine = $this->loan(['price' => 4_500_000, 'down_payment_pct' => 10, 'years' => 25, 'rate_pct' => 7]);
@@ -942,7 +944,7 @@ class FhListingSearchTest extends TestCase
         $this->assertSame((int) round(CostCommandService::paymentFor(4_050_000, 7, 25)), $mine['monthly_payment']);
         $this->assertSame([7, 25], [$mine['rate_pct'], $mine['term_years']]);
         $this->assertStringStartsNotWith('Not given', $mine['notes'][0]);
-        $this->assertSame('Not given, so the usual is used: 20 years.', $this->loan(['price' => 4_500_000, 'down_payment_pct' => 20, 'rate_pct' => 6.5])['notes'][0]);
+        $this->assertSame('Not given, so the usual is used: 20 years.', $this->loan(['price' => 4_500_000, 'down_payment_pct' => 20, 'rate_pct' => 7.75])['notes'][0]);
     }
 
     public function test_loan_calculator_takes_a_live_listings_price_and_refuses_one_with_no_loan(): void

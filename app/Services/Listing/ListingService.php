@@ -517,6 +517,8 @@ class ListingService
             'category_id'   => $categoryId,
             'agent_id'      => $agentId,
             'seo_tags'      => !empty($data['seo_tags']) ? $data['seo_tags'] : null,
+            // The agent's own video link, once its column exists (ListingVideo::ready()).
+            ...\App\Support\ListingVideo::fromInput($data),
         ]);
     }
 
@@ -663,7 +665,7 @@ class ListingService
                 'name', 'price', 'visibility', 'status',
                 'category_id', 'is_featured', 'seo_tags'
             ];
-            $listingData = array_intersect_key($data, array_flip($listingFields));
+            $listingData = [...array_intersect_key($data, array_flip($listingFields)), ...\App\Support\ListingVideo::fromInput($data)];
 
             // Keep manual featuring consistent with the auto-expire hook: if this
             // edit turns the listing featured while its old token expiry is

@@ -58,6 +58,8 @@ class StoreListingRequest extends FormRequest
             'lot_area' => 'nullable|numeric|min:0',
             'floor_area' => 'nullable|numeric|min:0',
             'description' => 'nullable|string',
+            // The agent's own video of the listing (ListingVideo): YouTube, Facebook, Instagram, TikTok, Vimeo or Google Drive.
+            'video_url' => \App\Support\ListingVideo::rules(),
             'photos' => 'nullable|array',
             'photos.*' => 'string|url',
             'amenities' => 'nullable|array',

@@ -21,7 +21,7 @@ use Laravel\Mcp\Server\Attributes\Title;
  */
 #[Name('loan_calculator')]
 #[Title('Monthly payment calculator')]
-#[Description('Use this, not a web search or your own arithmetic, for a home loan in the Philippines: the monthly payment (monthly amortization, mortgage, housing loan) of a house and lot, condo or lot price, or of one of our listings by its id, with the down payment, the loan, the total interest, the income a bank wants, the closing costs (fees and taxes) and the cash needed up front, and the monthly payment over 10 to 30 years at Pag-IBIG and bank rates; or the other way, how much house a monthly budget or a monthly income can afford. Not given, it uses ASA-GPT\'s usual: 20% down, 20 years, 6.5% a year. An estimate by the standard formula, not a bank\'s or Pag-IBIG\'s quote. Read-only.')]
+#[Description('Use this, not a web search or your own arithmetic, for a home loan in the Philippines: the monthly payment (monthly amortization, mortgage, housing loan) of a house and lot, condo or lot price, or of one of our listings by its id, with the down payment, the loan, the total interest, the income a bank wants, the closing costs (fees and taxes) and the cash needed up front, and the monthly payment over 10 to 30 years at Pag-IBIG and bank rates; or the other way, how much house a monthly budget or a monthly income can afford. Not given, it uses 20% down and the bank rate and term set on the site (the answer says which). An estimate by the standard formula, not a bank\'s or Pag-IBIG\'s quote. Read-only.')]
 #[RendersApp(LoanApp::class)]
 final class LoanCalculator extends FhTool
 {
