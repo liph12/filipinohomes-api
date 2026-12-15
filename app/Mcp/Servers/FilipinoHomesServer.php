@@ -28,6 +28,7 @@ use App\Mcp\Tools\Actions\MyReplyPrepare;
 use App\Mcp\Tools\Actions\MySaveReplyDraft;
 use App\Mcp\Tools\Admin\FhActivity;
 use App\Mcp\Tools\Admin\FhAgents;
+use App\Mcp\Tools\Admin\FhAiAdoption;
 use App\Mcp\Tools\Admin\FhAiVisibility;
 use App\Mcp\Tools\Admin\FhClients;
 use App\Mcp\Tools\Admin\FhEvents;
@@ -192,6 +193,8 @@ class FilipinoHomesServer extends Server
         FhInquiries::class,
         // Who did what on the website (System Logs, without email rows, IP addresses or field values); behind the Leads and inquiries switch (Capability::Records).
         FhActivity::class,
+        // Who has connected Claude (not Claude Code or ChatGPT), by team, office or role, or one team's members; behind the Leads and inquiries switch (Capability::Records).
+        FhAiAdoption::class,
         // One day's inquiries by office region: the secretaries' morning email, asked for any day; behind the Leads and inquiries switch (Capability::Records).
         FhInquirySummary::class,
         FhEvents::class,

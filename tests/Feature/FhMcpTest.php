@@ -1113,7 +1113,7 @@ class FhMcpTest extends TestCase
     {
         $tools = (new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'];
 
-        $this->assertCount(70, $tools);
+        $this->assertCount(71, $tools);
 
         foreach ($tools as $class) {
             $this->assertTrue(is_subclass_of($class, McpTool::class), "{$class} does not run through McpTool, so it would skip the checks every tool gets");

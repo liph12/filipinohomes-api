@@ -73,7 +73,7 @@ enum Capability: string
         return match ($this) {
             self::More => ['fh_site_guide', 'fh_find', 'fh_today', 'fh_system_status'],
             self::Records => [
-                'fh_leads', 'fh_agents', 'fh_inquiries', 'fh_listings', 'fh_activity', 'fh_inquiry_summary',
+                'fh_leads', 'fh_agents', 'fh_inquiries', 'fh_listings', 'fh_activity', 'fh_inquiry_summary', 'fh_ai_adoption',
                 // An agent's own, and a team leader's team (Everyone opens them to agents and team leaders).
                 'my_today', 'my_inbox', 'my_messages', 'my_leads', 'my_listings', 'my_find_listings', 'my_market_prices',
                 'team_today', 'team_inbox', 'team_listings',
