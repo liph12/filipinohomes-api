@@ -35,8 +35,6 @@ class OwnerPulseService
 
     private const DEALS = ['sold', 'rented', 'leased'];
 
-    private const CATEGORIES = ['For Sale', 'For Rent', 'Foreclosed'];
-
     /** Rows in the dashboard's two city lists (they show ~5 and scroll for the rest). */
     private const CITY_ROWS = 20;
 
@@ -294,7 +292,18 @@ class OwnerPulseService
             ->selectRaw('categories.name as category, COUNT(*) as n, SUM(CASE WHEN listings.created_at >= ? THEN 1 ELSE 0 END) as new7', [now()->subDays(7)])
             ->groupBy('categories.name')->get()->keyBy('category');
 
-        return array_map(fn ($c) => ['category' => $c, 'live' => (int) ($rows[$c]->n ?? 0), 'new_7d' => (int) ($rows[$c]->new7 ?? 0)], self::CATEGORIES);
+        return array_map(fn ($c) => ['category' => $c, 'live' => (int) ($rows[$c]->n ?? 0), 'new_7d' => (int) ($rows[$c]->new7 ?? 0)], $this->categories());
+    }
+
+    /**
+     * Every listing category, in the table's own order (For Sale, For Rent, Foreclosed, Assume Balance,
+     * and whatever is added later) — read, not listed here, so a new one is never left out.
+     *
+     * @return array<int, string>
+     */
+    private function categories(): array
+    {
+        return DB::table('categories')->orderBy('id')->pluck('name')->all();
     }
 
     private function recentDeals(): array
@@ -425,8 +434,7 @@ class OwnerPulseService
             ->join('properties', 'properties.id', '=', 'listings.property_id')
             ->join('categories', 'categories.id', '=', 'listings.category_id')
             ->whereNull('listings.deleted_at')->whereNull('properties.deleted_at')
-            ->where('properties.status', '!=', 'deleted')
-            ->whereIn('categories.name', self::CATEGORIES);
+            ->where('properties.status', '!=', 'deleted');
     }
 
     private function inquiryQuery()

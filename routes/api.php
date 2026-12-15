@@ -255,6 +255,8 @@ Route::middleware('strip.tags')->group(function () {
             // The same for one listing: its class, area, matched street record and the rates to pick from.
             Route::get('/zonal/listing/{listing}', [ZonalValueController::class, 'listing'])->whereNumber('listing')->middleware('throttle:60,1');
             Route::get('/listings/{slug}', [ListingController::class, 'show']);
+            // The public listing page was opened — each visitor's own view, with where they came from.
+            Route::post('/listings/{id}/view', \App\Http\Controllers\ListingViewController::class)->whereNumber('id');
             Route::get('/listings', [ListingController::class, 'index']);
             Route::get('/categories', [CategoryController::class, 'index']);
             Route::get('/property_types', [PropertyTypeController::class, 'index']);
@@ -267,6 +269,8 @@ Route::middleware('strip.tags')->group(function () {
             Route::get('agents/online-ids', [AgentController::class, 'onlineAgentIds']);
             Route::get('agents/deleted', [AgentController::class, 'deletedAgents'])->middleware(['auth:sanctum', 'agent.active']);
             Route::get('agents/{id}', [AgentController::class, 'show']);
+            // The public agent profile was opened — counted once per visitor per day for the agent's dashboard.
+            Route::post('agents/{id}/view', \App\Http\Controllers\AgentViewController::class)->whereNumber('id');
 
             Route::get('/resolve-properties-keywords', [ListingController::class, 'resolveByKeywordsAndSlug']);
         });
@@ -739,6 +743,9 @@ Route::middleware('strip.tags')->group(function () {
             Route::get('/all-listings/map-markers', [ListingController::class, 'mapMarkers']);
             Route::get('/admin/map-boundaries', [BoundaryController::class, 'index']);
             Route::get('/user/dashboard', [ListingController::class, 'dashboard']);
+            // The agent dashboard's cards, one request each — always the caller's own listings and inquiries.
+            Route::get('/user/dashboard/pulse/{section}', \App\Http\Controllers\AgentPulseController::class)
+                ->whereIn('section', \App\Services\Dashboard\AgentPulseService::SECTIONS);
             Route::get('/user/status-by-date', [ListingController::class, 'dashboardStatusByDate']);
             Route::get('/user/agent-demographics', [ListingController::class, 'dashboardAgentDemographics']);
             Route::get('/user/users-by-date', [UserController::class, 'dashboardUsersByDate']);

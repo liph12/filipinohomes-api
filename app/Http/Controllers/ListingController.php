@@ -350,10 +350,15 @@ class ListingController extends Controller
             }
 
             if ($found) {
+                // A fetch is a view only when it names the device that is looking (an app showing
+                // the listing to a person). The website's own listing page is rendered and cached
+                // on the server: that fetch is nobody, and used to add one "view" a day to a listing
+                // whether a hundred people looked or none did. The page now reports each visitor's
+                // view itself — POST /listings/{id}/view (ListingViewController).
                 $deviceId = $request->input('device_id');
                 $cacheKey = "listing_{$found->id}_clicked_by_{$deviceId}";
 
-                if (! Cache::has($cacheKey)) {
+                if ($deviceId && ! Cache::has($cacheKey)) {
                     $found->timestamps = false;
                     $found->increment('clicks');
                     $found->timestamps = true;

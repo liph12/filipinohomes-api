@@ -6,6 +6,7 @@ use App\Http\Resources\PageBuilderResource;
 use App\Models\Agent;
 use App\Models\PageBuilder;
 use App\Natcon\Services\LandingCachePurger;
+use App\Services\Dashboard\AgentViewDays;
 use App\Services\PageBuilder\PageBuilderCachePurger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -374,9 +375,18 @@ class PageBuilderController extends Controller
         if (! Cache::has($cacheKey)) {
             $page->increment('impressions');
             Cache::put($cacheKey, true, $now->copy()->endOfDay());
+            $this->countWebsiteView($request, $page);
         }
 
         return response()->json(['success' => true]);
+    }
+
+    /** The same view, by Philippine day and by where its visitor came from — the agent dashboard's "Website views" and "Traffic Source". */
+    private function countWebsiteView(Request $request, PageBuilder $page): void
+    {
+        if ($page->agent_id) {
+            app(AgentViewDays::class)->record($request, (int) $page->agent_id, AgentViewDays::WEBSITE);
+        }
     }
 
     public function trackClick(Request $request, string $slug)
@@ -397,6 +407,7 @@ class PageBuilderController extends Controller
         if (! Cache::has($impKey)) {
             $page->increment('impressions');
             Cache::put($impKey, true, $now->copy()->endOfDay());
+            $this->countWebsiteView($request, $page);
         }
 
         // Count click once per day per device

@@ -149,6 +149,33 @@ class ClientInsightsService
         ];
     }
 
+    /**
+     * One agent's own client inquiries (the agent dashboard), one row each as inquiryRows() builds
+     * them: the ones addressed to them — a listing inquiry they are assigned, or a direct message.
+     *
+     * @param  array{0: \DateTimeInterface, 1: \DateTimeInterface}|null  $between  chats.created_at range (UTC)
+     */
+    public function inquiriesForAgent(int $agentUserId, ?array $between = null)
+    {
+        return $this->inquiryRows(null, $between, $agentUserId);
+    }
+
+    /**
+     * "Did you reply?" on the agent dashboard: repliesBetween()'s rules for one agent's inquiries — all
+     * time, or only those sent in a range.
+     *
+     * @param  array{0: \DateTimeInterface, 1: \DateTimeInterface}|null  $between  chats.created_at range (UTC)
+     */
+    public function repliesForAgent(int $agentUserId, ?array $between = null): array
+    {
+        $rows = $this->inquiriesForAgent($agentUserId, $between);
+
+        return [
+            'places' => $this->replies($rows),
+            'speed' => $this->replySpeed($rows),
+        ];
+    }
+
     /** "What a missed reply costs" on its own (the main dashboard), all time. */
     public function missedReplySummary(): array
     {
@@ -161,12 +188,31 @@ class ClientInsightsService
         return $this->missedReply($this->inquiryRows($clients->keys()->all()), $clients);
     }
 
-    /** @param  array{0: \DateTimeInterface, 1: \DateTimeInterface}|null  $between  chats.created_at range (UTC) */
-    private function inquiryRows(array $ids, ?array $between = null)
+    /**
+     * @param  array<int>|null  $ids  the clients' user ids; null = every client (looked up in the query)
+     * @param  array{0: \DateTimeInterface, 1: \DateTimeInterface}|null  $between  chats.created_at range (UTC)
+     * @param  int|null  $agentUserId  only the inquiries that are this agent's to answer
+     */
+    private function inquiryRows(?array $ids, ?array $between = null, ?int $agentUserId = null)
     {
         $agent = "CASE WHEN chats.type = 'agent' THEN chats.type_id ELSE conversations.agent_user_id END";
 
+        // One agent's inquiries are found by index first — the chats sent to them directly, and the
+        // chats of the conversations assigned to them — so the query below reads only those rows.
+        // Asked for outright, "this agent's" spans two tables and MySQL reads every chat to answer it:
+        // fine for the admin's all-clients report, not for a dashboard every agent opens.
+        $chatIds = null;
+        if ($agentUserId !== null) {
+            $chatIds = DB::table('chats')->where('type', 'agent')->where('type_id', $agentUserId)->pluck('id')
+                ->merge(DB::table('conversations')->where('agent_user_id', $agentUserId)->pluck('chat_id'))
+                ->unique()->values()->all();
+            if ($chatIds === []) {
+                return collect();
+            }
+        }
+
         return DB::table('chats')
+            ->when($chatIds !== null, fn ($q) => $q->whereIn('chats.id', $chatIds))
             ->leftJoin('conversations', fn ($j) => $j->on('conversations.chat_id', '=', 'chats.id')->whereNull('conversations.deleted_at'))
             ->leftJoin('listings', fn ($j) => $j->on('listings.id', '=', 'chats.type_id')->where('chats.type', 'listing'))
             // The listing's owner (listings.agent_id → agents.user_id) — the unanswered panel counts by owner.
@@ -178,7 +224,13 @@ class ClientInsightsService
             ->leftJoin('property_types', 'property_types.id', '=', 'property_subtypes.property_type_id')
             ->whereNull('chats.deleted_at')
             ->whereIn('chats.type', ['listing', 'agent'])
-            ->whereIn('chats.user_id', $ids)
+            ->when($ids !== null, fn ($q) => $q->whereIn('chats.user_id', $ids))
+            ->when($ids === null, fn ($q) => $q->whereIn('chats.user_id', fn ($s) => $s->from('users')
+                ->join('roles', 'roles.id', '=', 'users.role_id')->where('roles.name', 'client')->select('users.id')))
+            // Spelled out per type (not `{$agent} = ?`) so each half can use an index.
+            ->when($agentUserId !== null, fn ($q) => $q->where(fn ($w) => $w
+                ->where(fn ($d) => $d->where('chats.type', 'agent')->where('chats.type_id', $agentUserId))
+                ->orWhere(fn ($l) => $l->where('chats.type', 'listing')->where('conversations.agent_user_id', $agentUserId))))
             ->when($between, fn ($q) => $q->whereBetween('chats.created_at', $between))
             ->get([
                 'chats.user_id', 'chats.type', 'chats.type_id', 'chats.source', 'chats.created_at',
@@ -224,7 +276,7 @@ class ClientInsightsService
     }
 
     /** Whether an inquiry reached the agent (accepted) — the only ones a reply can be judged on. */
-    private static function reached($r): bool
+    public static function reached($r): bool
     {
         return $r->status === 'accepted' && $r->agent_user_id;
     }
