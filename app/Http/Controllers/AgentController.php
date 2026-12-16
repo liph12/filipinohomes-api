@@ -1001,26 +1001,7 @@ class AgentController extends Controller
 
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'first_name' => 'required|string|max:255',
-            'middle_name' => 'nullable|string|max:255',
-            'last_name' => 'required|string|max:255',
-            'suffix' => 'nullable|string|max:20',
-            'mobile_no' => 'required|string|max:20',
-            'whats_app_no' => 'nullable|string|max:20',
-            'address' => 'nullable|string|max:500',
-            'socials' => 'nullable|array',
-            'socials.facebook' => 'nullable|string|max:255',
-            'socials.instagram' => 'nullable|string|max:255',
-            'socials.twitter' => 'nullable|string|max:255',
-            'socials.linkedin' => 'nullable|string|max:255',
-            'socials.youtube' => 'nullable|string|max:255',
-            'socials.tiktok' => 'nullable|string|max:255',
-            'bio' => 'nullable|string',
-            'avatar' => 'nullable|string|url',
-            'geo_location' => 'nullable|array:lat,lng',
-            'birthdate' => 'nullable|date',
-            'gender' => 'nullable|string|in:male,female',
+        $validated = $request->validate(\App\Services\Agent\AgentProfileRules::rules() + [
             'user_id' => 'nullable|exists:users,id', // ← admin can pass a target user
         ]);
 

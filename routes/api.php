@@ -925,6 +925,25 @@ Route::middleware('strip.tags')->group(function () {
                 Route::apiResource('teams', TeamController::class)->only(['store', 'update', 'destroy']);
                 Route::apiResource('team-agents', TeamAgentController::class)->only(['store', 'update', 'destroy']);
 
+                // Configure an agent (admin Agents page): profile, sign-in and Leuterio Realty email, region, moving listings and
+                // inquiries to another agent, access, and merging a second account of the same person into this one.
+                Route::prefix('admin/agents/{agent}/config')->whereNumber('agent')->group(function () {
+                    $c = \App\Http\Controllers\Admin\AgentConfigController::class;
+                    Route::get('/', [$c, 'show']);
+                    Route::patch('/profile', [$c, 'profile']);
+                    Route::patch('/email', [$c, 'email'])->middleware('throttle:20,1,agent-config-email');
+                    Route::patch('/lr-email', [$c, 'lrEmail'])->middleware('throttle:20,1,agent-config-lr-email');
+                    Route::patch('/region', [$c, 'region']);
+                    Route::get('/transfer', [$c, 'transferPreview']);
+                    Route::post('/transfer-listings', [$c, 'transferListings'])->middleware('throttle:10,1,agent-config-transfer');
+                    Route::post('/transfer-inquiries', [$c, 'transferInquiries'])->middleware('throttle:10,1,agent-config-transfer');
+                    Route::post('/sign-out', [$c, 'signOut'])->middleware('throttle:10,1,agent-config-signout');
+                    Route::post('/send-code', [$c, 'sendCode'])->middleware('throttle:5,1,agent-config-code');
+                    Route::get('/merge-suggestions', [$c, 'mergeSuggestions']);
+                    Route::get('/merge-preview', [$c, 'mergePreview']);
+                    Route::post('/merge', [$c, 'merge'])->middleware('throttle:5,1,agent-config-merge');
+                });
+
                 // Reactivation requests from deactivated agents (accept / decline).
                 Route::get('/admin/reactivation-requests', [\App\Http\Controllers\ReactivationRequestController::class, 'index']);
                 Route::get('/admin/reactivation-requests/pending-count', [\App\Http\Controllers\ReactivationRequestController::class, 'pendingCount']);

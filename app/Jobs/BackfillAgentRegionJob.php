@@ -3,6 +3,8 @@
 namespace App\Jobs;
 
 use App\Models\Agent;
+use App\Models\Audit;
+use App\Services\Agent\AgentAdminAudit;
 use App\Services\LeuterioreRealty\LrApiService;
 use App\Support\OfficeRegionMap;
 use Illuminate\Bus\Queueable;
@@ -27,7 +29,9 @@ class BackfillAgentRegionJob implements ShouldQueue
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $tries = 3;
+
     public array $backoff = [30, 60, 120];
+
     public int $timeout = 1800;
 
     /** @param array<int> $agentIds */
@@ -36,8 +40,7 @@ class BackfillAgentRegionJob implements ShouldQueue
         public bool $remap = false,
         public bool $dryRun = false,
         public int $sleepMs = 200,
-    ) {
-    }
+    ) {}
 
     public function handle(): void
     {
@@ -65,8 +68,16 @@ class BackfillAgentRegionJob implements ShouldQueue
         $lr = app(LrApiService::class);
         $processed = $mapped = $unmapped = $noState = 0;
 
+        // An office region an admin set by hand in the Configure panel is theirs: the backfill never writes over it.
+        $held = Audit::query()->where('event', 'region_changed')->where('source', AgentAdminAudit::SOURCE)
+            ->where('auditable_type', Agent::class)->whereIn('auditable_id', $this->agentIds)->pluck('auditable_id')->flip();
+
         $agents = Agent::with('user:id,email')->whereIn('id', $this->agentIds)->get();
         foreach ($agents as $agent) {
+            if ($held->has($agent->id)) {
+                continue;
+            }
+
             if ($this->remap) {
                 $state = $agent->lr_state;
             } else {
@@ -89,7 +100,7 @@ class BackfillAgentRegionJob implements ShouldQueue
                 $cmd?->warn("  agent #{$agent->id}: state \"{$state}\" did not map to an office region.");
             }
 
-            if (!$this->dryRun) {
+            if (! $this->dryRun) {
                 $update = ['region' => $region];
                 if ($state !== '') {
                     $update['lr_state'] = $state;
