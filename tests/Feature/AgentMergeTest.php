@@ -2,11 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Mail\LoginOtpMailer;
 use App\Models\User;
+use App\Services\LeuterioreRealty\LrApiService;
 use App\Services\User\LoginUserService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Testing\TestResponse;
 use Tests\Concerns\CreatesAgentConfigTables;
 use Tests\TestCase;
@@ -132,6 +135,30 @@ class AgentMergeTest extends TestCase
 
         $this->assertArrayNotHasKey('listings', $answer['counts'], 'A\'s own listings are not "moved"');
         $this->assertSame('nvnv06@gmail.com', $answer['after']['email']);
+    }
+
+    public function test_a_one_time_code_sent_to_her_leuterio_email_goes_to_the_kept_account_and_never_asks_leuterio_realty(): void
+    {
+        Mail::fake();
+        $this->mock(LrApiService::class, fn ($m) => $m->shouldNotReceive('fetchAgentByEmail'));
+        $this->merge()->assertOk();
+        $users = DB::table('users')->count();
+
+        $this->app['auth']->forgetGuards();
+        $this->postJson('/api/auth-send-otp', ['email' => 'nvnv06@gmail.com'])->assertOk();
+
+        $this->assertSame($users, DB::table('users')->count(), 'no new account was made');
+        $this->assertMatchesRegularExpression('/^[A-Z0-9]{6}$/', (string) DB::table('users')->where('id', $this->aUser)->value('verification'));
+        Mail::assertSent(LoginOtpMailer::class, fn ($mail) => $mail->hasTo('nvnv06@gmail.com'));
+    }
+
+    public function test_the_kept_account_is_as_recently_seen_as_either_was(): void
+    {
+        DB::table('users')->where('id', $this->aUser)->update(['last_online_at' => null]);
+
+        $this->merge()->assertOk();
+
+        $this->assertSame(now()->subDays(4)->toDateTimeString(), (string) DB::table('users')->where('id', $this->aUser)->value('last_online_at'));
     }
 
     public function test_the_merge_is_logged_once_on_each_account_with_what_moved(): void

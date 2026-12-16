@@ -187,6 +187,11 @@ class AgentMerger
 
         if (! $dry) {
             $userUpdate = ['updated_at' => now()];
+            // Whichever account was seen last: the merged account is not "never online" because the other one was the one in use.
+            $seen = collect([$keep->user->last_online_at, $from->user->last_online_at])->filter()->max();
+            if ($seen !== null) {
+                $userUpdate['last_online_at'] = $seen;
+            }
             if ($useFrom) {
                 $userUpdate['email'] = $email;
             }

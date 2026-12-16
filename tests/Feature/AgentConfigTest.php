@@ -135,8 +135,16 @@ class AgentConfigTest extends TestCase
     {
         DB::table('agents')->where('id', $this->other)->update(['lr_email' => 'lr@olga.test']);
 
-        $this->patchJson($this->url('/email'), ['email' => 'olga@gmail.com'])->assertStatus(422)->assertJsonValidationErrors('email');
-        $this->patchJson($this->url('/email'), ['email' => 'lr@olga.test'])->assertStatus(422)->assertJsonValidationErrors('email');
+        // Another agent holds it: the answer names them and carries their id for the panel's "Merge" shortcut.
+        $this->patchJson($this->url('/email'), ['email' => 'olga@gmail.com'])->assertStatus(422)->assertJsonValidationErrors('email')
+            ->assertJsonPath('errors.merge_with.0', (string) $this->other)
+            ->assertJsonPath('errors.email.0', 'This address is already used by another account: Olga Other. If this is the same person, merge the two accounts instead.');
+        $this->patchJson($this->url('/email'), ['email' => 'lr@olga.test'])->assertStatus(422)->assertJsonValidationErrors('email')->assertJsonPath('errors.merge_with.0', (string) $this->other);
+
+        // A client (not an agent) holds it: refused, but there is nothing to merge.
+        $this->makeUser(self::CLIENT, ['name' => 'Cora', 'email' => 'cora@client.test']);
+        $this->patchJson($this->url('/email'), ['email' => 'cora@client.test'])->assertStatus(422)->assertJsonMissingPath('errors.merge_with')
+            ->assertJsonPath('errors.email.0', 'This address is already used by another account.');
         $this->patchJson($this->url('/email'), ['email' => 'old@gmail.com'])->assertStatus(422);
         $this->patchJson($this->url('/email'), ['email' => 'nonsense'])->assertStatus(422);
 

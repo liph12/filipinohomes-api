@@ -145,11 +145,11 @@ class AgentConfigService
             }
 
             if (User::query()->where('email', $email)->where('id', '!=', $user->id)->exists()) {
-                throw ValidationException::withMessages(['email' => 'This address is already used by another account.']);
+                throw $this->heldBy($email, $agent, 'This address is already used by another account');
             }
 
             if (Agent::query()->where('lr_email', $email)->where('id', '!=', $agent->id)->exists()) {
-                throw ValidationException::withMessages(['email' => 'This address is the Leuterio Realty email of another agent.']);
+                throw $this->heldBy($email, $agent, 'This address is the Leuterio Realty email of another agent');
             }
 
             DB::table('users')->where('id', $user->id)->update(['email' => $email, 'google_id' => null, 'updated_at' => now()]);
@@ -162,6 +162,27 @@ class AgentConfigService
 
             return $old;
         });
+    }
+
+    /**
+     * The refusal for an address another account holds. When that account is another current agent it is very likely the same
+     * person with a second account, so the answer names it and carries its id (`merge_with`) for the panel's "Merge these
+     * accounts" shortcut. The id is the agent's, which an admin can already see in the list.
+     */
+    private function heldBy(string $email, Agent $agent, string $what): ValidationException
+    {
+        $holder = Agent::query()->with('user')
+            ->where(fn ($q) => $q->where('lr_email', $email)->orWhereHas('user', fn ($u) => $u->where('email', $email)))
+            ->where('id', '!=', $agent->id)->first();
+
+        if ($holder === null || $holder->user?->role?->name !== 'agent') {
+            return ValidationException::withMessages(['email' => $what.'.']);
+        }
+
+        return ValidationException::withMessages([
+            'email' => sprintf('%s: %s. If this is the same person, merge the two accounts instead.', $what, AgentAdminAudit::nameOf($holder)),
+            'merge_with' => (string) $holder->id,
+        ]);
     }
 
     /**
