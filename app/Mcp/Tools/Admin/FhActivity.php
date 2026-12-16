@@ -57,7 +57,7 @@ final class FhActivity extends ReportTool
         return [
             'days' => $schema->integer()->min(1)->max(AuditLogReader::MAX_DAYS)->default(AuditLogReader::DEFAULT_DAYS)->description('How many days back, up to '.AuditLogReader::MAX_DAYS.' (default '.AuditLogReader::DEFAULT_DAYS.').'),
             'category' => $schema->string()->enum(AuditLogReader::CATEGORIES)->description('Only this category of the log.'),
-            'event' => $schema->string()->min(2)->max(40)->description('Only this event, as the log names it: created, updated, deleted, logged_in, audited, resubmitted, restored, user_blocked, admin_impersonated...'),
+            'event' => $schema->string()->min(2)->max(40)->description('Only this event, as the log names it: created, updated, deleted, logged_in, audited, resubmitted, restored, user_blocked, admin_impersonated, reassigned (a secretary or admin handed an inquiry to another agent: who, from which agent, to which)...'),
             'source' => $schema->string()->min(2)->max(64)->description('Only what came from this place, as the log names it (admin_status_dropdown, audit_modal, inquiry_close...). A row\'s own source says what to ask for.'),
             'role' => $schema->string()->enum(AuditLogReader::ROLES)->description('Only what a person of this role did.'),
             'who' => $schema->string()->min(AuditLogReader::MIN_CHARS)->max(AuditLogReader::MAX_CHARS)->description('Part of the name of the person who did it (every word has to be in it). Names only: no digits and no @ sign.'),

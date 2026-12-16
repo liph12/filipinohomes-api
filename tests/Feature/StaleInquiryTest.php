@@ -680,6 +680,53 @@ class StaleInquiryTest extends TestCase
         Mail::assertNotSent(MessageNotificationMailer::class);
     }
 
+    public function test_a_hand_over_is_logged_as_reassigned_with_who_from_whom_to_whom_why_and_where_from(): void
+    {
+        $this->as('sec');
+        $this->withHeaders(['User-Agent' => 'Mozilla/5.0 (Macintosh) Chrome/131.0'])->postJson("/api/inquiries/stale/{$this->id['i1']}/reassign", [
+            'from_agent_user_id' => $this->id['idleU'], 'agent_user_id' => $this->id['targetU'],
+        ])->assertOk();
+
+        $audit = DB::table('audits')->where('source', 'secretary_reassign')->where('auditable_id', $this->id['i1'])->sole();
+
+        $this->assertSame('reassigned', $audit->event);
+        $this->assertSame('inquiries', $audit->category);
+        $this->assertSame($this->id['sec'], (int) $audit->user_id);
+        $this->assertSame('127.0.0.1', $audit->ip_address);
+        $this->assertSame('Mozilla/5.0 (Macintosh) Chrome/131.0', $audit->user_agent);
+        $this->assertStringContainsString('/inquiries/stale/'.$this->id['i1'].'/reassign', (string) $audit->url);
+
+        $old = json_decode((string) $audit->old_values, true);
+        $new = json_decode((string) $audit->new_values, true);
+        $this->assertSame(['agent' => 'Ivan Idle', 'agent_user_id' => $this->id['idleU']], $old);
+        $this->assertSame('Tess Target', $new['agent']);
+        $this->assertSame($this->id['targetU'], $new['agent_user_id']);
+        $this->assertSame('inactive agent', $new['reasons']);
+        $this->assertArrayNotHasKey('batch', $new, 'a single hand-over is not part of a bulk action');
+        $this->assertStringNotContainsString('bulk action', (string) $audit->description);
+        $this->assertStringContainsString('from Ivan Idle to Tess Target', (string) $audit->description);
+    }
+
+    public function test_every_inquiry_of_a_bulk_move_shares_one_batch_id_that_can_be_searched_for(): void
+    {
+        $this->as('sec');
+        $this->bulk([['i1', 'idleU'], ['i2', 'activeU']], 'targetU')->assertOk();
+
+        $audits = DB::table('audits')->where('source', 'secretary_reassign')->orderBy('id')->get();
+        $this->assertCount(2, $audits);
+
+        $batches = $audits->map(fn ($a) => json_decode((string) $a->new_values, true)['batch'] ?? null)->unique()->values()->all();
+        $this->assertCount(1, $batches, 'one id for the whole action');
+        $this->assertNotNull($batches[0]);
+
+        $code = InquiryReassignmentService::batchCode($batches[0]);
+        $this->assertSame(6, strlen($code));
+
+        foreach ($audits as $audit) {
+            $this->assertStringContainsString(' · bulk action '.$code, (string) $audit->description);
+        }
+    }
+
     public function test_a_batch_is_capped_and_needs_an_agent_it_may_give_them_to(): void
     {
         $this->as('sec');

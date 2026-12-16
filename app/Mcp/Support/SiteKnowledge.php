@@ -467,6 +467,7 @@ final class SiteKnowledge
                 ['Which inquiries are waiting for approval?', 'fh_metric_records', 'inquiries.pending_now'],
                 ['Which inquiries did the agent never answer?', 'fh_metric_records', 'inquiries.hanging.no_reply'],
                 ['How many inquiries reached an agent less than a day ago and have no reply yet?', 'fh_metric', 'inquiries.waiting.under_24h'],
+                ['Who reassigned inquiries this week, and to which agent? (event reassigned)', 'fh_activity'],
             ],
             'see_also' => ['leads', 'inbox'],
         ];

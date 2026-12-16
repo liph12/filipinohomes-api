@@ -23,7 +23,9 @@ use Throwable;
  *   - conversations.agent_user_id is the new agent, and conversations.reassigned_at restarts the "no reply in 24 hours" clock
  *   - the new agent joins the chat (conversation_users), which is what lets them see and answer it
  *   - the original agent is taken out of the chat (every conversation of it): it leaves their inbox and they can no longer open it
- *   - one inquiry_reassignments row and one audit row say who moved it, from whom, to whom, and why
+ *   - one inquiry_reassignments row and one audit row say who moved it, from whom, to whom, and why. The audit row
+ *     (event "reassigned", System Logs) carries both agents' names, the reasons, the listing, where the person did it
+ *     from (IP, browser, page) and, for a bulk move, one batch id shared by every inquiry moved in that action
  * Nothing is written into the chat: the client is not told. The listing stays the original agent's.
  *
  * After the commit the new agent gets the same email and push an approved inquiry gives, and the original agent gets a short
@@ -38,7 +40,7 @@ class InquiryReassignmentService
      */
     public function reassign(User $actor, int $conversationId, int $fromAgentUserId, int $toAgentUserId): void
     {
-        $moved = $this->move($actor, $conversationId, $fromAgentUserId, $toAgentUserId);
+        $moved = $this->move($actor, $conversationId, $fromAgentUserId, $toAgentUserId, null);
 
         // Everything below leaves the database (email, push): it waits for the commit, and never undoes the hand-over.
         $this->notify($actor, $conversationId, $fromAgentUserId, $toAgentUserId, $moved['reasons'], $moved['listing']);
@@ -64,6 +66,8 @@ class InquiryReassignmentService
 
         $moved = [];
         $skipped = [];
+        // One id for the whole action, on every audit row it writes, so System Logs can show them as one.
+        $batch = (string) Str::uuid();
         $taken = [];   // from agent => [listing names] (by moved inquiry)
         $reasons = [];
         $seen = [];
@@ -78,7 +82,7 @@ class InquiryReassignmentService
             $seen[$id] = true;
 
             try {
-                $done = $this->move($actor, $id, (int) $item['from_agent_user_id'], $toAgentUserId);
+                $done = $this->move($actor, $id, (int) $item['from_agent_user_id'], $toAgentUserId, $batch);
             } catch (InquiryReassignmentException $e) {
                 $skipped[] = ['conversation_id' => $id, 'reason' => $e->getMessage()];
 
@@ -101,13 +105,14 @@ class InquiryReassignmentService
      * One inquiry: re-check everything under a lock, then change it. Throws InquiryReassignmentException (404/409/422) when it
      * cannot be moved.
      *
+     * @param  ?string  $batch  the bulk action this move is part of (null for a single hand-over)
      * @return array{reasons: list<string>, listing: ?string, chat_id: int}
      */
-    private function move(User $actor, int $conversationId, int $fromAgentUserId, int $toAgentUserId): array
+    private function move(User $actor, int $conversationId, int $fromAgentUserId, int $toAgentUserId, ?string $batch): array
     {
         $regions = $this->stale->regionsFor($actor);
 
-        return DB::transaction(function () use ($actor, $regions, $conversationId, $fromAgentUserId, $toAgentUserId): array {
+        return DB::transaction(function () use ($actor, $regions, $conversationId, $fromAgentUserId, $toAgentUserId, $batch): array {
             // Two people moving the same inquiry at once: the second waits here, then finds it already moved.
             $locked = DB::table('conversations')->where('id', $conversationId)->lockForUpdate()->first();
 
@@ -129,7 +134,7 @@ class InquiryReassignmentService
 
             $target = $this->stale->candidateQuery($regions, $fromAgentUserId, (int) $row->chat_id)
                 ->where('u.id', $toAgentUserId)
-                ->first(['u.id', 'u.name', 'a.region']);
+                ->first(['u.id', 'u.name', 'a.region', 'a.first_name', 'a.last_name']);
 
             if ($target === null) {
                 throw new InquiryReassignmentException('That agent cannot take this inquiry: they must be active, seen in the last '.$this->stale->thresholds()['inactive_days'].' days and in your regions.', 422);
@@ -162,7 +167,7 @@ class InquiryReassignmentService
                 'updated_at' => $now,
             ]);
 
-            $this->audit($actor, $conversationId, $row, $target, $reasons);
+            $this->audit($actor, $conversationId, $row, $target, $reasons, $batch);
 
             return ['reasons' => $reasons, 'listing' => $row->listing_name, 'chat_id' => (int) $row->chat_id];
         });
@@ -207,38 +212,76 @@ class InquiryReassignmentService
         });
     }
 
+    /** The event a hand-over is logged under in System Logs (category "inquiries", source "secretary_reassign"). */
+    public const AUDIT_EVENT = 'reassigned';
+
     /**
+     * One System Logs row for one hand-over: who did it (and from where), from which agent to which, why, on which
+     * listing, and the bulk action it belongs to. Names are kept as they were then, so the row still reads right after
+     * someone is renamed or removed.
+     *
      * @param  list<string>  $reasons
      */
-    private function audit(User $actor, int $conversationId, object $row, object $target, array $reasons): void
+    private function audit(User $actor, int $conversationId, object $row, object $target, array $reasons, ?string $batch): void
     {
         try {
+            $request = request();
+            $why = $reasons === [] ? 'stale' : implode(', ', array_map(fn ($r) => str_replace('_', ' ', $r), $reasons));
+            // Each agent as the screen named them (their profile name; the account's name when there is none).
+            $from = self::personName($row->agent_first_name ?? null, $row->agent_last_name ?? null, $row->agent_name ?? null) ?? 'the agent';
+            $to = self::personName($target->first_name ?? null, $target->last_name ?? null, $target->name ?? null) ?? 'the agent';
+
             Audit::create([
                 'user_id' => $actor->id,
                 'user_type' => User::class,
                 'user_role' => $actor->role?->name,
                 'user_name' => $actor->name,
-                'event' => 'updated',
+                'event' => self::AUDIT_EVENT,
                 'category' => 'inquiries',
                 'source' => 'secretary_reassign',
                 'auditable_type' => Conversation::class,
                 'auditable_id' => $conversationId,
                 'subject_label' => $row->listing_name,
                 'description' => sprintf(
-                    '%s passed the inquiry%s from %s to %s (%s)',
+                    '%s passed the inquiry%s from %s to %s (%s)%s',
                     $actor->name,
                     $row->listing_name ? " on {$row->listing_name}" : '',
-                    $row->agent_name ?? 'the agent',
-                    $target->name,
-                    $reasons === [] ? 'stale' : implode(', ', array_map(fn ($r) => str_replace('_', ' ', $r), $reasons)),
+                    $from,
+                    $to,
+                    $why,
+                    // The short code is what an admin types in System Logs' search to see the whole action.
+                    $batch === null ? '' : ' · bulk action '.self::batchCode($batch),
                 ),
-                'old_values' => ['agent_user_id' => (int) $row->agent_user_id],
-                'new_values' => ['agent_user_id' => (int) $target->id],
+                'old_values' => ['agent' => $from, 'agent_user_id' => (int) $row->agent_user_id],
+                'new_values' => array_filter([
+                    'agent' => $to,
+                    'agent_user_id' => (int) $target->id,
+                    'reasons' => $why,
+                    'listing' => $row->listing_name,
+                    'chat_id' => isset($row->chat_id) ? (int) $row->chat_id : null,
+                    'batch' => $batch,
+                ], fn ($value) => $value !== null && $value !== ''),
+                'url' => $request?->fullUrl(),
+                'ip_address' => $request?->ip(),
+                'user_agent' => $request === null ? null : substr((string) $request->userAgent(), 0, 1000),
             ]);
         } catch (Throwable $e) {
             // The hand-over is saved; a failed log line must not undo it (it is also in inquiry_reassignments).
             Log::warning('Inquiry reassignment audit write failed', ['conversation_id' => $conversationId, 'error' => $e->getMessage()]);
         }
+    }
+
+    private static function personName(mixed $first, mixed $last, mixed $account): ?string
+    {
+        $profile = trim(trim((string) $first).' '.trim((string) $last));
+
+        return $profile !== '' ? $profile : (trim((string) $account) !== '' ? trim((string) $account) : null);
+    }
+
+    /** The first six characters of a bulk action's id: short enough to read and to search for. */
+    public static function batchCode(string $batch): string
+    {
+        return substr(str_replace('-', '', $batch), 0, 6);
     }
 
     /**

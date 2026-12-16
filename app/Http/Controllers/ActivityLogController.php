@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Agent;
 use App\Models\Audit;
 use App\Models\User;
+use App\Services\Inquiry\InquiryReassignmentService;
 use App\Services\TeamLeadershipService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -161,7 +162,53 @@ class ActivityLogController extends Controller
         $perPage = max(1, min(100, (int) $request->input('per_page', 25)));
 
         $query = Audit::query()->latest('id');
+        $this->applyFilters($query, $request);
 
+        $paginated = $query->paginate($perPage);
+        $rows = self::scrubRows($paginated->items() ? array_map(
+            fn($m) => $m->toArray(),
+            $paginated->items()
+        ) : []);
+
+        // Enrich each row with `user_is_team_leader` so the frontend
+        // can render the TEAM LEADER badge variant on TL agents
+        // (otherwise they'd display as plain AGENT, since user_role
+        // only captures the base role name). Computed at read time —
+        // the audit row stores no TL flag, and historical accuracy
+        // (was-TL-at-the-time) isn't critical for the admin UI's
+        // current-state badge.
+        $userIds = array_values(array_unique(array_filter(array_map(
+            fn ($row) => isset($row['user_id']) ? (int) $row['user_id'] : null,
+            $rows
+        ))));
+        if (!empty($userIds)) {
+            $tlMap = app(TeamLeadershipService::class)->isTeamLeaderBulk($userIds);
+            foreach ($rows as &$row) {
+                $uid = isset($row['user_id']) ? (int) $row['user_id'] : 0;
+                $row['user_is_team_leader'] = $uid ? ($tlMap[$uid] ?? false) : false;
+            }
+            unset($row);
+        }
+
+        return response()->json([
+            'data'         => $rows,
+            'current_page' => $paginated->currentPage(),
+            'last_page'    => $paginated->lastPage(),
+            'per_page'     => $paginated->perPage(),
+            'total'        => $paginated->total(),
+            'from'         => $paginated->firstItem(),
+            'to'           => $paginated->lastItem(),
+        ]);
+    }
+
+    /**
+     * The filters the list and the export share (see index() for what each means), so a file holds exactly the rows the
+     * page showed.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<Audit>  $query
+     */
+    private function applyFilters($query, Request $request): void
+    {
         if ($category = $request->input('category')) {
             $cats = is_array($category) ? $category : explode(',', (string) $category);
             $cats = array_values(array_filter(array_map('trim', $cats)));
@@ -255,42 +302,6 @@ class ActivityLogController extends Controller
                   ->orWhere('description', 'like', $like);
             });
         }
-
-        $paginated = $query->paginate($perPage);
-        $rows = self::scrubRows($paginated->items() ? array_map(
-            fn($m) => $m->toArray(),
-            $paginated->items()
-        ) : []);
-
-        // Enrich each row with `user_is_team_leader` so the frontend
-        // can render the TEAM LEADER badge variant on TL agents
-        // (otherwise they'd display as plain AGENT, since user_role
-        // only captures the base role name). Computed at read time —
-        // the audit row stores no TL flag, and historical accuracy
-        // (was-TL-at-the-time) isn't critical for the admin UI's
-        // current-state badge.
-        $userIds = array_values(array_unique(array_filter(array_map(
-            fn ($row) => isset($row['user_id']) ? (int) $row['user_id'] : null,
-            $rows
-        ))));
-        if (!empty($userIds)) {
-            $tlMap = app(TeamLeadershipService::class)->isTeamLeaderBulk($userIds);
-            foreach ($rows as &$row) {
-                $uid = isset($row['user_id']) ? (int) $row['user_id'] : 0;
-                $row['user_is_team_leader'] = $uid ? ($tlMap[$uid] ?? false) : false;
-            }
-            unset($row);
-        }
-
-        return response()->json([
-            'data'         => $rows,
-            'current_page' => $paginated->currentPage(),
-            'last_page'    => $paginated->lastPage(),
-            'per_page'     => $paginated->perPage(),
-            'total'        => $paginated->total(),
-            'from'         => $paginated->firstItem(),
-            'to'           => $paginated->lastItem(),
-        ]);
     }
 
     /**
@@ -541,18 +552,25 @@ class ActivityLogController extends Controller
             'from'   => 'nullable|date',
             'to'     => 'nullable|date',
             'format' => 'required|in:csv,json',
+            // The same filters as the list (see applyFilters), so the file holds what the page showed.
+            'category'     => 'nullable|string|max:200',
+            'event'        => 'nullable|string|max:64',
+            'source'       => 'nullable|string|max:64',
+            'client'       => 'nullable|string|max:16',
+            'platform'     => 'nullable|string|max:16',
+            'user_id'      => 'nullable|integer',
+            'role'         => 'nullable|string|max:32',
+            'subject_id'   => 'nullable|integer',
+            'subject_type' => 'nullable|string|max:191',
+            'search'       => 'nullable|string|max:200',
         ]);
 
         $query = Audit::query()->orderBy('id');
-        if (!empty($data['from'])) {
-            $query->whereDate('created_at', '>=', $data['from']);
-        }
-        if (!empty($data['to'])) {
-            $query->whereDate('created_at', '<=', $data['to']);
-        }
+        $this->applyFilters($query, $request);
 
         $stamp    = now()->format('Ymd-His');
-        $filename = "activity-logs-{$stamp}.{$data['format']}";
+        $reassigned = ($data['event'] ?? null) === InquiryReassignmentService::AUDIT_EVENT;
+        $filename = ($reassigned ? 'reassigned-inquiries' : 'activity-logs')."-{$stamp}.{$data['format']}";
 
         // CSV columns mirror the shape the activity-logs page already
         // surfaces. JSON dump includes the full row including
@@ -564,6 +582,44 @@ class ActivityLogController extends Controller
             'auditable_type', 'auditable_id', 'subject_label',
             'description', 'ip_address', 'url',
         ];
+
+        // Filtered to hand-overs of inquiries: who did it, from which agent to which, why and from where, one row each.
+        if ($data['format'] === 'csv' && $reassigned) {
+            return new StreamedResponse(function () use ($query) {
+                $handle = fopen('php://output', 'w');
+                fputcsv($handle, ['id', 'when_manila', 'reassigned_by', 'role', 'from_agent', 'to_agent', 'listing', 'reasons', 'bulk_batch', 'conversation_id', 'ip_address', 'browser']);
+                $query->chunkById(500, function ($chunk) use ($handle) {
+                    // Rows from before the names were kept as values: look the agents up, once for the whole chunk.
+                    $ids = $chunk->flatMap(fn ($r) => [(int) ($r->old_values['agent_user_id'] ?? 0), (int) ($r->new_values['agent_user_id'] ?? 0)])->filter()->unique()->all();
+                    $names = $ids === [] ? collect() : User::query()->whereIn('id', $ids)->pluck('name', 'id');
+
+                    foreach ($chunk as $row) {
+                        $old = (array) $row->old_values;
+                        $new = (array) $row->new_values;
+                        $batch = $new['batch'] ?? null;
+
+                        fputcsv($handle, [
+                            $row->id,
+                            $row->created_at?->copy()->timezone('Asia/Manila')->format('Y-m-d H:i:s'),
+                            $row->user_name,
+                            $row->user_role,
+                            $old['agent'] ?? $names[(int) ($old['agent_user_id'] ?? 0)] ?? '',
+                            $new['agent'] ?? $names[(int) ($new['agent_user_id'] ?? 0)] ?? '',
+                            $new['listing'] ?? $row->subject_label,
+                            $new['reasons'] ?? '',
+                            $batch === null ? '' : InquiryReassignmentService::batchCode((string) $batch),
+                            $row->auditable_id,
+                            $row->ip_address,
+                            $row->user_agent,
+                        ]);
+                    }
+                });
+                fclose($handle);
+            }, 200, [
+                'Content-Type'        => 'text/csv; charset=UTF-8',
+                'Content-Disposition' => "attachment; filename=\"{$filename}\"",
+            ]);
+        }
 
         if ($data['format'] === 'csv') {
             return new StreamedResponse(function () use ($query, $csvColumns) {
