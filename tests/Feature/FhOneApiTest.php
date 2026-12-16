@@ -282,7 +282,7 @@ class FhOneApiTest extends TestCase
 
         // Only counts can be split, and each family by what its rows carry.
         $this->assertSame(array_keys(BreakdownService::DIMENSIONS), $metrics['deals.sold']['breakdowns']);
-        $this->assertSame(['team', 'agent'], $metrics['inquiries.hanging.total']['breakdowns']);
+        $this->assertSame(['team', 'office_region', 'agent'], $metrics['inquiries.hanging.total']['breakdowns']);
         $this->assertSame(['team', 'office_region', 'agent'], $metrics['leads.waiting']['breakdowns']);
         $this->assertSame(['team', 'office_region'], $metrics['agents.active']['breakdowns']);
         $this->assertSame([], $metrics['listings.ppsqm_sale']['breakdowns']);
@@ -701,7 +701,8 @@ class FhOneApiTest extends TestCase
             ['listings.added', ['team', 'office_region', 'project', 'city', 'province', 'category', 'type', 'agent']],
             ['deals.total', ['team', 'project', 'city', 'type', 'agent']],
             ['inquiries.received', ['team', 'agent', 'project']],
-            ['inquiries.hanging.total', ['team', 'agent']],
+            ['inquiries.hanging.total', ['team', 'office_region', 'agent']],
+            ['inquiries.answered', ['team', 'office_region', 'agent']],
             ['leads.all', ['team', 'office_region', 'agent']],
             ['leads.waiting', ['team', 'office_region']],
             ['agents.active', ['team', 'office_region']],

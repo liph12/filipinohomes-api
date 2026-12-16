@@ -343,7 +343,7 @@ final class SiteKnowledge
                 'A chat lead reaches an agent when a listing inquiry is approved, or when a client messages the agent directly.',
                 'A chat lead is answered when a person on the agent\'s side replies in the FH chat (the assistant\'s automatic messages do not count). Calls, texts and WhatsApp count only when the agent marked the inquiry as contacted. One with no reply after 24 hours counts as never answered.',
                 'Leads that went to an agent who did nothing on FH in the same days are counted on their own ("Leads to agents not on FH").',
-                'Where to see them: Listing Inquiries and Messages (chat leads), Unanswered Inquiries (approved inquiries with no reply), Buyer & Seller Leads (briefs), and the AI Report\'s Leads and inquiries page. fh_inquiry_summary gives one day\'s inquiries by office region (what the secretaries and team leaders get by email each morning).',
+                'Where to see them: Listing Inquiries and Messages (chat leads), Unanswered Inquiries (approved inquiries with no reply), Buyer & Seller Leads (briefs), and the AI Report\'s Leads and inquiries page. fh_inquiry_summary gives inquiries by office region for a day or a period (what the secretaries and team leaders get by email each morning), with each region\'s agents.',
                 'Only a buyer\'s brief is graded: '.$grades.'.',
             ],
             'pages' => [
@@ -468,6 +468,9 @@ final class SiteKnowledge
                 ['Which inquiries did the agent never answer?', 'fh_metric_records', 'inquiries.hanging.no_reply'],
                 ['How many inquiries reached an agent less than a day ago and have no reply yet?', 'fh_metric', 'inquiries.waiting.under_24h'],
                 ['Who reassigned inquiries this week, and to which agent? (event reassigned)', 'fh_activity'],
+                ['How many inquiries came in Cebu this month, and which agents got them? (from and to, region)', 'fh_inquiry_summary'],
+                ['Which inquiries are unanswered in Davao right now? (region)', 'fh_inquiries'],
+                ['Which regions have answered the fewest inquiries?', 'fh_metric_breakdown', 'inquiries.answered', 'office_region'],
             ],
             'see_also' => ['leads', 'inbox'],
         ];

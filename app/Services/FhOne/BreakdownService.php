@@ -66,7 +66,9 @@ final class BreakdownService
     /**
      * What a metric can be split by. Only counts can: a median or a total of
      * people isn't a sum of its parts. The inquiry lifecycle and the lead
-     * sources are grouped by the agent (or the office) their rows carry.
+     * sources are grouped by the agent (or the office) their rows carry. The
+     * lifecycle's office is the listing owner's, the one its `office_region`
+     * filter uses, so the cells add up to the metric asked for that region.
      *
      * @return list<string>
      */
@@ -80,7 +82,7 @@ final class BreakdownService
 
         return match ($def['family']) {
             'listing' => array_keys(self::DIMENSIONS),
-            'lifecycle' => ['team', 'agent'],
+            'lifecycle' => ['team', 'office_region', 'agent'],
             'lead' => ['team', 'office_region', 'agent'],
             'agent' => ['team', 'office_region'],
             default => [],
@@ -180,9 +182,9 @@ final class BreakdownService
         [$base, $id] = $this->engine->source($key, $range, $now, $filters);
 
         $result = match ($family) {
-            'lifecycle' => (clone $base)
-                ->selectRaw("t.agent_id as a, t.agent_id as d, COUNT(DISTINCT {$id}) as n")
-                ->groupBy('t.agent_id')->get(),
+            'lifecycle' => $by === 'office_region'
+                ? (clone $base)->selectRaw("t.office as d, t.agent_id as a, COUNT(DISTINCT {$id}) as n")->groupBy('t.office', 't.agent_id')->get()
+                : (clone $base)->selectRaw("t.agent_id as a, t.agent_id as d, COUNT(DISTINCT {$id}) as n")->groupBy('t.agent_id')->get(),
             'lead' => (clone $base)
                 ->selectRaw("ld.office as d, ld.agent_id as a, COUNT(DISTINCT {$id}) as n")
                 ->groupBy('ld.office', 'ld.agent_id')->get(),

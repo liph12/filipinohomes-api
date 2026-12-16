@@ -13,6 +13,7 @@ use App\Support\LeftCompany;
 use App\Support\OfficeRegionMap;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * The listing inquiries of one Manila day, by office region or for one team: what the daily summary emails say and what the admin
@@ -51,6 +52,12 @@ final class InquiryDaySummary
 
     public const LISTED_LISTINGS = 5;
 
+    /** The agents listed for a region over a period (the daily email lists LISTED_AGENTS). */
+    public const LISTED_AGENTS_RANGE = 50;
+
+    /** The longest period one question may cover, in days. */
+    public const MAX_RANGE_DAYS = 92;
+
     /**
      * One day's inquiries, read once: pass this to forDay() and forAgents() any number of times.
      *
@@ -58,7 +65,30 @@ final class InquiryDaySummary
      */
     public function load(string $date): array
     {
-        $range = ReportRange::between($date, $date);
+        return $this->loadRange($date, $date);
+    }
+
+    /**
+     * The inquiries of a period (first and last Manila day, both included), read once: pass this to forRange() and drill() any
+     * number of times. With $detailed each row also says how long it has waited and who held it before its latest hand-over
+     * (Reassign Inquiries), which the admin tool shows; the daily emails do not ask for it and read exactly what they always did.
+     *
+     * @return array{date: string, from: string, to: string, detailed: bool, rows: list<array<string, mixed>>, agents: array<int, array{id: int, name: string, region: string}>, clients: array<int, string>, listings: array<int, object>}
+     */
+    public function loadRange(string $from, string $to, bool $detailed = false): array
+    {
+        $range = ReportRange::between($from, $to);
+
+        // reassigned_at comes with the Reassign Inquiries migration: a host that has not run it yet reads without it.
+        $columns = ['c.id', 'c.chat_id', 'c.status', 'c.created_at', 'c.agent_user_id', 'ch.user_id as client_id', 'l.id as listing_id', 'la.user_id as owner_user_id'];
+
+        if ($detailed) {
+            $columns[] = 'c.reviewed_at';
+
+            if (Schema::hasColumn('conversations', 'reassigned_at')) {
+                $columns[] = 'c.reassigned_at';
+            }
+        }
 
         $found = DB::table('conversations as c')
             ->join('chats as ch', 'ch.id', '=', 'c.chat_id')
@@ -72,10 +102,14 @@ final class InquiryDaySummary
             ->where('c.created_at', '<', $range->toUtc())
             ->orderBy('c.created_at')
             ->orderBy('c.id')
-            ->get(['c.id', 'c.chat_id', 'c.status', 'c.created_at', 'c.agent_user_id', 'ch.user_id as client_id', 'l.id as listing_id', 'la.user_id as owner_user_id']);
+            ->get($columns);
 
         $answered = $this->answered($found->pluck('id')->all());
-        $agents = $this->agents($found->map(fn (object $row): int => (int) ($row->agent_user_id ?? $row->owner_user_id ?? 0))->filter()->unique()->values()->all());
+        $handedFrom = $detailed ? $this->handedOverFrom($found->pluck('id')->all()) : [];
+        $agents = $this->agents(array_values(array_unique(array_filter([
+            ...$found->map(fn (object $row): int => (int) ($row->agent_user_id ?? $row->owner_user_id ?? 0))->all(),
+            ...array_values($handedFrom),
+        ]))));
         $rows = [];
 
         foreach ($found as $row) {
@@ -96,10 +130,14 @@ final class InquiryDaySummary
                     $status === 'closed' => 'closed',
                     default => 'not_answered',
                 },
-            ];
+            ] + (! $detailed ? [] : [
+                // Since when it has been waiting: handed over, else approved, else sent. Only a person's reply stops it.
+                'waiting_since' => (string) ($row->reassigned_at ?? $row->reviewed_at ?? $row->created_at),
+                'handed_over_from' => $handedFrom[(int) $row->id] ?? null,
+            ]);
         }
 
-        return ['date' => $date, ...$this->names($rows), 'rows' => $rows, 'agents' => $agents];
+        return ['date' => $from, 'from' => $from, 'to' => $to, 'detailed' => $detailed, ...$this->names($rows), 'rows' => $rows, 'agents' => $agents];
     }
 
     /**
@@ -136,6 +174,60 @@ final class InquiryDaySummary
     }
 
     /**
+     * The same by-region numbers for a period: each region's totals, its agents (all of them up to LISTED_AGENTS_RANGE), its
+     * most inquired listings; the inquiries one by one come from drill(), a page at a time.
+     *
+     * @param  string|null  $region  one office region (or `unassigned`) instead of every region that had an inquiry
+     * @param  array<string, mixed>  $loaded  loadRange()'s answer
+     * @return array{from: string, to: string, label: string, totals: array<string, int>, regions: array<string, array<string, mixed>>}
+     */
+    public function forRange(array $loaded, ?string $region = null): array
+    {
+        $rows = collect($loaded['rows'])->groupBy('region');
+
+        if ($region !== null) {
+            $rows = $rows->only([$region]);
+        }
+
+        $regions = [];
+        $totals = self::zero();
+
+        foreach (self::order($rows->keys()->all()) as $key) {
+            $regions[$key] = $this->region((string) $key, self::labelOf((string) $key), 'region', $rows->get($key)->all(), $loaded, self::LISTED_AGENTS_RANGE);
+
+            foreach ($totals as $name => $n) {
+                $totals[$name] = $n + $regions[$key]['totals'][$name];
+            }
+        }
+
+        return [
+            'from' => (string) $loaded['from'],
+            'to' => (string) $loaded['to'],
+            'label' => self::rangeLabel((string) $loaded['from'], (string) $loaded['to']),
+            'totals' => $totals,
+            'regions' => $regions,
+        ];
+    }
+
+    /**
+     * One region's inquiries one by one, a page at a time: the ones that need someone first (not answered, then waiting for
+     * approval), then the rest, each in the order they came in. Narrowed to one state and/or one agent (the agents row's id).
+     *
+     * @param  array<string, mixed>  $loaded  loadRange()'s answer
+     * @return array{total: int, inquiries: list<array<string, mixed>>}
+     */
+    public function drill(array $loaded, string $region, ?string $state, ?int $agentId, int $page, int $perPage): array
+    {
+        $rows = array_values(array_filter($loaded['rows'], fn (array $row): bool => $row['region'] === $region
+            && ($state === null || $row['state'] === $state)
+            && ($agentId === null || ($loaded['agents'][(int) $row['agent_user_id']]['id'] ?? 0) === $agentId)));
+
+        $list = $this->inquiryList($rows, $loaded);
+
+        return ['total' => count($list), 'inquiries' => array_slice($list, max(0, $page - 1) * $perPage, $perPage)];
+    }
+
+    /**
      * The inquiries of the agents one person looks after (a team leader's team), shaped like one entry of forDay()['regions'].
      *
      * @param  list<int>  $agentUserIds  the accounts of those agents
@@ -149,6 +241,15 @@ final class InquiryDaySummary
         $rows = array_values(array_filter($loaded['rows'], fn (array $row): bool => isset($ids[$row['agent_user_id']])));
 
         return $this->region('team', $label, 'team', $rows, $loaded);
+    }
+
+    /** "December 1 to December 15, 2026" (one year shown when both days are in it). */
+    public static function rangeLabel(string $from, string $to): string
+    {
+        $a = Carbon::createFromFormat('!Y-m-d', $from, ReportRange::TZ);
+        $b = Carbon::createFromFormat('!Y-m-d', $to, ReportRange::TZ);
+
+        return $from === $to ? self::dayLabel($from) : ($a->year === $b->year ? $a->format('F j').' to '.$b->format('F j, Y') : $a->format('F j, Y').' to '.$b->format('F j, Y'));
     }
 
     public static function dayLabel(string $date): string
@@ -187,12 +288,11 @@ final class InquiryDaySummary
      * @param  array<string, mixed>  $loaded  load()'s answer
      * @return array<string, mixed>
      */
-    private function region(string $key, string $label, string $kind, array $rows, array $loaded): array
+    private function region(string $key, string $label, string $kind, array $rows, array $loaded, int $agentLimit = self::LISTED_AGENTS): array
     {
         $totals = self::zero();
         $agents = [];
         $listings = [];
-        $inquiries = [];
 
         foreach ($rows as $row) {
             $state = (string) $row['state'];
@@ -210,25 +310,9 @@ final class InquiryDaySummary
             $listingId = (int) $row['listing_id'];
             $listings[$listingId] = ($listings[$listingId] ?? 0) + 1;
 
-            $listing = $loaded['listings'][$listingId] ?? null;
-            $inquiries[] = [
-                'chat_id' => (int) $row['chat_id'],
-                'sort' => (string) $row['received_at'].'#'.str_pad((string) $row['chat_id'], 12, '0', STR_PAD_LEFT),
-                'time' => Carbon::parse((string) $row['received_at'], 'UTC')->setTimezone(ReportRange::TZ)->format('g:i A'),
-                'client' => $loaded['clients'][(int) $row['client_id']] ?? 'A client',
-                'listing' => $listing->name ?? 'A listing',
-                'listing_id' => $listingId,
-                'agent' => $agentUserId === 0 ? 'No agent' : ($agent['name'] ?? 'An agent'),
-                'state' => $state,
-                'state_label' => self::STATE_LABELS[$state],
-            ];
         }
 
-        // What needs someone first (not answered, then waiting for approval), then the rest, each in the order they came in: a long
-        // day is cut after LISTED_INQUIRIES, and the cut must not take away exactly the ones to act on.
-        $needs = ['not_answered' => 0, 'pending_approval' => 1];
-        usort($inquiries, fn (array $a, array $b): int => [$needs[$a['state']] ?? 2, $a['sort']] <=> [$needs[$b['state']] ?? 2, $b['sort']]);
-        $inquiries = array_map(fn (array $inquiry): array => array_diff_key($inquiry, ['sort' => true]), $inquiries);
+        $inquiries = $this->inquiryList($rows, $loaded);
 
         usort($agents, fn (array $a, array $b): int => [$b['received'], $b['not_answered'], $a['name']] <=> [$a['received'], $a['not_answered'], $b['name']]);
         arsort($listings);
@@ -254,12 +338,102 @@ final class InquiryDaySummary
             'kind' => $kind,
             'label' => $label,
             'totals' => $totals,
-            'agents' => array_slice($agents, 0, self::LISTED_AGENTS),
-            'agents_more' => max(0, count($agents) - self::LISTED_AGENTS),
+            'agents' => array_slice($agents, 0, $agentLimit),
+            'agents_more' => max(0, count($agents) - $agentLimit),
             'top_listings' => $top,
             'inquiries' => array_slice($inquiries, 0, self::LISTED_INQUIRIES),
             'inquiries_more' => max(0, count($inquiries) - self::LISTED_INQUIRIES),
         ];
+    }
+
+    /**
+     * The inquiries as lines. What needs someone comes first (not answered, then waiting for approval), then the rest, each in the
+     * order they came in: a long day is cut after LISTED_INQUIRIES, and the cut must not take away exactly the ones to act on.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     * @param  array<string, mixed>  $loaded
+     * @return list<array<string, mixed>>
+     */
+    private function inquiryList(array $rows, array $loaded): array
+    {
+        $inquiries = array_map(fn (array $row): array => $this->inquiryEntry($row, $loaded), $rows);
+
+        $needs = ['not_answered' => 0, 'pending_approval' => 1];
+        usort($inquiries, fn (array $a, array $b): int => [$needs[$a['state']] ?? 2, $a['sort']] <=> [$needs[$b['state']] ?? 2, $b['sort']]);
+
+        return array_map(fn (array $inquiry): array => array_diff_key($inquiry, ['sort' => true]), $inquiries);
+    }
+
+    /**
+     * One inquiry as a line. With a detailed load (the admin tool) it also says which day, the agent's id and office region, how
+     * many hours it has waited for a person and who held it before its latest hand-over.
+     *
+     * @param  array<string, mixed>  $row
+     * @param  array<string, mixed>  $loaded
+     * @return array<string, mixed>
+     */
+    private function inquiryEntry(array $row, array $loaded): array
+    {
+        $state = (string) $row['state'];
+        $agentUserId = (int) $row['agent_user_id'];
+        $agent = $loaded['agents'][$agentUserId] ?? null;
+        $listingId = (int) $row['listing_id'];
+        $listing = $loaded['listings'][$listingId] ?? null;
+        $at = Carbon::parse((string) $row['received_at'], 'UTC')->setTimezone(ReportRange::TZ);
+
+        $entry = [
+            'chat_id' => (int) $row['chat_id'],
+            'sort' => (string) $row['received_at'].'#'.str_pad((string) $row['chat_id'], 12, '0', STR_PAD_LEFT),
+            'time' => $at->format('g:i A'),
+            'client' => $loaded['clients'][(int) $row['client_id']] ?? 'A client',
+            'listing' => $listing->name ?? 'A listing',
+            'listing_id' => $listingId,
+            'agent' => $agentUserId === 0 ? 'No agent' : ($agent['name'] ?? 'An agent'),
+            'state' => $state,
+            'state_label' => self::STATE_LABELS[$state],
+        ];
+
+        if (! ($loaded['detailed'] ?? false)) {
+            return $entry;
+        }
+
+        $waiting = in_array($state, ['not_answered', 'pending_approval'], true);
+        $from = $row['handed_over_from'] ?? null;
+
+        return $entry + [
+            'date' => $at->format('Y-m-d'),
+            'agent_id' => (int) ($agent['id'] ?? 0),
+            'agent_region' => self::labelOf((string) $row['region']),
+            'waited_hours' => $waiting ? round(max(0, Carbon::now()->diffInMinutes(Carbon::parse((string) $row['waiting_since'], 'UTC'), true)) / 60, 1) : null,
+            'handed_over_from' => $from === null ? null : ($loaded['agents'][(int) $from]['name'] ?? 'An agent'),
+        ];
+    }
+
+    /**
+     * Who held each of these conversations before its latest hand-over (Reassign Inquiries): conversation id => the agent's account.
+     * A host that has not run that migration has no hand-overs.
+     *
+     * @param  list<int|string>  $conversationIds
+     * @return array<int, int>
+     */
+    private function handedOverFrom(array $conversationIds): array
+    {
+        if (! Schema::hasTable('inquiry_reassignments')) {
+            return [];
+        }
+
+        $from = [];
+
+        foreach (array_chunk($conversationIds, 500) as $ids) {
+            // Oldest first, so the latest hand-over is the one left.
+            foreach (DB::table('inquiry_reassignments')->whereIn('conversation_id', $ids)->orderBy('id')->get(['conversation_id', 'from_agent_user_id']) as $row) {
+                if ($row->from_agent_user_id !== null) {
+                    $from[(int) $row->conversation_id] = (int) $row->from_agent_user_id;
+                }
+            }
+        }
+
+        return $from;
     }
 
     public const STATE_LABELS = [

@@ -1256,7 +1256,7 @@ class FhMyInboxTest extends TestCase
             ['chat_id', 'status', 'status_means', 'sent_at', 'approved_at', 'listing', 'agent', 'client', 'contact', 'flags', 'messages_in_thread', 'messages_shown', 'earlier_messages_not_shown', 'messages', 'link', 'links', 'note'],
             array_keys(app(InboxReader::class)->thread($this->id['e1'])),
         );
-        $this->assertSame(['queue', 'meaning', 'order', 'filters', 'count', 'paging', 'of_which', 'rows', 'links', 'note'], array_keys(app(InquiriesService::class)->answer([])));
+        $this->assertSame(['queue', 'meaning', 'order', 'filters', 'count', 'paging', 'of_which', 'by_region', 'rows', 'links', 'note'], array_keys(app(InquiriesService::class)->answer([])));
     }
 
     // ── Every row says where it opens ───────────────────────────────────────

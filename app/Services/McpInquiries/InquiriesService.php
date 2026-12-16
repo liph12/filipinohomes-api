@@ -9,9 +9,13 @@ use App\Mcp\Support\McpRole;
 use App\Mcp\Support\RecordLinks;
 use App\Services\Inquiry\InquiryAiReplyService;
 use App\Services\Inquiry\UnansweredInquiryService;
+use App\Services\Reports\Digest\InquiryDaySummary;
+use App\Services\Reports\Executive\ReportContext;
 use App\Services\Reports\Executive\ReportQueries;
 use App\Services\Reports\Executive\ReportRange;
+use App\Services\Reports\Executive\TeamDirectory;
 use App\Support\LeftCompany;
+use App\Support\OfficeRegionMap;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -89,7 +93,14 @@ final class InquiriesService
 
         [$page, $perPage] = McpPage::of($input);
 
+        $region = isset($input['region']) ? (string) $input['region'] : null;
+
+        if ($region !== null && ! in_array($region, [...OfficeRegionMap::REGIONS, 'unassigned'], true)) {
+            throw new InvalidArgumentException('region has to be one of: '.implode(', ', [...OfficeRegionMap::REGIONS, 'unassigned']).'.');
+        }
+
         $filters = [
+            'region' => $region,
             'from' => $days === null ? null : ReportRange::between(Carbon::now(ReportRange::TZ)->subDays($days - 1)->toDateString(), ReportRange::today())->fromUtc(),
             'agent_user_id' => isset($input['agent_id']) ? $this->agentUserId((int) $input['agent_id']) : null,
             'listing_id' => isset($input['listing_id']) ? (int) $input['listing_id'] : null,
@@ -107,6 +118,7 @@ final class InquiriesService
                 'days' => $days,
                 'agent_id' => isset($input['agent_id']) ? (int) $input['agent_id'] : null,
                 'listing_id' => $filters['listing_id'],
+                'region' => $region,
             ], fn (mixed $value): bool => $value !== null),
             'count' => count($answer['rows']),
             'paging' => McpPage::meta($answer['total'], $page, $perPage),
@@ -134,12 +146,14 @@ final class InquiriesService
     // ── Waiting for approval ────────────────────────────────────────────────
 
     /**
-     * @param  array{from: string|null, agent_user_id: int|null, listing_id: int|null}  $filters
+     * @param  array{region: string|null, from: string|null, agent_user_id: int|null, listing_id: int|null}  $filters
      * @return array<string, mixed>
      */
     private function pending(array $filters, int $page, int $perPage): array
     {
-        $base = function () use ($filters): Builder {
+        $regionSql = self::regionSql('pcv.agent_user_id', 'listings.agent_id');
+
+        $base = function (bool $withRegion = true) use ($filters, $regionSql): Builder {
             $query = $this->reports->pendingInquiries();
 
             // Not an inquiry for someone who has left Filipino Homes, or on a listing of theirs.
@@ -156,6 +170,10 @@ final class InquiriesService
 
             if ($filters['listing_id'] !== null) {
                 $query->where('listings.id', $filters['listing_id']);
+            }
+
+            if ($withRegion && $filters['region'] !== null) {
+                self::whereRegion($query, $filters['region'], $regionSql);
             }
 
             return $query;
@@ -176,6 +194,7 @@ final class InquiriesService
                 'listings.visibility as listing_visibility', 'owner.status as listing_agent_status', 'owner.deleted_at as listing_agent_deleted_at',
                 'chats.user_id as client_user_id', 'inq.name as client_name', 'clag.first_name as client_first', 'clag.last_name as client_last', 'inq_role.name as client_role',
                 'cag.id as agent_id', 'cag.first_name as agent_first', 'cag.last_name as agent_last', 'cau.name as agent_account_name', 'cag.status as agent_status',
+                DB::raw("{$regionSql} as holder_region"),
                 DB::raw('NULL as office_number_at'), DB::raw('NULL as office_number_source'),
                 ...InquiryFacts::onFileColumns('inq', 'clag', 'client'),
             ])
@@ -189,7 +208,7 @@ final class InquiriesService
             'order' => 'The longest waiting first.',
             'total' => $total,
             'rows' => $this->rows($rows, 'pending_approval'),
-            'extra' => [],
+            'extra' => ['by_region' => $this->byRegion($base(false), 'chats.id', $regionSql)],
             'page_link' => McpLinks::adminInquiries(),
             'note' => 'An admin accepts or rejects these on the Listing Inquiries page (links.queue_page); nothing here can. "sent_at" is when the client sent it, and "waiting" counts from then. Open links.thread on a row to read the thread, where an admin also sees how to reach the client.',
         ];
@@ -198,12 +217,14 @@ final class InquiriesService
     // ── Approved, and nobody has answered ───────────────────────────────────
 
     /**
-     * @param  array{from: string|null, agent_user_id: int|null, listing_id: int|null}  $filters
+     * @param  array{region: string|null, from: string|null, agent_user_id: int|null, listing_id: int|null}  $filters
      * @return array<string, mixed>
      */
     private function unansweredQueue(array $filters, int $page, int $perPage): array
     {
-        $base = function (string $filter = 'all') use ($filters): Builder {
+        $regionSql = self::regionSql('c.agent_user_id', 'l.agent_id');
+
+        $base = function (string $filter = 'all', bool $withRegion = true) use ($filters, $regionSql): Builder {
             $query = $this->unanswered->queue($filter);
 
             // Not an inquiry for someone who has left Filipino Homes, or on a listing of theirs. Done here and not in
@@ -221,6 +242,10 @@ final class InquiriesService
 
             if ($filters['listing_id'] !== null) {
                 $query->where('ch.type_id', $filters['listing_id']);
+            }
+
+            if ($withRegion && $filters['region'] !== null) {
+                self::whereRegion($query, $filters['region'], $regionSql);
             }
 
             return $query;
@@ -244,6 +269,7 @@ final class InquiriesService
                 'l.visibility as listing_visibility', 'lo.status as listing_agent_status', 'lo.deleted_at as listing_agent_deleted_at',
                 'ch.user_id as client_user_id', 'cu.name as client_name', 'ca.first_name as client_first', 'ca.last_name as client_last', 'cr.name as client_role',
                 'a.id as agent_id', 'a.first_name as agent_first', 'a.last_name as agent_last', 'au.name as agent_account_name', 'a.status as agent_status',
+                DB::raw("{$regionSql} as holder_region"),
                 'esc.created_at as office_number_at', 'esc.source as office_number_source',
                 ...InquiryFacts::onFileColumns('cu', 'ca', 'client'),
             ])
@@ -260,10 +286,61 @@ final class InquiriesService
             'extra' => ['of_which' => [
                 'given_the_office_number' => $total === 0 ? 0 : $count('office_number'),
                 'agent_not_on_fh' => $total === 0 ? 0 : $count('inactive_agent'),
-            ]],
+            ], 'by_region' => $this->byRegion($base('all', false), 'c.id', $regionSql)],
             'page_link' => McpLinks::adminUnansweredInquiries(),
             'note' => 'of_which counts, within the same filters, the inquiries where the assistant already gave the client the office number (given_the_office_number: they may be calling) and those whose agent has not logged in or been active on FH for the assistant\'s "inactive after" '.$this->facts->inactiveDays().' days (agent_not_on_fh). "waiting" counts from when the inquiry was approved, as the page does. Open links.thread on a row to read the thread, where an admin also sees how to reach the client.',
         ];
+    }
+
+    // ── By region ───────────────────────────────────────────────────────────
+
+    /**
+     * The office region of whoever an inquiry belongs to, in SQL: the agent it was given to, or, while nobody has been given it
+     * (it still waits for approval), the agent who owns the listing: the rule of the daily inquiry summary (InquiryDaySummary), so
+     * the two answer alike. The agent's own row, the oldest that is not removed.
+     */
+    private static function regionSql(string $agentUserColumn, string $listingAgentColumn): string
+    {
+        return "(CASE WHEN {$agentUserColumn} IS NOT NULL"
+            ." THEN (SELECT hr.region FROM agents hr WHERE hr.user_id = {$agentUserColumn} AND hr.deleted_at IS NULL ORDER BY hr.id LIMIT 1)"
+            ." ELSE (SELECT ho.region FROM agents ho WHERE ho.id = {$listingAgentColumn}) END)";
+    }
+
+    /** Only the inquiries of one office region (or `unassigned`: a region that is missing or not one of the map's), as the AI Report reads a region. */
+    private static function whereRegion(Builder $query, string $region, string $regionSql): void
+    {
+        if ($region === 'unassigned') {
+            $marks = implode(',', array_fill(0, count(OfficeRegionMap::REGIONS), '?'));
+            $query->whereRaw("({$regionSql} IS NULL OR LOWER(RTRIM({$regionSql})) NOT IN ({$marks}))", OfficeRegionMap::REGIONS);
+
+            return;
+        }
+
+        $query->whereRaw("LOWER(RTRIM({$regionSql})) = ?", [$region]);
+    }
+
+    /**
+     * How the queue (with every filter but the region) divides by region, most first, so one answer shows where the inquiries are.
+     *
+     * @return list<array{region: string, label: string, count: int}>
+     */
+    private function byRegion(Builder $query, string $idColumn, string $regionSql): array
+    {
+        $counts = [];
+
+        // The region is worked out per inquiry first and counted after: MySQL (only_full_group_by) does not take a grouping on a
+        // subquery that reads the row. Distinct, because a join (the assistant's escalations) can repeat an inquiry.
+        $each = $query->select(DB::raw("{$regionSql} as r"), DB::raw("{$idColumn} as cid"))->distinct();
+
+        foreach (DB::query()->fromSub($each, 'q')->select('q.r', DB::raw('COUNT(*) as n'))->groupBy('q.r')->get() as $row) {
+            $key = ReportContext::officeOf($row->r === null ? null : (string) $row->r);
+            $counts[$key] = ($counts[$key] ?? 0) + (int) $row->n;
+        }
+
+        $rows = array_map(fn (string $key): array => ['region' => $key, 'label' => InquiryDaySummary::labelOf($key), 'count' => $counts[$key]], array_keys($counts));
+        usort($rows, fn (array $a, array $b): int => [$b['count'], $a['label']] <=> [$a['count'], $b['label']]);
+
+        return $rows;
     }
 
     // ── One row ─────────────────────────────────────────────────────────────
@@ -282,8 +359,9 @@ final class InquiriesService
         $away = $queue === 'unanswered' ? $this->facts->away(array_map(fn (object $row): int => (int) $row->agent_user_id, $found)) : [];
         $pageLink = $queue === 'unanswered' ? McpLinks::adminUnansweredInquiries() : McpLinks::adminInquiries();
         $leftClients = $this->leftUsers(array_map(fn (object $row): ?int => $row->client_user_id === null ? null : (int) $row->client_user_id, $found));
+        $teams = app(TeamDirectory::class);
 
-        return array_map(function (object $row) use ($heard, $away, $queue, $pageLink, $leftClients): array {
+        return array_map(function (object $row) use ($heard, $away, $queue, $pageLink, $leftClients, $teams): array {
             $clientLeft = $row->client_user_id !== null && isset($leftClients[(int) $row->client_user_id]);
 
             // Waiting counts from the approval for an approved inquiry (as the page does), from the sending otherwise.
@@ -321,8 +399,11 @@ final class InquiriesService
                     'id' => $row->agent_id === null ? null : (int) $row->agent_id,
                     'name' => InquiryFacts::name($row->agent_first, $row->agent_last, $row->agent_account_name),
                     'status' => $row->agent_status,
+                    'team' => $row->agent_id === null ? null : $teams->name($teams->teamOf((int) $row->agent_id)),
                     'link' => $row->agent_id === null ? null : RecordLinks::agent(McpRole::Admin, (int) $row->agent_id, null, false),
                 ],
+                // The office region the inquiry counts in: its agent's, else the listing owner's (the by-region summary's rule).
+                'region' => InquiryDaySummary::labelOf(ReportContext::officeOf($row->holder_region === null ? null : (string) $row->holder_region)),
                 // Someone who asked and has since left Filipino Homes is not named.
                 'client' => $clientLeft ? ['name' => self::FORMER_MEMBER, 'role' => null] : [
                     // A client by their account's name; an agent or an admin who asked, by the name on their profile.
