@@ -551,6 +551,33 @@ class ListingService
         }
     }
 
+    /**
+     * The name a listing's property keeps when the listing is saved.
+     *
+     * A project listing's property is named after its PROJECT, never after the listing's title. A save that does not
+     * send the project again (the audit and edit forms often leave it out) still has one: the project the property is
+     * already linked to. Without that fallback the title was written over the project's name (a card read "For Rent:
+     * City Suites Ultima Studio…" in place of "City Suites Ultima"), and the name flipped back and forth with every
+     * save, depending on whether the form sent the project. An ordinary listing's property carries the listing's own
+     * name, as it always has.
+     */
+    public function propertyNameOnUpdate(Property $property, ?Project $project, bool $isProject, array $data): ?string
+    {
+        $linkedProject = $project ?? ($isProject && $property->project_id ? $property->project : null);
+
+        if ($isProject && $linkedProject) {
+            return $linkedProject->name;
+        }
+        if ($isProject && isset($data['project']['name'])) {
+            return $data['project']['name'];
+        }
+        if (! $isProject && isset($data['name'])) {
+            return $data['name'];
+        }
+
+        return $property->name;
+    }
+
     public function updateListing(array $data, Listing $listing, Agent $agent): Listing
     {
         if (isset($data['property_subtype_id'], $data['property_type_id'])) {
@@ -574,14 +601,7 @@ class ListingService
             ]));
             $propertyAttribute->update($attributeData);
 
-            $propertyName = $property->name;
-            if ($isProject && $project) {
-                $propertyName = $project->name;
-            } elseif ($isProject && isset($data['project']['name'])) {
-                $propertyName = $data['project']['name'];
-            } elseif (isset($data['name'])) {
-                $propertyName = $data['name'];
-            }
+            $propertyName = $this->propertyNameOnUpdate($property, $project, $isProject, $data);
 
             $propertyFields = [
                 'address', 'photos', 'amenities', 'description',
