@@ -7,8 +7,10 @@ use App\Services\Listing\PropertyGeoResolver;
 use App\Services\Maps\MapUsageRecorder;
 use App\Services\Office\GoogleGeocodingService;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\Sanctum;
 use RuntimeException;
@@ -110,6 +112,38 @@ class MapUsageTest extends TestCase
         } catch (RuntimeException) {
         }
         $this->assertSame(1, (int) DB::table('map_usage_days')->where('outcome', 'error')->sum('calls'));
+    }
+
+    public function test_a_refusal_from_google_is_logged_with_its_reason_once_per_ten_minutes_and_never_with_the_key(): void
+    {
+        Cache::flush();
+        Log::spy();
+        $denied = ['status' => 'REQUEST_DENIED', 'error_message' => 'The provided API key is expired.'];
+        Http::fake(['maps.googleapis.com/*' => Http::sequence()->push($denied)->push($denied)->push($denied)->push(['status' => 'OVER_QUERY_LIMIT'])]);
+        $geocoder = app(GoogleGeocodingService::class);
+
+        foreach ([1, 2, 3] as $attempt) {
+            try {
+                $geocoder->reverseGeocode(10.3, 123.9, 'backfill');
+                $this->fail('A refused Google answer should throw.');
+            } catch (RuntimeException $e) {
+                $this->assertStringContainsString('REQUEST_DENIED (The provided API key is expired.)', $e->getMessage());
+                $this->assertStringNotContainsString('server-key', $e->getMessage());
+            }
+        }
+
+        // Three refusals, one line, with Google's reason and no key.
+        Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context) => str_contains($message, 'refused by Google')
+            && $context === ['status' => 'REQUEST_DENIED', 'reason' => 'The provided API key is expired.']);
+
+        // A different status is its own line, and forward lookups are logged the same way.
+        try {
+            $geocoder->geocode('IT Park, Cebu', 'facility_admin');
+            $this->fail('A refused Google answer should throw.');
+        } catch (RuntimeException $e) {
+            $this->assertSame('Google Geocoding returned status OVER_QUERY_LIMIT.', $e->getMessage());
+        }
+        Log::shouldHaveReceived('warning')->twice();
     }
 
     public function test_while_the_provider_is_openstreetmap_geocoding_never_touches_google(): void

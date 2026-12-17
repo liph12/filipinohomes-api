@@ -5,7 +5,9 @@ namespace App\Services\Office;
 use App\Http\Controllers\MapSettingsController;
 use App\Services\Maps\MapUsageRecorder;
 use App\Services\Maps\OsmGeocoder;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
 
@@ -114,7 +116,7 @@ class GoogleGeocodingService
         }
 
         if ($status !== 'OK') {
-            throw new RuntimeException('Google Geocoding returned status '.$status.'.');
+            throw $this->refused('Google Geocoding', $status, $payload);
         }
 
         $location = $payload['results'][0]['geometry']['location'] ?? null;
@@ -182,7 +184,7 @@ class GoogleGeocodingService
             return null;
         }
         if ($status !== 'OK') {
-            throw new RuntimeException('Google reverse geocoding returned status '.$status.'.');
+            throw $this->refused('Google reverse geocoding', $status, $payload);
         }
 
         // Pull the first component of each type across all results (the first
@@ -208,6 +210,27 @@ class GoogleGeocodingService
             'formatted' => $payload['results'][0]['formatted_address'] ?? null,
             'source' => 'google',
         ];
+    }
+
+    /**
+     * Google answered, but not with a result (REQUEST_DENIED, OVER_QUERY_LIMIT, ...). Its own reason (for example "The
+     * provided API key is expired.") goes into the exception and into the log, once per status every ten minutes so a
+     * backfill of hundreds of pins does not write hundreds of lines. Callers catch these and move on, so without a log
+     * line a dead key looks like nothing at all. The key itself is never written.
+     */
+    private function refused(string $what, string $status, array $payload): RuntimeException
+    {
+        $reason = trim((string) ($payload['error_message'] ?? ''));
+
+        try {
+            if (Cache::add('google-geocoding-refused:'.$status, 1, 600)) {
+                Log::warning($what.' refused by Google', ['status' => $status, 'reason' => $reason !== '' ? $reason : null]);
+            }
+        } catch (Throwable) {
+            // logging must never hide the failure itself
+        }
+
+        return new RuntimeException($what.' returned status '.$status.($reason !== '' ? ' ('.$reason.')' : '').'.');
     }
 
     private function normalizeAddress(string $address): string
