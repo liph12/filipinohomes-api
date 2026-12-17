@@ -245,6 +245,13 @@ class SyncLrAgentStatus extends Command
                         ->where('agents.lr_employment_lookup', LrApiService::LOOKUP_FOUND)
                         ->whereNull('agents.lr_team_name'));
                 }
+
+                // Same for the role and FIRE count the Duplicate Names page reads.
+                if (\App\Support\LrFireSchema::columnsReady()) {
+                    $q->orWhere(fn ($q) => $q->where('agents.status', 'active')
+                        ->where('agents.lr_employment_lookup', LrApiService::LOOKUP_FOUND)
+                        ->whereNull('agents.lr_role_id'));
+                }
             })
             ->orderByRaw('CASE WHEN agents.lr_employment_checked_at IS NULL THEN 0 ELSE 1 END')
             ->orderByRaw("CASE WHEN agents.status = 'active' THEN 0 ELSE 1 END")

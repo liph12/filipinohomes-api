@@ -23,6 +23,7 @@ final class AgentAdminAudit
     public const EVENTS = [
         'agent_profile_edited', 'email_changed', 'lr_email_changed', 'region_changed', 'listings_transferred',
         'inquiries_transferred', 'accounts_merged', 'signed_out_everywhere', 'sign_in_code_sent',
+        'duplicate_dismissed', 'duplicate_restored',
     ];
 
     /** The short code an admin types in System Logs' search to find every row of one action. */

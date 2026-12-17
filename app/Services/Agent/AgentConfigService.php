@@ -254,6 +254,10 @@ class AgentConfigService
             $reset += ['lr_team_id' => null, 'lr_team_name' => null, 'lr_is_leader' => null];
         }
 
+        if (\App\Support\LrFireSchema::columnsReady()) {
+            $reset += ['lr_fire_certificates' => null, 'lr_role_id' => null];
+        }
+
         return $reset;
     }
 

@@ -2,6 +2,7 @@
 
 namespace App\Services\LeuterioreRealty;
 
+use App\Support\LrFireSchema;
 use App\Support\LrTeamSchema;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -83,6 +84,34 @@ class LrEmploymentRecorder
 
         if (is_array($lookup['team'] ?? null)) {
             $this->recordTeam($agentId, $lookup['team']);
+        }
+
+        $this->recordProfile($agentId, $lookup);
+    }
+
+    /**
+     * Write down the LR role and FIRE certificate count (agents.lr_role_id, lr_fire_certificates). Found hits only, in a
+     * statement of its own that never throws, for the same reason as recordTeam(): the columns arrive with a migration run
+     * by hand, and a missing one must not stop the employment record.
+     *
+     * @param  array{fire_certificates?: ?int, role_id?: ?int}  $lookup
+     */
+    public function recordProfile(int $agentId, array $lookup): void
+    {
+        if (! LrFireSchema::columnsReady()) {
+            return;
+        }
+
+        try {
+            DB::table('agents')->where('id', $agentId)->update([
+                'lr_fire_certificates' => $lookup['fire_certificates'] ?? null,
+                'lr_role_id' => $lookup['role_id'] ?? null,
+            ]);
+        } catch (Throwable $e) {
+            Log::warning('LR profile: could not record an agent\'s role and FIRE count', [
+                'agent_id' => $agentId,
+                'error' => substr($e->getMessage(), 0, 300),
+            ]);
         }
     }
 

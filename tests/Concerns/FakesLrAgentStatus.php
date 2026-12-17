@@ -39,9 +39,9 @@ trait FakesLrAgentStatus
      * @param  array{name: string, id?: int, leader?: bool}|null  $team  the sales team LR has them on (null = the payload
      *                                                                   has no team block at all)
      */
-    protected function lrHit(?string $status, int $remaining = 50, ?array $team = null): Closure
+    protected function lrHit(?string $status, int $remaining = 50, ?array $team = null, array $extra = []): Closure
     {
-        return fn (string $email) => $this->lrReply($email, $status, $remaining, $team);
+        return fn (string $email) => $this->lrReply($email, $status, $remaining, $team, $extra);
     }
 
     /**
@@ -49,9 +49,10 @@ trait FakesLrAgentStatus
      *
      * @param  array{name: string, id?: int, leader?: bool}|null  $team
      */
-    protected function lrReply(string $email, ?string $status, int $remaining = 50, ?array $team = null): PromiseInterface
+    protected function lrReply(string $email, ?string $status, int $remaining = 50, ?array $team = null, array $extra = []): PromiseInterface
     {
-        $payload = ['id' => 1, 'email' => $email, 'status' => $status];
+        // $extra: more top-level keys of LR's payload, e.g. ['roleId' => 4, 'fire_certificates' => 3, 'name' => 'Novie V'].
+        $payload = $extra + ['id' => 1, 'email' => $email, 'status' => $status];
 
         if ($team !== null) {
             // The shape of LR's login payload: team.isleader, and the team itself under team.sales_team.

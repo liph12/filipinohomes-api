@@ -1498,6 +1498,12 @@ Route::middleware('strip.tags')->group(function () {
                 Route::get('/admin/lr-match/not-found', [\App\Http\Controllers\Admin\LrMatchController::class, 'notFound']);
                 Route::post('/admin/lr-match/agents/{agent}/lr-email', [\App\Http\Controllers\Admin\LrMatchController::class, 'lrEmail'])->whereNumber('agent')->middleware('throttle:20,1');
                 Route::post('/admin/lr-match/agents/{agent}/release', [\App\Http\Controllers\Admin\LrMatchController::class, 'release'])->whereNumber('agent')->middleware('throttle:30,1');
+                // Duplicate Names: same first + last name on more than one account, with LR's answer for each address.
+                Route::get('/admin/duplicate-names', [\App\Http\Controllers\Admin\DuplicateNamesController::class, 'index']);
+                Route::get('/admin/duplicate-names/export', [\App\Http\Controllers\Admin\DuplicateNamesController::class, 'export'])->middleware('throttle:10,1,duplicate-names-export');
+                Route::post('/admin/duplicate-names/dismiss', [\App\Http\Controllers\Admin\DuplicateNamesController::class, 'dismiss'])->middleware('throttle:30,1,duplicate-names-dismiss');
+                Route::post('/admin/duplicate-names/restore', [\App\Http\Controllers\Admin\DuplicateNamesController::class, 'restore'])->middleware('throttle:30,1,duplicate-names-dismiss');
+                Route::post('/admin/duplicate-names/check-lr', [\App\Http\Controllers\Admin\DuplicateNamesController::class, 'checkLr'])->middleware('throttle:30,1,duplicate-names-lr');
                 Route::get('/admin/secretaries', [\App\Http\Controllers\Admin\SecretaryRegionController::class, 'index']);
                 Route::put('/admin/secretaries/{user}/regions', [\App\Http\Controllers\Admin\SecretaryRegionController::class, 'update']);
                 Route::get('/admin/inquiry-summary/settings', [\App\Http\Controllers\Admin\InquirySummaryController::class, 'show']);

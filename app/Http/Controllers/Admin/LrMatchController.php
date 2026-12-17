@@ -357,6 +357,10 @@ class LrMatchController extends Controller
             $reset += ['lr_team_id' => null, 'lr_team_name' => null, 'lr_is_leader' => null];
         }
 
+        if (\App\Support\LrFireSchema::columnsReady()) {
+            $reset += ['lr_fire_certificates' => null, 'lr_role_id' => null];
+        }
+
         $agent->auditSource = 'lr_match_email';
         $agent->auditDescription = 'LR Match: an admin linked a Leuterio Realty email';
 

@@ -93,7 +93,7 @@ class LrApiService
      * page shows it before an admin links an address, so a wrong one is seen as somebody else's name. It is null for
      * anything but a found hit, and nothing else of the payload leaves this class.
      *
-     * @return array{result: string, status: ?string, http_status: ?int, remaining: ?int, error: ?string, team: ?array{id: ?int, name: string, is_leader: bool}, name: ?string}
+     * @return array{result: string, status: ?string, http_status: ?int, remaining: ?int, error: ?string, team: ?array{id: ?int, name: string, is_leader: bool}, name: ?string, fire_certificates: ?int, role_id: ?int}
      */
     public function lookupAgentStatus(string $email): array
     {
@@ -138,10 +138,15 @@ class LrApiService
             status: LrAgentStatus::normalize($body['status']),
             http: $code,
             remaining: $remaining,
-        ), ['team' => self::teamOf($body), 'name' => self::nameOf($body)]);
+        ), [
+            'team' => self::teamOf($body),
+            'name' => self::nameOf($body),
+            'fire_certificates' => self::fireOf($body),
+            'role_id' => is_numeric($body['roleId'] ?? null) ? (int) $body['roleId'] : null,
+        ]);
     }
 
-    /** @return array{result: string, status: ?string, http_status: ?int, remaining: ?int, error: ?string, team: ?array{id: ?int, name: string, is_leader: bool}, name: ?string} */
+    /** @return array{result: string, status: ?string, http_status: ?int, remaining: ?int, error: ?string, team: ?array{id: ?int, name: string, is_leader: bool}, name: ?string, fire_certificates: ?int, role_id: ?int} */
     private function statusLookup(string $result, ?string $status = null, ?int $http = null, ?int $remaining = null, ?string $error = null): array
     {
         return [
@@ -152,7 +157,17 @@ class LrApiService
             'error' => $error !== null ? substr($error, 0, 500) : null,
             'team' => null,
             'name' => null,
+            'fire_certificates' => null,
+            'role_id' => null,
         ];
+    }
+
+    /** FIRE certificates LR counts for the agent, as a plain number (capped to the column's width); null when LR sends none. */
+    private static function fireOf(array $body): ?int
+    {
+        $n = $body['fire_certificates'] ?? null;
+
+        return is_numeric($n) && (int) $n >= 0 ? min((int) $n, 65535) : null;
     }
 
     /** The person's name in an agent payload, on one line; null when LR sends none. */
@@ -202,6 +217,19 @@ class LrApiService
     public function isAllowedRole(array $lrData): bool
     {
         return in_array($lrData['roleId'] ?? null, self::ALLOWED_LR_ROLES, true);
+    }
+
+    /**
+     * Would an LR agent with this role and FIRE count pass today's sign-in rule? The one definition the sign-in path
+     * and the Duplicate Names page share: an allowed role, and for the roles that need it, at least 3 FIRE certificates.
+     */
+    public static function qualifies(?int $roleId, ?int $fireCertificates): bool
+    {
+        if (! in_array($roleId, self::ALLOWED_LR_ROLES, true)) {
+            return false;
+        }
+
+        return ! in_array($roleId, self::FIRE_CHECK_REQUIRED_ROLES, true) || ($fireCertificates ?? 0) >= 3;
     }
 
     public function requiresFireCheck(array $lrData): bool
