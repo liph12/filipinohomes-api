@@ -860,6 +860,85 @@ class ListingHeatmapAreaTest extends TestCase
         $this->assertSame(0, $this->mapMarkers(['area_level' => 'province', 'area_id' => 83])['total']);
     }
 
+    // ───────────────────────── All Listings: "Listed" year ─────────────────────────
+
+    /** Every listing in mid-2026, then 113 in 2023, and 101 + 124 in 2024 (124 at its last UTC minute). */
+    private function spreadListingYears(): void
+    {
+        DB::table('listings')->update(['created_at' => '2026-06-01 10:00:00']);
+        DB::table('listings')->where('id', 113)->update(['created_at' => '2023-06-01 10:00:00']);
+        DB::table('listings')->where('id', 101)->update(['created_at' => '2024-03-10 10:00:00']);
+        DB::table('listings')->where('id', 124)->update(['created_at' => '2024-12-31 23:59:00']);
+    }
+
+    public function test_all_listings_counts_each_year_only_when_asked(): void
+    {
+        $this->spreadListingYears();
+        $total = $this->allListings([])['total'];
+
+        $this->assertArrayNotHasKey('years', $this->allListings([])['counts']);
+        $this->assertNull($this->allListings(['years' => 1, 'skip_counts' => 1])['counts']);
+
+        $years = $this->allListings(['years' => 1])['counts']['years'];
+        $this->assertSame([
+            ['year' => 2023, 'count' => 1],
+            ['year' => 2024, 'count' => 2],
+            ['year' => 2026, 'count' => $total - 3],
+        ], $years);
+        $this->assertSame($total, array_sum(array_column($years, 'count')), 'the years add up to the list');
+    }
+
+    public function test_a_listed_year_shows_exactly_its_count_and_the_menu_keeps_every_year(): void
+    {
+        $this->spreadListingYears();
+        $all = $this->allListings(['years' => 1])['counts']['years'];
+
+        foreach ($all as ['year' => $year, 'count' => $count]) {
+            $picked = $this->allListings(['years' => 1, 'listed_year' => $year]);
+            $this->assertSame($count, $picked['total'], "{$year}: the list is the menu's count");
+            $this->assertSame($all, $picked['counts']['years'], "{$year}: picking a year leaves the others in the menu");
+        }
+
+        $this->assertSame([101, 124], $this->allListings(['listed_year' => 2024, 'sort' => 'oldest'])['ids']);
+        $this->assertSame(0, $this->allListings(['listed_year' => 2025])['total'], '23:59 on 31 Dec stays in its year');
+        $this->assertSame(1, $this->mapMarkers(['listed_year' => 2024])['total'], 'the map follows the year (101 has coordinates)');
+    }
+
+    public function test_the_year_menu_follows_the_other_filters(): void
+    {
+        $this->spreadListingYears();
+
+        // Sold: 101 (2024) and 116 (2026). Leased: 114 (2026). Private: 104 (2026).
+        $this->assertSame(
+            [['year' => 2024, 'count' => 1], ['year' => 2026, 'count' => 1]],
+            $this->allListings(['years' => 1, 'status' => 'sold'])['counts']['years'],
+        );
+        $this->assertSame([['year' => 2026, 'count' => 1]], $this->allListings(['years' => 1, 'status' => 'leased'])['counts']['years']);
+        $this->assertSame([['year' => 2026, 'count' => 1]], $this->allListings(['years' => 1, 'visibility' => 'private'])['counts']['years']);
+        $this->assertSame(
+            [['year' => 2024, 'count' => 1]],
+            $this->allListings(['years' => 1, 'area_level' => 'city', 'area_id' => 1, 'status' => 'sold'])['counts']['years'],
+            'the heatmap area link narrows the menu too',
+        );
+    }
+
+    public function test_a_listed_year_that_is_not_a_year_is_ignored(): void
+    {
+        $this->spreadListingYears();
+        $total = $this->allListings([])['total'];
+
+        foreach (['abc', '24', '-2024', '2024; drop', ''] as $junk) {
+            $this->assertSame($total, $this->allListings(['listed_year' => $junk])['total'], "'{$junk}'");
+        }
+    }
+
+    public function test_oldest_first_puts_the_oldest_listing_on_top(): void
+    {
+        $this->spreadListingYears();
+
+        $this->assertSame([113, 101, 124], array_slice($this->allListings(['sort' => 'oldest', 'per_page' => 50])['ids'], 0, 3));
+    }
+
     // ───────────────────────── helpers ─────────────────────────
 
     /**
@@ -939,7 +1018,7 @@ class ListingHeatmapAreaTest extends TestCase
      * as meta.total — read before the resources render (they need tables this
      * fixture does not build).
      *
-     * @return array{total: int, counts: ?array}
+     * @return array{total: int, counts: ?array, ids: list<int>}
      */
     private function allListings(array $query, string $role = 'admin', int $userId = 1): array
     {
@@ -948,7 +1027,11 @@ class ListingHeatmapAreaTest extends TestCase
 
         $collection = app(ListingController::class)->allListings($request);
 
-        return ['total' => $collection->resource->total(), 'counts' => $collection->additional['counts'] ?? null];
+        return [
+            'total' => $collection->resource->total(),
+            'counts' => $collection->additional['counts'] ?? null,
+            'ids' => $collection->resource->getCollection()->pluck('id')->map(fn ($id) => (int) $id)->all(),
+        ];
     }
 
     /** GET /all-listings/map-markers. */

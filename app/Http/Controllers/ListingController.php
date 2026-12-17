@@ -876,6 +876,13 @@ class ListingController extends Controller
         $query = $c['baths']($query);
         $query = $c['area']($query);
         $query = $c['furnishings']($query);
+        // `years=1` (All Listings' "Listed" menu): how many listings each year holds
+        // under every filter above, but not the year itself, so the menu keeps
+        // offering the other years while one is picked.
+        $yearCounts = (! $skipCounts && filter_var($request->input('years'), FILTER_VALIDATE_BOOLEAN))
+            ? $this->listedYearCounts(clone $query)
+            : null;
+        $query = $c['listed_year']($query);
         // Map view: filter to the current viewport bounds or a drawn polygon
         // boundary (no-op when those params are absent — list view unchanged).
         $this->applyGeoFilters($query, $request, $trashed);
@@ -904,6 +911,8 @@ class ListingController extends Controller
                 ->orderByDesc('listings.created_at');
         } elseif ($sort === 'created') {
             $query->orderByDesc('listings.created_at');
+        } elseif ($sort === 'oldest') {
+            $query->orderBy('listings.created_at')->orderBy('listings.id');
         } elseif ($sort === 'price_asc') {
             $query->orderBy('listings.price', 'asc')->orderByDesc('listings.created_at');
         } elseif ($sort === 'price_desc') {
@@ -956,8 +965,42 @@ class ListingController extends Controller
                 'ats' => $atsCounts,
                 'views' => $totalViews,
                 'verification' => $verificationCounts,
-            ],
+            ] + ($yearCounts !== null ? ['years' => $yearCounts] : []),
         ]);
+    }
+
+    /** `listed_year` as a year, or null when absent or not a plausible year. */
+    private static function listedYear(Request $request): ?int
+    {
+        $year = filter_var($request->input('listed_year'), FILTER_VALIDATE_INT, [
+            'options' => ['min_range' => 1970, 'max_range' => 2999],
+        ]);
+
+        return $year === false ? null : $year;
+    }
+
+    /**
+     * Listings per year of created_at, oldest year first: [['year' => 2019, 'count' => 4], ...].
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<Listing>  $query
+     * @return list<array{year: int, count: int}>
+     */
+    private function listedYearCounts($query): array
+    {
+        $year = $query->getConnection()->getDriverName() === 'sqlite'
+            ? "CAST(strftime('%Y', listings.created_at) AS INTEGER)"
+            : 'YEAR(listings.created_at)';
+
+        return $query
+            ->whereNotNull('listings.created_at')
+            ->selectRaw("{$year} as listed_year, COUNT(*) as listings")
+            ->groupByRaw($year)
+            ->orderByRaw($year)
+            ->toBase()
+            ->get()
+            ->map(fn ($r) => ['year' => (int) $r->listed_year, 'count' => (int) $r->listings])
+            ->values()
+            ->all();
     }
 
     /**
@@ -1017,7 +1060,7 @@ class ListingController extends Controller
         [$query, $trashed, $propHas] = $this->scopedListingQuery($request, $isAdmin, $ledAgentIds, $secretaryRegions);
 
         $c = $this->listingFilterClosures($request, $propHas);
-        foreach (['status', 'visibility', 'category', 'featured', 'subtypes', 'verification', 'ats', 'date', 'price', 'beds', 'baths', 'area', 'furnishings', 'heatmap_area'] as $k) {
+        foreach (['status', 'visibility', 'category', 'featured', 'subtypes', 'verification', 'ats', 'date', 'listed_year', 'price', 'beds', 'baths', 'area', 'furnishings', 'heatmap_area'] as $k) {
             $query = $c[$k]($query);
         }
         $this->applyGeoFilters($query, $request, $trashed);
@@ -1385,6 +1428,19 @@ class ListingController extends Controller
                 }
 
                 return $q;
+            },
+            // All Listings' "Listed" year (`listed_year=2024`). The year of the stored
+            // created_at, the same date the card's "Listed on" prints (date_added), so a
+            // year's count in the menu is exactly what picking it shows. A value that is
+            // not a plausible year is ignored.
+            'listed_year' => function ($q) use ($request) {
+                $year = self::listedYear($request);
+                if ($year === null) {
+                    return $q;
+                }
+
+                return $q->where('listings.created_at', '>=', sprintf('%04d-01-01 00:00:00', $year))
+                    ->where('listings.created_at', '<', sprintf('%04d-01-01 00:00:00', $year + 1));
             },
             // Price range — listings.price is on the listings table (no join).
             // Mirrors the public Listing::filter() price branch.
