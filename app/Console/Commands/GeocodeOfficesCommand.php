@@ -68,7 +68,7 @@ class GeocodeOfficesCommand extends Command
             }
 
             try {
-                $coordinates = $geocoder->geocode($address);
+                $coordinates = $geocoder->geocode($address, 'backfill');
 
                 if ($coordinates === null) {
                     $this->warn("No geocoding result for [{$office->id}] {$office->name}.");

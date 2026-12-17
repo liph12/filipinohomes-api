@@ -2,8 +2,12 @@
 
 namespace App\Services\Office;
 
+use App\Http\Controllers\MapSettingsController;
+use App\Services\Maps\MapUsageRecorder;
+use App\Services\Maps\OsmGeocoder;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
+use Throwable;
 
 class GoogleGeocodingService
 {
@@ -44,9 +48,45 @@ class GoogleGeocodingService
     }
 
     /**
+     * While the Listing Map Provider is OpenStreetMap this asks that instead of Google (the switch covers every lookup).
+     * Every call is counted for System Settings > Listing Map Provider under $feature.
+     *
      * @return array{lat: float, lng: float}|null
      */
-    public function geocode(string $address): ?array
+    public function geocode(string $address, string $feature = 'other'): ?array
+    {
+        if ($this->onOpenStreetMap()) {
+            MapUsageRecorder::hit('osm_geocoding', $feature);
+
+            return app(OsmGeocoder::class)->forward($this->normalizeAddress($address));
+        }
+
+        try {
+            $found = $this->googleGeocode($address);
+        } catch (Throwable $e) {
+            MapUsageRecorder::hit('geocoding', $feature, outcome: 'error');
+
+            throw $e;
+        }
+        MapUsageRecorder::hit('geocoding', $feature);
+
+        return $found;
+    }
+
+    /** True while the saved Listing Map Provider is OpenStreetMap. Google if it cannot be read. */
+    public function onOpenStreetMap(): bool
+    {
+        try {
+            return MapSettingsController::nearbyProvider() === 'osm';
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * @return array{lat: float, lng: float}|null
+     */
+    private function googleGeocode(string $address): ?array
     {
         $apiKey = trim((string) config('services.google_maps.geocoding_key', ''));
 
@@ -90,11 +130,32 @@ class GoogleGeocodingService
     }
 
     /**
-     * Reverse-geocode a lat/lng to its Philippine admin components.
+     * Reverse-geocode a lat/lng to its Philippine admin components. `source` says who answered (google / osm).
      *
-     * @return array{locality: ?string, sublocality: ?string, province: ?string, route: ?string, formatted: ?string}|null
+     * @return array{locality: ?string, sublocality: ?string, province: ?string, route: ?string, formatted: ?string, source: string}|null
      */
-    public function reverseGeocode(float $lat, float $lng): ?array
+    public function reverseGeocode(float $lat, float $lng, string $feature = 'other'): ?array
+    {
+        if ($this->onOpenStreetMap()) {
+            MapUsageRecorder::hit('osm_geocoding', $feature);
+
+            return app(OsmGeocoder::class)->reverse($lat, $lng);
+        }
+
+        try {
+            $found = $this->googleReverse($lat, $lng);
+        } catch (Throwable $e) {
+            MapUsageRecorder::hit('geocoding', $feature, outcome: 'error');
+
+            throw $e;
+        }
+        MapUsageRecorder::hit('geocoding', $feature);
+
+        return $found;
+    }
+
+    /** @return array{locality: ?string, sublocality: ?string, province: ?string, route: ?string, formatted: ?string, source: string}|null */
+    private function googleReverse(float $lat, float $lng): ?array
     {
         $apiKey = trim((string) config('services.google_maps.geocoding_key', ''));
 
@@ -135,15 +196,17 @@ class GoogleGeocodingService
                     }
                 }
             }
+
             return null;
         };
 
         return [
-            'locality'    => $find('locality'),
+            'locality' => $find('locality'),
             'sublocality' => $find('sublocality_level_1') ?? $find('sublocality'),
-            'province'    => $find('administrative_area_level_2'),
-            'route'       => $find('route'),
-            'formatted'   => $payload['results'][0]['formatted_address'] ?? null,
+            'province' => $find('administrative_area_level_2'),
+            'route' => $find('route'),
+            'formatted' => $payload['results'][0]['formatted_address'] ?? null,
+            'source' => 'google',
         ];
     }
 

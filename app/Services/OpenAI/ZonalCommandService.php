@@ -1945,7 +1945,7 @@ class ZonalCommandService extends CacheService
         $geocoder = app(GoogleGeocodingService::class);
         if ($geocoder->hasApiKey()) {
             try {
-                $c = $geocoder->reverseGeocode($lat, $lng);
+                $c = $geocoder->reverseGeocode($lat, $lng, 'zonal_chat');
                 if ($c !== null && (string) ($c['locality'] ?? '') !== '') {
                     return ['province' => (string) ($c['province'] ?? ''), 'city' => (string) $c['locality'], 'barangay' => (string) ($c['sublocality'] ?? ''), 'street' => $c['route'] ?? null, 'how' => 'map'];
                 }

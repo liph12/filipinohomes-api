@@ -256,11 +256,12 @@ class PinPlaceResolver
     /** @return array{areas: list<string>, cities: list<string>, provinces: list<string>, street: ?string, label: ?string}|null */
     private function fromGoogle(float $lat, float $lng): ?array
     {
-        if (! $this->google->hasApiKey()) {
+        // On OpenStreetMap the switch already asked it (fromOpenStreetMap above): nothing more to try.
+        if (! $this->google->hasApiKey() || $this->google->onOpenStreetMap()) {
             return null;
         }
         try {
-            $found = $this->google->reverseGeocode($lat, $lng);
+            $found = $this->google->reverseGeocode($lat, $lng, 'pin_lookup');
         } catch (\Throwable) {
             return null;
         }

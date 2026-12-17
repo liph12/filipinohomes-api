@@ -37,6 +37,10 @@ Schedule::command('inquiries:auto-approve')->everyFiveMinutes()->withoutOverlapp
 // double-send.
 Schedule::command('inquiries:ai-reply')->everyFiveMinutes()->withoutOverlapping(10);
 
+// Google Maps spend watch: our estimated use against the monthly budget, and an unusual day. Does nothing while the budget
+// is 0 (System Settings > Listing Map Provider > Budget); emails follow DIGEST_SEND_MODE like the other alerts.
+Schedule::command('maps:budget-check')->hourlyAt(23)->withoutOverlapping(10);
+
 // Admin Mailbox index: copy the shared mailbox's website emails into the
 // database so /admin/mailbox doesn't log in to the mail server per click.
 // If this stops, the Mailbox falls back to live mail-server reads after 10 min.

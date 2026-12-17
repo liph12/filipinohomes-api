@@ -3,43 +3,25 @@
 namespace Tests\Feature;
 
 use App\Models\User;
-use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\Sanctum;
-use Tests\Concerns\CreatesAuthTables;
+use Tests\Concerns\CreatesMapTables;
 use Tests\TestCase;
 
 /** System Settings → Maps: the nearby-facilities provider switch (Google / OpenStreetMap). */
 class MapSettingsTest extends TestCase
 {
-    use CreatesAuthTables;
+    use CreatesMapTables;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        config(['app.guest_api_secret' => 'guest-secret']);
-        $this->createAuthTables();
-        DB::table('roles')->insert([['id' => 1, 'name' => 'admin'], ['id' => 3, 'name' => 'client']]);
-        Schema::create('settings', function (Blueprint $t) {
-            $t->id();
-            $t->string('key')->unique();
-            $t->longText('value')->nullable();
-            $t->timestamps();
-        });
-    }
-
-    private function guest(): static
-    {
-        $payload = json_encode(['exp' => time() + 600]);
-
-        return $this->withHeader('X-Guest-Token', base64_encode($payload).'.'.hash_hmac('sha256', $payload, 'guest-secret'));
+        $this->createMapTables();
     }
 
     public function test_defaults_to_google_and_the_public_config_follows_the_admin_switch(): void
     {
-        $this->guest()->getJson('/api/maps/config')->assertOk()->assertExactJson(['nearby_provider' => 'google', 'auto_switch' => true, 'auto_fallback' => false]);
+        $this->guest()->getJson('/api/maps/config')->assertOk()->assertExactJson(['nearby_provider' => 'google', 'auto_switch' => true, 'auto_fallback' => false, 'google_status' => null]);
 
         Sanctum::actingAs(User::forceCreate(['name' => 'Admin', 'email' => 'admin@example.com', 'password' => 'x', 'role_id' => 1]));
         $this->getJson('/api/admin/map-settings')->assertOk()->assertJsonPath('nearby_provider', 'google');
@@ -47,7 +29,7 @@ class MapSettingsTest extends TestCase
         $this->putJson('/api/admin/map-settings', ['nearby_provider' => 'bing'])->assertUnprocessable();
 
         // Picked by hand: not an automatic fallback.
-        $this->guest()->getJson('/api/maps/config')->assertOk()->assertExactJson(['nearby_provider' => 'osm', 'auto_switch' => true, 'auto_fallback' => false]);
+        $this->guest()->getJson('/api/maps/config')->assertOk()->assertExactJson(['nearby_provider' => 'osm', 'auto_switch' => true, 'auto_fallback' => false, 'google_status' => null]);
     }
 
     public function test_google_billing_off_falls_back_to_openstreetmap_and_a_manual_switch_clears_the_note(): void
@@ -57,12 +39,12 @@ class MapSettingsTest extends TestCase
         // Wrong / missing token: refused, nothing changes.
         $this->postJson('/api/maps/fallback')->assertUnauthorized();
         $this->withHeader('X-Build-Token', 'nope')->postJson('/api/maps/fallback')->assertUnauthorized();
-        $this->guest()->getJson('/api/maps/config')->assertExactJson(['nearby_provider' => 'google', 'auto_switch' => true, 'auto_fallback' => false]);
+        $this->guest()->getJson('/api/maps/config')->assertExactJson(['nearby_provider' => 'google', 'auto_switch' => true, 'auto_fallback' => false, 'google_status' => null]);
 
         // Google selected + billing off → saved as OpenStreetMap, with the time.
         $this->withHeader('X-Build-Token', 'build-secret')->postJson('/api/maps/fallback')
             ->assertOk()->assertJsonPath('nearby_provider', 'osm');
-        $this->guest()->getJson('/api/maps/config')->assertExactJson(['nearby_provider' => 'osm', 'auto_switch' => true, 'auto_fallback' => true]);
+        $this->guest()->getJson('/api/maps/config')->assertExactJson(['nearby_provider' => 'osm', 'auto_switch' => true, 'auto_fallback' => true, 'google_status' => null]);
 
         Sanctum::actingAs(User::forceCreate(['name' => 'Admin', 'email' => 'admin@example.com', 'password' => 'x', 'role_id' => 1]));
         $at = $this->getJson('/api/admin/map-settings')->assertOk()->assertJsonPath('nearby_provider', 'osm')->json('auto_fallback_at');
@@ -99,7 +81,7 @@ class MapSettingsTest extends TestCase
 
         Sanctum::actingAs(User::forceCreate(['name' => 'Admin', 'email' => 'admin@example.com', 'password' => 'x', 'role_id' => 1]));
         $this->assertNotNull($this->getJson('/api/admin/map-settings')->json('auto_restored_at'));
-        $this->guest()->getJson('/api/maps/config')->assertExactJson(['nearby_provider' => 'google', 'auto_switch' => true, 'auto_fallback' => false]);
+        $this->guest()->getJson('/api/maps/config')->assertExactJson(['nearby_provider' => 'google', 'auto_switch' => true, 'auto_fallback' => false, 'google_status' => null]);
 
         // Falling back again clears the "switched back" note.
         $web()->postJson('/api/maps/fallback')->assertJsonPath('auto_restored_at', null);
@@ -134,7 +116,7 @@ class MapSettingsTest extends TestCase
         $web()->postJson('/api/maps/restore')->assertJsonPath('nearby_provider', 'osm');
         $this->putJson('/api/admin/map-settings', ['nearby_provider' => 'google'])->assertOk();
         $web()->postJson('/api/maps/fallback')->assertJsonPath('nearby_provider', 'google');
-        $this->guest()->getJson('/api/maps/config')->assertExactJson(['nearby_provider' => 'google', 'auto_switch' => false, 'auto_fallback' => false]);
+        $this->guest()->getJson('/api/maps/config')->assertExactJson(['nearby_provider' => 'google', 'auto_switch' => false, 'auto_fallback' => false, 'google_status' => null]);
 
         // Back on: switching works again.
         $this->putJson('/api/admin/map-settings', ['auto_switch' => true])->assertJsonPath('auto_switch', true);

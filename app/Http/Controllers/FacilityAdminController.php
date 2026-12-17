@@ -125,7 +125,8 @@ class FacilityAdminController extends Controller
         if ($lat === null && $this->geocoder->hasApiKey()) {
             try {
                 $coords = $this->geocoder->geocode(
-                    "{$validated['name']}, {$validated['city']}, {$validated['province']}"
+                    "{$validated['name']}, {$validated['city']}, {$validated['province']}",
+                    'facility_admin'
                 );
                 if ($coords !== null) {
                     $lat = $coords['lat'];
@@ -226,7 +227,7 @@ class FacilityAdminController extends Controller
             return response()->json(['message' => 'Google Maps geocoding is not configured on this environment.'], 422);
         }
 
-        $coords = $this->geocoder->geocode("{$facility->name}, {$facility->city}, {$facility->province}");
+        $coords = $this->geocoder->geocode("{$facility->name}, {$facility->city}, {$facility->province}", 'facility_admin');
         if ($coords === null) {
             return response()->json(['message' => 'Geocoding returned no result — set the coordinates manually.'], 422);
         }

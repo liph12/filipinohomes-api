@@ -67,7 +67,7 @@ class ResolveInquiryGeo extends Command
 
         foreach ($rows as $p) {
             try {
-                if ($resolver->resolve($p, $force)) {
+                if ($resolver->resolve($p, $force, 'backfill')) {
                     $resolved++;
                 }
             } catch (\Throwable $e) {

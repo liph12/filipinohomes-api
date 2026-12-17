@@ -199,6 +199,14 @@ Route::middleware('strip.tags')->group(function () {
         // …and back to Google once billing is on again (only after an automatic fallback).
         Route::post('/maps/restore', [\App\Http\Controllers\MapSettingsController::class, 'restore'])
             ->middleware('throttle:30,1');
+        // One website server at a time may check Google's billing; its answer is saved for all of them.
+        Route::post('/maps/status/claim', [\App\Http\Controllers\MapSettingsController::class, 'statusClaim'])
+            ->middleware('throttle:60,1');
+        Route::post('/maps/status', [\App\Http\Controllers\MapSettingsController::class, 'statusStore'])
+            ->middleware('throttle:60,1');
+        // Google Maps calls made by the website server (nearby scan, billing check): counted for System Settings.
+        Route::post('/maps/usage', [\App\Http\Controllers\MapUsageIngestController::class, 'fromWeb'])
+            ->middleware('throttle:120,1');
         Route::post('/track/ai-click', [AiVisibilityController::class, 'storeClick']);
         Route::get('/blogs', [PostController::class, 'index']);
         Route::get('/blog-categories', [BlogCategoryController::class, 'index']);
@@ -218,6 +226,9 @@ Route::middleware('strip.tags')->group(function () {
             // Which nearby-facilities provider is on (Google / OpenStreetMap) —
             // read by the frontend's /api/nearby-places route handler.
             Route::get('/maps/config', [\App\Http\Controllers\MapSettingsController::class, 'config']);
+            // Google Maps calls made in the browser (map loads, address search, geocode, directions), batched.
+            Route::post('/track/map-usage', [\App\Http\Controllers\MapUsageIngestController::class, 'fromBrowser'])
+                ->middleware('throttle:120,1');
             // Centre + box of a picked barangay / city / province from our own boundary
             // shapes (by ID) — the location pickers use it instead of geocoding.
             Route::get('/locations/geo', \App\Http\Controllers\LocationGeoController::class);
@@ -774,6 +785,8 @@ Route::middleware('strip.tags')->group(function () {
             // The province / city / barangay (ours, by ID) and street a map pin is in: the project form fills its
             // location from the pin. One OpenStreetMap lookup per new pin, so it is rate limited.
             Route::get('/locations/at', \App\Http\Controllers\PinPlaceController::class)->middleware('throttle:30,1');
+            // The website's nearby scan checks the person is signed in here before it spends Google money (limit per person).
+            Route::get('/maps/scan-access', [\App\Http\Controllers\MapSettingsController::class, 'scanAccess'])->middleware('throttle:40,1');
             // Barangays by name, each with its city and province: the form's one barangay picker.
             Route::get('/locations/barangays', \App\Http\Controllers\BarangaySearchController::class)->middleware('throttle:120,1');
             Route::get('/projects', [ProjectController::class, 'index']);
@@ -1430,6 +1443,17 @@ Route::middleware('strip.tags')->group(function () {
                 // System Settings → Maps: nearby-facilities provider (Google / OpenStreetMap).
                 Route::get('/admin/map-settings', [\App\Http\Controllers\MapSettingsController::class, 'show']);
                 Route::put('/admin/map-settings', [\App\Http\Controllers\MapSettingsController::class, 'update']);
+                // …and its page: usage record, bills, prices, budget, history, key check.
+                Route::get('/admin/maps/overview', [\App\Http\Controllers\Admin\MapAdminController::class, 'overview']);
+                Route::get('/admin/maps/usage.csv', [\App\Http\Controllers\Admin\MapAdminController::class, 'csv']);
+                Route::get('/admin/maps/history', [\App\Http\Controllers\Admin\MapAdminController::class, 'history']);
+                Route::put('/admin/maps/prices', [\App\Http\Controllers\Admin\MapAdminController::class, 'prices'])->middleware('throttle:20,1');
+                Route::put('/admin/maps/budget', [\App\Http\Controllers\Admin\MapAdminController::class, 'budget'])->middleware('throttle:20,1');
+                Route::put('/admin/maps/key-check', [\App\Http\Controllers\Admin\MapAdminController::class, 'keyCheck'])->middleware('throttle:20,1');
+                Route::get('/admin/maps/bills', [\App\Http\Controllers\Admin\MapBillController::class, 'index']);
+                Route::post('/admin/maps/bills', [\App\Http\Controllers\Admin\MapBillController::class, 'store'])->middleware('throttle:30,1');
+                Route::patch('/admin/maps/bills/{bill}', [\App\Http\Controllers\Admin\MapBillController::class, 'update'])->whereNumber('bill')->middleware('throttle:30,1');
+                Route::delete('/admin/maps/bills/{bill}', [\App\Http\Controllers\Admin\MapBillController::class, 'destroy'])->whereNumber('bill')->middleware('throttle:30,1');
                 // System Settings → Email Health: are emails going out, and if not, why.
                 Route::get('/admin/mail-health', [\App\Http\Controllers\MailHealthController::class, 'show']);
                 Route::put('/admin/mail-health/first', [\App\Http\Controllers\MailHealthController::class, 'first']);

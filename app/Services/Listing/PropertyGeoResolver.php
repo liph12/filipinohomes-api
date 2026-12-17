@@ -26,9 +26,9 @@ class PropertyGeoResolver
      * Resolve + persist geo_city_id / geo_barangay_id for a property.
      * Returns true if it (re)resolved, false if skipped/failed.
      *
-     * @param object $property row/model with ->id and ->geo_coordinates
+     * @param  object  $property  row/model with ->id and ->geo_coordinates
      */
-    public function resolve(object $property, bool $force = false): bool
+    public function resolve(object $property, bool $force = false, string $feature = 'listing_save'): bool
     {
         if (! $force && ! empty($property->geo_geocoded_at)) {
             return false; // already cached
@@ -40,7 +40,7 @@ class PropertyGeoResolver
         }
 
         try {
-            $components = $this->geocoder->reverseGeocode($coords['lat'], $coords['lng']);
+            $components = $this->geocoder->reverseGeocode($coords['lat'], $coords['lng'], $feature);
         } catch (\Throwable $e) {
             return false; // transient API failure — leave for a later run
         }
@@ -50,8 +50,14 @@ class PropertyGeoResolver
             ? $this->matchBarangay($cityId, $components['sublocality'])
             : null;
 
+        // OpenStreetMap covers fewer places: an answer that finds no city is not kept as done, so the pin is looked up
+        // again once Google is back (and the row is not stamped as geocoded).
+        if ($cityId === null && ($components['source'] ?? 'google') === 'osm') {
+            return false;
+        }
+
         DB::table('properties')->where('id', $property->id)->update([
-            'geo_city_id'     => $cityId,
+            'geo_city_id' => $cityId,
             'geo_barangay_id' => $barangayId,
             'geo_geocoded_at' => now(),
         ]);
