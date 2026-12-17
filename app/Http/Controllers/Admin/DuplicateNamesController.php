@@ -27,7 +27,7 @@ class DuplicateNamesController extends Controller
 {
     private const LR_REMAINING_CACHE = 'duplicate_names.lr_remaining';
 
-    /** GET /admin/duplicate-names?q=&status[]=&no_lr_link=&under_fire=&has_listings=&legacy=&view=&page=&per_page= */
+    /** GET /admin/duplicate-names?q=&status[]=&no_lr_link=&under_fire=&has_listings=&legacy=&view=&sort=&dir=&page=&per_page= */
     public function index(Request $request, DuplicateNameFinder $finder): JsonResponse
     {
         $filters = $this->filters($request);
@@ -244,6 +244,8 @@ class DuplicateNamesController extends Controller
             'status' => ['sometimes', 'array', 'max:10'],
             'status.*' => ['string', 'in:'.implode(',', DuplicateNameFinder::STATUS_FILTERS)],
             'view' => ['sometimes', 'nullable', 'in:open,dismissed'],
+            'sort' => ['sometimes', 'nullable', 'in:'.implode(',', DuplicateNameFinder::SORTS)],
+            'dir' => ['sometimes', 'nullable', 'in:asc,desc'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:5', 'max:50'],
         ]);
@@ -252,6 +254,8 @@ class DuplicateNamesController extends Controller
             'q' => $v['q'] ?? null,
             'status' => $v['status'] ?? [],
             'view' => $v['view'] ?? 'open',
+            'sort' => $v['sort'] ?? null,
+            'dir' => $v['dir'] ?? null,
             'no_lr_link' => $request->boolean('no_lr_link'),
             'under_fire' => $request->boolean('under_fire'),
             'has_listings' => $request->boolean('has_listings'),

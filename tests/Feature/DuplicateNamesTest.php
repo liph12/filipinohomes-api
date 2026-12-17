@@ -380,4 +380,37 @@ class DuplicateNamesTest extends TestCase
         $this->assertNull($row->lr_role_id);
         $this->assertNull($row->lr_fire_certificates);
     }
+
+    public function test_the_table_sorts_by_each_column_in_the_direction_asked_with_the_name_breaking_ties(): void
+    {
+        // Ana: 2 accounts, 0 listings. Bo: 3 accounts, 4 listings, one passes. Cy: 2 accounts, 1 listing, signed in most recently.
+        $this->makeDuplicate('Ana', 'Zed', 'a1@x.test');
+        $this->makeDuplicate('Ana', 'Zed', 'a2@x.test');
+        [$b1] = $this->makeDuplicate('Bo', 'Yu', 'b1@x.test', ['lr_employment_lookup' => 'found', 'lr_role_id' => 4, 'lr_fire_certificates' => 3]);
+        $this->makeDuplicate('Bo', 'Yu', 'b2@x.test', ['lr_employment_lookup' => 'not_found']);
+        $this->makeDuplicate('Bo', 'Yu', 'b3@x.test');
+        foreach (range(1, 4) as $i) {
+            $this->makeListing($b1);
+        }
+        [$c1] = $this->makeDuplicate('Cy', 'Xu', 'c1@x.test', [], [], ['last_online_at' => $this->utc('2026-12-15 09:00')]);
+        $this->makeDuplicate('Cy', 'Xu', 'c2@x.test');
+        $this->makeListing($c1);
+
+        $labels = fn (string $q) => array_column($this->fetch($q)['groups'], 'label');
+
+        $this->assertSame(['ana zed', 'bo yu', 'cy xu'], $labels('?sort=name&dir=asc'));
+        $this->assertSame(['cy xu', 'bo yu', 'ana zed'], $labels('?sort=name&dir=desc'));
+        $this->assertSame(['bo yu', 'ana zed', 'cy xu'], $labels('?sort=accounts&dir=desc'), 'most accounts first, equal ones by name');
+        $this->assertSame(['ana zed', 'cy xu', 'bo yu'], $labels('?sort=accounts&dir=asc'));
+        $this->assertSame(['bo yu', 'cy xu', 'ana zed'], $labels('?sort=listings&dir=desc'));
+        $this->assertSame('bo yu', $labels('?sort=in_lr&dir=desc')[0]);
+        $this->assertSame('cy xu', $labels('?sort=last_online&dir=desc')[0]);
+        $this->assertSame(['bo yu'], array_slice($labels('?sort=legacy&dir=desc'), 0, 1), 'the one account LR does not know, made before the cutoff');
+
+        $stats = collect($this->fetch()['groups'])->keyBy('label')['bo yu']['stats'];
+        $this->assertSame([3, 1, 1, 1, 1, 4], [$stats['accounts'], $stats['passing'], $stats['not_in_lr'], $stats['unchecked'], $stats['legacy'], $stats['listings']]);
+
+        $this->getJson('/api/admin/duplicate-names?sort=password')->assertStatus(422);
+        $this->assertStringContainsString('bo yu', $this->get('/api/admin/duplicate-names/export?sort=listings&dir=desc')->assertOk()->streamedContent());
+    }
 }

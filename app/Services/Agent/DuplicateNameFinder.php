@@ -20,8 +20,11 @@ class DuplicateNameFinder
 {
     public const STATUS_FILTERS = ['active', 'deactivated', 'inactive', 'terminated', 'resigned'];
 
+    /** The columns the table can sort by (a group's numbers, see build() 'stats'). */
+    public const SORTS = ['name', 'accounts', 'in_lr', 'legacy', 'listings', 'last_online'];
+
     /**
-     * @param  array{q?: ?string, no_lr_link?: bool, under_fire?: bool, has_listings?: bool, legacy?: bool, status?: list<string>, view?: string}  $filters
+     * @param  array{q?: ?string, no_lr_link?: bool, under_fire?: bool, has_listings?: bool, legacy?: bool, status?: list<string>, view?: string, sort?: ?string, dir?: ?string}  $filters
      * @return array{groups: list<array<string, mixed>>, total_groups: int, total_accounts: int, dismissed_groups: int}
      */
     public function groups(array $filters = []): array
@@ -33,7 +36,21 @@ class DuplicateNameFinder
         $groups = array_values(array_filter($all, fn ($g) => $view === 'dismissed' ? $g['dismissed'] : ! $g['dismissed']));
         $groups = array_values(array_filter($groups, fn ($g) => $this->matches($g, $filters)));
 
-        usort($groups, function ($a, $b) {
+        $sort = in_array($filters['sort'] ?? null, self::SORTS, true) ? $filters['sort'] : null;
+        $dir = ($filters['dir'] ?? null) === 'asc' ? 1 : -1;
+
+        usort($groups, function ($a, $b) use ($sort, $dir) {
+            if ($sort !== null) {
+                // The chosen column first (the direction is the caller's), then the name A-Z so equal rows keep a stable order.
+                $va = $this->sortValue($a, $sort);
+                $vb = $this->sortValue($b, $sort);
+                if ($va !== $vb) {
+                    return ($va <=> $vb) * $dir;
+                }
+
+                return $a['label'] <=> $b['label'];
+            }
+
             return [$a['needs_attention'] ? 0 : 1, -count($a['accounts']), $a['label']]
                 <=> [$b['needs_attention'] ? 0 : 1, -count($b['accounts']), $b['label']];
         });
@@ -44,6 +61,19 @@ class DuplicateNameFinder
             'total_accounts' => array_sum(array_map(fn ($g) => count($g['accounts']), $groups)),
             'dismissed_groups' => $dismissedCount,
         ];
+    }
+
+    /** @param array<string, mixed> $g */
+    private function sortValue(array $g, string $sort): int|string
+    {
+        return match ($sort) {
+            'name' => $g['label'],
+            'accounts' => $g['stats']['accounts'],
+            'in_lr' => $g['stats']['passing'],
+            'legacy' => $g['stats']['legacy'],
+            'listings' => $g['stats']['listings'],
+            'last_online' => $g['stats']['last_online_at'] ? (int) strtotime($g['stats']['last_online_at']) : 0,
+        };
     }
 
     /** The name key of one live agent, null when it has no usable first + last name. */
@@ -148,6 +178,16 @@ class DuplicateNameFinder
                 // What Undo needs: each click on "Not the same person" is one batch.
                 'dismissal_batches' => array_keys($batches),
                 'needs_attention' => (bool) array_filter($accounts, fn ($a) => $a['legacy'] || $a['qualifies'] !== true),
+                // The table's columns: one line per group, so it can be read and sorted without opening it.
+                'stats' => [
+                    'accounts' => count($accounts),
+                    'passing' => count(array_filter($accounts, fn ($a) => $a['qualifies'] === true)),
+                    'not_in_lr' => count(array_filter($accounts, fn ($a) => $a['lr_lookup'] === LrApiService::LOOKUP_NOT_FOUND)),
+                    'unchecked' => count(array_filter($accounts, fn ($a) => $a['qualifies'] === null)),
+                    'legacy' => count(array_filter($accounts, fn ($a) => $a['legacy'])),
+                    'listings' => array_sum(array_column($accounts, 'listings')),
+                    'last_online_at' => collect($accounts)->pluck('last_online_at')->filter()->max(),
+                ],
             ];
         }
 
