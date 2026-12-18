@@ -37,7 +37,9 @@ class ListingPolicy
         // their office regions. Edit/delete stay admin-only — update()/delete()
         // below deliberately have no secretary branch.
         if ($user->isSecretary()) {
-            return $user->coversRegion(optional($listing->agent)->region);
+            // A team secretary: their team's listings (read only; update/delete have no secretary branch).
+            return $user->coversRegion(optional($listing->agent)->region)
+                || $user->coversTeamAgent($listing->agent_id);
         }
 
         // Default deny

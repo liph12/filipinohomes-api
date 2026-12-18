@@ -1,0 +1,14 @@
+{
+  "title": "Your menu now shows Team Leader and your team",
+  "summary": "Under your name, the menu now says Team Leader and the name of the team you lead.",
+  "what_changed": "The top of the menu used to say Agent for everyone. If you lead a team, it now says Team Leader, with your team's name below it.",
+  "where_to_find": "The top of the menu, under your name",
+  "kind": "improved",
+  "area": "account",
+  "audience": [
+    "team_leader"
+  ],
+  "show_popup": false,
+  "is_pinned": false,
+  "internal_notes": "UserResource.led_teams (TeamLeadershipService::getLedTeams, active teams only). Several teams show as 'First team +N'."
+}

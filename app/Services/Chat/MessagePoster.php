@@ -7,6 +7,7 @@ use App\Models\BlockedUser;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\User;
+use App\Support\TeamSecretaries;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -58,18 +59,25 @@ final class MessagePoster
      * @param  bool  $afterCommit  queue the notification only once the surrounding transaction has committed (so a message
      *                             that is undone never notifies anyone)
      */
-    public function post(Conversation $conversation, User|int $sender, ?string $body, string $type = 'text', array $attachments = [], ?int $replyToId = null, bool $afterCommit = false): Message
+    public function post(Conversation $conversation, User|int $sender, ?string $body, string $type = 'text', array $attachments = [], ?int $replyToId = null, bool $afterCommit = false, bool $join = true): Message
     {
         $senderId = $sender instanceof User ? (int) $sender->id : $sender;
 
-        $message = Message::create([
+        $attributes = [
             'conversation_id' => $conversation->id,
             'user_id' => $senderId,
             'body' => $body,
             'type' => $type,
             'attachments' => $attachments !== [] ? $attachments : null,
             'reply_to_id' => $replyToId,
-        ]);
+        ];
+
+        // A team secretary's message says which team they speak for, and is not the agent's own answer.
+        if ($sender instanceof User && ($teamId = TeamSecretaries::stampFor($sender)) !== null) {
+            $attributes['secretary_team_id'] = $teamId;
+        }
+
+        $message = Message::create($attributes);
 
         // Touch the parent chat so it sorts to the top of the list
         $conversation->chat->touch();
@@ -79,9 +87,13 @@ final class MessagePoster
         // admin/TL who sends into a thread they don't yet belong to gets
         // attached as a participant — that's what lets them receive push
         // notifications on the client's subsequent replies.
-        $conversation->users()->syncWithoutDetaching([
-            $senderId => ['last_read_at' => Carbon::now()],
-        ]);
+        // $join = false: the sender works the thread from outside it (a team secretary answering from the stale queue) and
+        // must not become a participant, or their access would outlive the inquiry staying in their queue.
+        if ($join) {
+            $conversation->users()->syncWithoutDetaching([
+                $senderId => ['last_read_at' => Carbon::now()],
+            ]);
+        }
 
         // A new message resurfaces an archived thread: clear archived_at for
         // every recipient (participants other than the sender) so the chat

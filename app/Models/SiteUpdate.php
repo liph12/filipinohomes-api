@@ -16,7 +16,7 @@ use OwenIt\Auditing\Contracts\Auditable;
  * Deliberately NOT named Update or Announcement: Announcement is the mobile app's push broadcast and NatconAnnouncement
  * is the convention's landing page (the same-name-one-namespace-away trap). This is the website's own notes.
  *
- * `audience` says who it applies to: agent, team_leader, secretary. Updates are for the people who USE the dashboard;
+ * `audience` says who it applies to: agent, team_leader, secretary (regional), team_secretary. Updates are for the people who USE the dashboard;
  * admins write and publish them and do not receive them (the user's call, 2026-12-14). A draft, an archived entry and one with a publish time in the future
  * are not visible to anyone but admins: always ask through scopeVisibleTo(), never by hand.
  *
@@ -39,7 +39,7 @@ class SiteUpdate extends Model implements Auditable
 
     public const AREAS = ['listings', 'inquiries', 'agents_teams', 'analytics', 'events', 'ai_tools', 'account', 'system'];
 
-    public const AUDIENCES = ['agent', 'team_leader', 'secretary'];
+    public const AUDIENCES = ['agent', 'team_leader', 'secretary', 'team_secretary'];
 
     /** An update counts as unread, and a "New" tag shows, only for this long after it was published. */
     public const UNREAD_DAYS = 90;

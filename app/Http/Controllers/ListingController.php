@@ -1162,6 +1162,17 @@ class ListingController extends Controller
             return [true, [], null];
         }
 
+        // A team secretary (an outside person a team leader added): their team's listings, READ ONLY. Same shape as the
+        // team leader's scope below. Never verify or audit (authorizeListingAudit and auditFeed refuse them).
+        if ($scopeRole === 'secretary' && $user->isTeamSecretary()) {
+            $team = $user->teamSecretaryScope();
+            if ($team === null || $team->agentIds === []) {
+                abort(403);
+            }
+
+            return [false, $team->agentIds, null];
+        }
+
         // Secretary (FH role 5): region-scoped, read + verify only. A secretary
         // with no region assigned sees nothing (fail-closed).
         if ($scopeRole === 'secretary') {
@@ -1195,6 +1206,9 @@ class ListingController extends Controller
         if ($user->role->name === 'admin') {
             return;
         }
+
+        // A team secretary reads their team's listings and verifies nothing.
+        abort_if($user->isTeamSecretary(), 403);
 
         if ($user->isSecretary()) {
             if (! $user->coversRegion(optional($listing->loadMissing('agent')->agent)->region)) {
@@ -2802,6 +2816,9 @@ class ListingController extends Controller
     {
         $user = $request->user();
 
+        // The audit trail (who edited what) is not part of a team secretary's read-only view of the team's listings.
+        abort_if($user->isTeamSecretary(), 403);
+
         [$isAdmin, $ledAgentIds, $secretaryRegions] = $this->resolveListingScope($request);
 
         $perPage = (int) $request->input('per_page', 20);
@@ -2851,8 +2868,9 @@ class ListingController extends Controller
             $canView = $user && (
                 $user->role->name === 'admin'
                 || $listing->agent_id === ($user->agent->id ?? null)
-                // Secretary may view a private listing whose agent is in their regions.
+                // Secretary may view a private listing whose agent is in their regions (a team secretary: in their team).
                 || $user->coversRegion(optional($listing->agent)->region)
+                || $user->coversTeamAgent($listing->agent_id)
             );
             if (! $canView) {
                 abort(403, 'This listing is private. Only the owner or admin can view it.');
@@ -2869,6 +2887,7 @@ class ListingController extends Controller
                 $user->role->name === 'admin'
                 || $listing->agent_id === ($user->agent->id ?? null)
                 || $user->coversRegion(optional($listing->agent)->region)
+                || $user->coversTeamAgent($listing->agent_id)
             );
             if (! $canView) {
                 abort(404);

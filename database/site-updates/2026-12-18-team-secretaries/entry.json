@@ -1,0 +1,25 @@
+{
+  "title": "Add a secretary to your team",
+  "summary": "You can now add a secretary who helps with your team's inquiries that are waiting for a reply.",
+  "what_changed": "Add a secretary with their name and email. They get an email with a link that opens their account, no code needed. They see your team's inquiries that are waiting, can answer the client and hand an inquiry to another active agent on your team. They also see your team's listings and agents. The Activity tab shows everything they do.",
+  "where_to_find": "The menu, under Team, Team Secretaries",
+  "what_to_do": "Press Add secretary, enter their name and email, and send. You can remove them at any time.",
+  "kind": "new",
+  "area": "agents_teams",
+  "audience": [
+    "team_leader"
+  ],
+  "try_path": "/agent/team-secretaries",
+  "feature_key": "team_secretaries_add",
+  "show_popup": true,
+  "is_pinned": false,
+  "internal_notes": "Publish only when System Settings > Agents > Team secretaries is ON (the page says 'not available yet' and the menu item is hidden while it is off). Team secretaries are role 5 with a team_secretaries seat and no agents row; scope = one team (App\\Support\\TeamSecretaries). Removal deletes their tokens and refuses every sign-in road; a former client account goes back to client. Admins add secretaries to any team at Agents & Teams > Team Secretaries.",
+  "images": [
+    {
+      "file": "01-add-secretary.png",
+      "kind": "highlight",
+      "alt": "The Team Secretaries page on a phone with the Add secretary button outlined in red.",
+      "caption": "Add secretary is at the top of the page."
+    }
+  ]
+}

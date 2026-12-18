@@ -80,6 +80,16 @@ class MessageController extends Controller
         // status + block checks further down still gate the send.
         $this->authorize('view', $conversation);
 
+        // A team secretary writes only in direct messages with the agents of their own team (the stale inquiry queue has
+        // its own reply endpoint). Checked on every send, so an agent who left the team can no longer be written to.
+        if (Auth::user()->isTeamSecretary()) {
+            $conversation->loadMissing('chat');
+            $chat = $conversation->chat;
+            $team = Auth::user()->teamSecretaryScope();
+            $other = $chat === null ? 0 : ((int) $chat->user_id === (int) Auth::id() ? (int) $chat->type_id : (int) $chat->user_id);
+            abort_unless($chat?->type === 'agent' && $team !== null && $team->hasAgentUser($other), 403, 'You can message the agents of your team.');
+        }
+
         // Closed or rejected, or blocked from the agent on the other side: the same check the reply an agent sends from
         // Claude goes through (MessagePoster::refusal), so the two answer alike.
         if (($refusal = app(MessagePoster::class)->refusal($conversation, Auth::user())) !== null) {

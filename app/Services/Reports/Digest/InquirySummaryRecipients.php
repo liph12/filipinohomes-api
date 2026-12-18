@@ -101,6 +101,8 @@ final class InquirySummaryRecipients
             ->join('roles as r', 'r.id', '=', 'u.role_id')
             ->join('agents as a', 'a.user_id', '=', 'u.id')
             ->where('r.name', 'secretary')
+            // A team secretary is no regional recipient (and has no agent row anyway): never listed for a region.
+            ->when(\App\Support\TeamSecretaries::ready(), fn ($q) => $q->whereNotIn('u.id', DB::table('team_secretaries')->whereNotNull('user_id')->select('user_id')))
             ->where('a.status', 'active')
             ->whereNull('a.deleted_at')
             ->whereNotNull('u.email')

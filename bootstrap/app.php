@@ -91,7 +91,12 @@ return Application::configure(basePath: dirname(__DIR__))
             'verify.fhone'         => \App\Http\Middleware\VerifyFhOneKey::class,
             'mcp.key'              => \App\Http\Middleware\AuthenticateMcpKey::class,
             'agent.active'         => \App\Http\Middleware\EnsureAgentActive::class,
+            'team.secretary'       => \App\Http\Middleware\EnsureTeamSecretary::class,
         ]);
+
+        // Every api call: a team secretary is held to what they may do (the middleware passes anyone else straight
+        // through). On the group rather than on route groups so a route added later cannot forget it.
+        $middleware->appendToGroup('api', \App\Http\Middleware\EnsureTeamSecretary::class);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         $exceptions->shouldRenderJsonWhen(

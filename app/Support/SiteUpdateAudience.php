@@ -32,7 +32,8 @@ final class SiteUpdateAudience
     {
         return match ($role) {
             'agent' => array_merge(['agent'], self::leads((int) $viewer->id) ? ['team_leader'] : []),
-            'secretary' => ['secretary'],
+            // The regional secretary and the outside secretary a team leader added read different notices.
+            'secretary' => [$viewer->isTeamSecretary() ? 'team_secretary' : 'secretary'],
             default => [],
         };
     }
@@ -77,7 +78,14 @@ final class SiteUpdateAudience
                     ->whereExists(self::leaderRow()));
             }
             if (in_array('secretary', $keys, true)) {
-                $w->orWhere('r.name', 'secretary');
+                // The regional ones only: a team secretary has their own audience below.
+                $w->orWhere(fn (Builder $s) => $s->where('r.name', 'secretary')->when(
+                    TeamSecretaries::ready(),
+                    fn (Builder $q) => $q->whereNotExists(self::teamSeat()),
+                ));
+            }
+            if (in_array('team_secretary', $keys, true) && TeamSecretaries::ready()) {
+                $w->orWhere(fn (Builder $s) => $s->where('r.name', 'secretary')->whereExists(self::teamSeat()));
             }
         });
 
@@ -88,6 +96,16 @@ final class SiteUpdateAudience
         // Secretaries and admins are not agents, so the agent rule above does not reach them; someone who left is out of
         // every audience (the same rule the reports, FH One and the MCP use).
         return LeftCompany::excludeUsers($query, 'u.id');
+    }
+
+    /** A team secretary's seat on the account (current or ended), as an EXISTS subquery on users `u`. */
+    private static function teamSeat(): \Closure
+    {
+        return function (Builder $q) {
+            $q->select(DB::raw(1))->from('team_secretaries as ts')
+                ->whereColumn('ts.user_id', 'u.id')
+                ->whereIn('ts.status', ['active', 'removed']);
+        };
     }
 
     /**

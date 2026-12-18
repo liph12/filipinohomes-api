@@ -463,6 +463,16 @@ class ChatController extends Controller
             abort(403, 'Secretaries cannot inquire on listings.');
         }
 
+        // A team secretary may message only the agents of their own team, and nothing else (no blog or reel chats).
+        if ($user->isTeamSecretary()) {
+            $team = $user->teamSecretaryScope();
+            abort_unless(
+                $validated['type'] === 'agent' && $team !== null && $team->hasAgentUser((int) $validated['target_user_id']),
+                403,
+                'You can message the agents of your team.',
+            );
+        }
+
         // A closed listing (sold / rented / leased — anything but active) no
         // longer accepts inquiries. Guarded here so it holds for BOTH fresh
         // inquiries and re-inquiries, and even if a stale or public page

@@ -67,7 +67,7 @@ class InquiryExpiry
         return ! DB::table('messages')
             ->where('conversation_id', $conversation->id)
             ->where('user_id', '!=', $chat->user_id)
-            ->where('automated', false)
+            ->tap(fn ($m) => AgentSideReply::scope($m, ''))
             ->exists();
     }
 
@@ -139,7 +139,7 @@ class InquiryExpiry
                 ->from('messages as m')
                 ->whereColumn('m.conversation_id', 'c.id')
                 ->whereColumn('m.user_id', '!=', 'ch.user_id')
-                ->where('m.automated', false));
+                ->tap(fn ($m) => AgentSideReply::scope($m, 'm')));
     }
 
     /** Was this conversation handed from $user to another agent (and is no longer theirs)? */

@@ -24,6 +24,14 @@ abstract class TestCase extends BaseTestCase
      * So the guard is here rather than in a comment: one clear failure beats a
      * silent one, and `php artisan config:clear` is the fix it names.
      */
+    protected function tearDown(): void
+    {
+        // Team secretaries remember "the table exists" for the process; a test that built it must not leave that behind.
+        \App\Support\TeamSecretaries::forgetReady();
+
+        parent::tearDown();
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

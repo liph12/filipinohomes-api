@@ -31,6 +31,11 @@ class LoginUserService
             throw new \Exception('Incorrect password', 401);
         }
 
+        // A team secretary whose seat ended (or while the feature is off) cannot sign in.
+        if ($refusal = \App\Support\TeamSecretaries::signInRefusal($user)) {
+            throw new \Exception($refusal[1], 403);
+        }
+
         // Signing in counts as activity, so it refreshes the heartbeat. The
         // 45-day dormancy rule is applied by agents:deactivate-dormant, NOT
         // here — evaluating it at login only ever caught agents on their way

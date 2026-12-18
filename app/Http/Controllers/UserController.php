@@ -586,6 +586,12 @@ class UserController extends Controller
             && (int) $validated['role_id'] !== (int) $user->role_id;
         $lockChanged = array_key_exists('role_locked', $validated)
             && (bool) $validated['role_locked'] !== (bool) $user->role_locked;
+        // A team secretary's role is their seat: it ends by removing them as a team secretary, which also signs them
+        // out and puts back the account they had before. A role edit here would leave the seat and the role disagreeing.
+        if ($roleChanged
+            && \App\Support\TeamSecretaries::seatOf($user)?->status === \App\Models\TeamSecretary::ACTIVE) {
+            abort(422, 'Remove them as a team secretary first.');
+        }
         if ($roleChanged || $lockChanged) {
             $oldRole = $user->role?->name ?? "role#{$user->role_id}";
             $newRole = $roleChanged
@@ -705,6 +711,11 @@ class UserController extends Controller
         $email = $validated['email'];
         $user = User::where('email', $email)->first();
 
+        // A team secretary whose seat ended (or while the feature is off) is told so, and no code is made or sent.
+        if ($user && ($refusal = \App\Support\TeamSecretaries::refusalResponse($user))) {
+            return $refusal;
+        }
+
         if (!$user) {
             $lrService = new LrApiService();
             $lrData = $lrService->fetchAgentByEmail($email);
@@ -808,6 +819,11 @@ class UserController extends Controller
             return response()->json([
                 'message' => 'Invalid one time pin.'
             ], 403);
+        }
+
+        // A code issued before the seat ended must not sign them in.
+        if ($refusal = \App\Support\TeamSecretaries::refusalResponse($verified)) {
+            return $refusal;
         }
 
         $userInfo['user_id'] = $verified->id;
@@ -960,6 +976,10 @@ class UserController extends Controller
             }
         }
 
+        if ($refusal = \App\Support\TeamSecretaries::refusalResponse($user)) {
+            return $refusal;
+        }
+
         $userInfo['user_id'] = $user->id;
         
         UserInfo::updateOrCreate(
@@ -1102,10 +1122,18 @@ class UserController extends Controller
         $threshold = now()->subMinutes(5);
         $viewerId = optional($request->user())->id;
 
+        // A team secretary sees only their own team's agents; no one else's list shows the outside secretaries.
+        $teamScope = $request->user()?->teamSecretaryScope();
+        $teamSecretaryIds = \App\Support\TeamSecretaries::ready()
+            ? \App\Models\TeamSecretary::query()->whereNotNull('user_id')->pluck('user_id')->all()
+            : [];
+
         $base = User::where('last_online_at', '>=', $threshold)
             // Admins who switched "appear offline" on never show in the list.
             ->where('hide_online_presence', false)
             ->when($viewerId, fn ($q) => $q->where('id', '!=', $viewerId))
+            ->when($teamScope !== null, fn ($q) => $q->whereIn('id', $teamScope->agentUserIds))
+            ->when($teamScope === null && $teamSecretaryIds !== [], fn ($q) => $q->whereNotIn('id', $teamSecretaryIds))
             // ?staff=1 → the dashboard "Online now" panel (staff only, no
             // clients). Omitted by the top-bar popover, which still lists all.
             ->when($request->boolean('staff'), fn ($q) => $q->whereHas(
@@ -1146,8 +1174,11 @@ class UserController extends Controller
         }
 
         $currentUserId = Auth::id();
+        // A team secretary can look up only the agents of their own team.
+        $teamScope = Auth::user()?->teamSecretaryScope();
 
         $users = User::where('id', '!=', $currentUserId)
+            ->when(Auth::user()?->isTeamSecretary(), fn ($q) => $q->whereIn('id', $teamScope?->agentUserIds ?? []))
             ->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
                     ->orWhere('email', 'like', "%{$search}%");

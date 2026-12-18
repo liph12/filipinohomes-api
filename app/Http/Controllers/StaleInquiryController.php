@@ -18,6 +18,7 @@ use Illuminate\Validation\Rule;
  *   GET  /inquiries/stale/{conversation}               the whole chat, read-only, with the client's contact details
  *   GET  /inquiries/stale/{conversation}/candidates    the agents it can go to
  *   POST /inquiries/stale/{conversation}/reassign
+ *   POST /inquiries/stale/{conversation}/reply          a team secretary answers the client (stays in the queue)
  *   POST /inquiries/stale/reassign-bulk                 up to 25 at once, one new agent
  */
 class StaleInquiryController extends Controller
@@ -60,12 +61,12 @@ class StaleInquiryController extends Controller
      * @param  array<string, mixed>  $o
      * @return array<string, mixed>
      */
-    private function around(?array $regions, array $o): array
+    private function around(array|\App\Support\TeamSecretaryScope|null $regions, array $o): array
     {
         return $this->stale->facets($regions, $o) + [
             'thresholds' => $this->stale->thresholds(),
             // The regions the person may narrow to (an admin: all of them, so the list is [] and the page uses its own).
-            'regions' => $regions ?? [],
+            'regions' => is_array($regions) ? $regions : [],
         ];
     }
 
@@ -162,6 +163,51 @@ class StaleInquiryController extends Controller
                 ? 'Nothing was moved.'
                 : "{$moved} moved".($skipped > 0 ? ", {$skipped} skipped." : '.'),
         ]);
+    }
+
+    /**
+     * POST /inquiries/stale/{conversation}/reply {body}: a team secretary answers the client of an inquiry in their queue.
+     *
+     * The message says "Secretary · <team>", is not counted as the agent's answer (the inquiry stays in the queue and the
+     * agent's lock stays), and the secretary does not join the thread: their access lasts only while the inquiry is stale
+     * and on their team. Checked again under a row lock.
+     */
+    public function reply(Request $request, int $conversation): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user->isTeamSecretary(), 403, 'Only a team secretary can answer from here.');
+
+        $scope = $this->stale->regionsFor($user);
+        $body = trim((string) $request->validate(['body' => 'required|string|max:5000'])['body']);
+        abort_if($body === '', 422, 'Write a message first.');
+
+        $listing = null;
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($scope, $conversation, $user, $body, &$listing) {
+            // Two people answering at once, or the inquiry being handed over meanwhile: the second waits, then re-checks.
+            $locked = \Illuminate\Support\Facades\DB::table('conversations')->where('id', $conversation)->lockForUpdate()->first();
+            abort_if($locked === null || $this->stale->find($scope, $conversation) === null, 404, 'That inquiry is not in your list.');
+            abort_unless($this->stale->stillOpen($scope, $conversation), 409, 'This inquiry has been answered, or is no longer waiting. Reload the list.');
+
+            $model = \App\Models\Conversation::query()->findOrFail($conversation);
+            $refusal = app(\App\Services\Chat\MessagePoster::class)->refusal($model, $user);
+            abort_if($refusal !== null, 403, $refusal);
+
+            app(\App\Services\Chat\MessagePoster::class)->post($model, $user, $body, 'text', [], null, afterCommit: true, join: false);
+            $listing = $this->stale->find($scope, $conversation)?->listing_name;
+        });
+
+        // The team leader and admins can trace who answered which inquiry. The words themselves stay in the chat.
+        \App\Services\TeamSecretary\TeamSecretaryAudit::record(
+            $user,
+            'replied',
+            \App\Support\TeamSecretaries::seatOf($user),
+            "{$user->name} answered the client of the inquiry".($listing ? " on {$listing}" : '').'.',
+            ['conversation_id' => $conversation],
+            'team_secretary_reply',
+        );
+
+        return response()->json(['message' => 'Message sent.', 'data' => $this->stale->detail($scope, $conversation)]);
     }
 
     public function reassign(Request $request, int $conversation): JsonResponse

@@ -136,6 +136,38 @@ class SiteUpdateAudienceTest extends TestCase
         $this->assertSame([], SiteUpdateAudience::keysFor(User::findOrFail($admin), 'client'));
     }
 
+    public function test_a_team_secretary_reads_their_own_notices_and_not_the_regional_ones(): void
+    {
+        (require database_path('migrations/2026_12_18_000001_create_team_secretaries_table.php'))->up();
+        \App\Support\TeamSecretaries::forgetReady();
+
+        [$a1] = $this->makeAgent();
+        $team = $this->makeTeam('Alpha', [$a1], $a1);
+        $outside = $this->makeUser(self::SECRETARY, ['name' => 'Bea', 'email' => 'bea@example.com']);
+        DB::table('team_secretaries')->insert([
+            'team_id' => $team, 'name' => 'Bea', 'email' => 'bea@example.com', 'user_id' => $outside, 'status' => 'active',
+            'live_email' => 'bea@example.com', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        [, $regional] = $this->makeAgent([], [], self::SECRETARY);
+        [, $agent] = $this->makeAgent();
+
+        $this->assertSame(['team_secretary'], SiteUpdateAudience::keysFor(User::findOrFail($outside), 'secretary'));
+        $this->assertSame(['secretary'], SiteUpdateAudience::keysFor(User::findOrFail($regional), 'secretary'));
+
+        // Who each entry counts: the team secretary's own audience, and the regional one without them.
+        $this->assertSame([$outside], $this->ids($this->entry(['team_secretary'])));
+        $this->assertSame([$regional], $this->ids($this->entry(['secretary'])));
+        $this->assertNotContains($agent, $this->ids($this->entry(['team_secretary'])));
+
+        // What each reads.
+        $mine = $this->makeSiteUpdate(['audience' => ['team_secretary']]);
+        $theirs = $this->makeSiteUpdate(['audience' => ['secretary']]);
+        $read = fn (int $user) => SiteUpdate::query()->visibleTo(SiteUpdateAudience::keysFor(User::findOrFail($user), 'secretary'))
+            ->whereIn('id', [$mine, $theirs])->pluck('id')->map(fn ($i) => (int) $i)->all();
+        $this->assertSame([$mine], $read($outside));
+        $this->assertSame([$theirs], $read($regional));
+    }
+
     public function test_visible_to_hides_drafts_archived_future_and_other_audiences(): void
     {
         $visible = $this->makeSiteUpdate();

@@ -184,6 +184,7 @@ class InquiryDigestService
             ->join('roles as r', 'r.id', '=', 'u.role_id')
             ->join('agents as a', fn ($join) => $join->on('a.user_id', '=', 'u.id')->whereNull('a.deleted_at'))
             ->where('r.name', 'secretary')
+            ->when(\App\Support\TeamSecretaries::ready(), fn ($q) => $q->whereNotIn('u.id', DB::table('team_secretaries')->whereNotNull('user_id')->select('user_id')))
             ->whereNotNull('u.email')->where('u.email', '!=', '')
             ->orderBy('u.id')
             ->get(['u.id', 'u.name', 'u.email', 'a.region']);

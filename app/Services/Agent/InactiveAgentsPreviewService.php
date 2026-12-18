@@ -117,7 +117,7 @@ class InactiveAgentsPreviewService
             ->join('chats as ch', 'ch.id', '=', 'c.chat_id')
             ->where('ch.type', 'listing')->whereNull('ch.deleted_at')->whereNull('c.deleted_at')->where('c.status', 'accepted')
             ->whereNotNull('c.agent_user_id')
-            ->selectRaw('c.agent_user_id, COUNT(*) as open_total, SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.user_id <> ch.user_id AND m.automated = 0) THEN 1 ELSE 0 END) as open_unanswered')
+            ->selectRaw('c.agent_user_id, COUNT(*) as open_total, SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.user_id <> ch.user_id AND '.\App\Services\Inquiry\AgentSideReply::sql('m').') THEN 1 ELSE 0 END) as open_unanswered')
             ->groupBy('c.agent_user_id');
 
         // The column arrives with the LR status sync's migration; a server without it shows no status.

@@ -3,6 +3,8 @@
 namespace App\Services\Inquiry;
 
 use App\Models\User;
+use App\Support\TeamSecretaries;
+use App\Support\TeamSecretaryScope;
 use App\Support\OfficeRegionMap;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Query\Builder;
@@ -54,13 +56,22 @@ class StaleInquiryService
      *
      * @return list<string>|null
      */
-    public function regionsFor(User $actor): ?array
+    public function regionsFor(User $actor): array|TeamSecretaryScope|null
     {
         if ($actor->role?->name === 'admin') {
             return null;
         }
 
         abort_unless($actor->isSecretary(), 403);
+
+        // A team secretary is scoped by their team, not by regions: the scope object stands where the region list would.
+        // One who may not work right now (switched off, removed, team inactive) has no scope and is refused.
+        if ($actor->isTeamSecretary()) {
+            $team = $actor->teamSecretaryScope();
+            abort_if($team === null, 403);
+
+            return $team;
+        }
 
         $regions = $actor->secretaryRegions();
         abort_if($regions === [], 403);
@@ -73,9 +84,9 @@ class StaleInquiryService
     /**
      * Every approved listing inquiry in scope, with the people joined and no column chosen (see select()).
      *
-     * @param  list<string>|null  $regions  null = every region
+     * @param  list<string>|TeamSecretaryScope|null  $regions  null = every region
      */
-    private function common(?array $regions, ?string $region = null): Builder
+    private function common(array|TeamSecretaryScope|null $regions, ?string $region = null): Builder
     {
         $q = DB::table('conversations as c')
             ->join('chats as ch', 'ch.id', '=', 'c.chat_id')
@@ -93,6 +104,14 @@ class StaleInquiryService
             ->where('c.status', 'accepted')
             ->whereNotNull('c.agent_user_id')
             ->whereColumn('ch.user_id', '!=', 'c.agent_user_id');
+
+        if ($regions instanceof TeamSecretaryScope) {
+            // A team secretary: the inquiries held by the agents of their team (an empty team holds nothing). The region
+            // filter does not apply to them.
+            $q->whereIn('c.agent_user_id', $regions->agentUserIds === [] ? [0] : $regions->agentUserIds);
+
+            return $q;
+        }
 
         if ($regions !== null) {
             $q->whereIn('a.region', $regions === [] ? [''] : $regions);
@@ -113,7 +132,7 @@ class StaleInquiryService
             ->from('messages as m')
             ->whereColumn('m.conversation_id', 'c.id')
             ->whereColumn('m.user_id', '!=', 'ch.user_id')
-            ->where('m.automated', false));
+            ->tap(fn ($m) => AgentSideReply::scope($m, 'm')));
     }
 
     private function inactiveSql(): array
@@ -184,10 +203,10 @@ class StaleInquiryService
     /**
      * The queue for the page: scope, search, tab, and (each optional) age, team, one agent.
      *
-     * @param  list<string>|null  $regions
+     * @param  list<string>|TeamSecretaryScope|null  $regions
      * @param  array{filter?: string, region?: ?string, q?: ?string, age?: ?string, team?: ?string, agent?: ?int}  $o
      */
-    private function queue(?array $regions, array $o, bool $withTeam = true): Builder
+    private function queue(array|TeamSecretaryScope|null $regions, array $o, bool $withTeam = true): Builder
     {
         $filter = in_array($o['filter'] ?? 'stale', self::FILTERS, true) ? $o['filter'] ?? 'stale' : 'stale';
         $q = $this->applyFilter($this->applySearch($this->common($regions, $o['region'] ?? null), $o['q'] ?? null), $filter);
@@ -253,11 +272,11 @@ class StaleInquiryService
      * (under the chosen tab and team), the teams strip (under the chosen tab and age, ignoring the team itself so it stays a
      * menu), and the summary line (the region only).
      *
-     * @param  list<string>|null  $regions
+     * @param  list<string>|TeamSecretaryScope|null  $regions
      * @param  array<string, mixed>  $o
      * @return array{counts: array<string, int>, ages: array<string, int>, teams: array<string, mixed>, summary: array<string, int>}
      */
-    public function facets(?array $regions, array $o): array
+    public function facets(array|TeamSecretaryScope|null $regions, array $o): array
     {
         $filter = in_array($o['filter'] ?? 'stale', self::FILTERS, true) ? $o['filter'] ?? 'stale' : 'stale';
         $count = fn (Builder $q) => (int) $q->count(DB::raw('DISTINCT c.id'));
@@ -300,9 +319,9 @@ class StaleInquiryService
      * How many inquiries wait to be reassigned: the page's opening view ("To reassign", the last `recent_days`), the number a
      * secretary sees on the menu and finds again as "To reassign · N" when they open it.
      *
-     * @param  list<string>|null  $regions  null = every region
+     * @param  list<string>|TeamSecretaryScope|null  $regions  null = every region
      */
-    public function toReassignCount(?array $regions): int
+    public function toReassignCount(array|TeamSecretaryScope|null $regions): int
     {
         return (int) $this->queue($regions, ['filter' => 'stale', 'age' => 'recent'])->count(DB::raw('DISTINCT c.id'));
     }
@@ -326,7 +345,7 @@ class StaleInquiryService
             [$inactive, $bindings] = $this->inactiveSql();
             $q->orderByRaw("(CASE WHEN {$this->unavailableSql()} THEN 3 WHEN {$inactive} THEN 2 ELSE 1 END) {$d}", $bindings);
         } elseif ($by === 'status') {
-            $q->orderByRaw("(CASE WHEN EXISTS (SELECT 1 FROM messages ms WHERE ms.conversation_id = c.id AND ms.user_id <> ch.user_id AND ms.automated = 0) THEN 1 ELSE 0 END) {$d}");
+            $q->orderByRaw("(CASE WHEN EXISTS (SELECT 1 FROM messages ms WHERE ms.conversation_id = c.id AND ms.user_id <> ch.user_id AND ".AgentSideReply::sql('ms').") THEN 1 ELSE 0 END) {$d}");
         } else {
             $expr = match ($by) {
                 'client' => 'cu.name',
@@ -341,10 +360,10 @@ class StaleInquiryService
     }
 
     /**
-     * @param  list<string>|null  $regions
+     * @param  list<string>|TeamSecretaryScope|null  $regions
      * @param  array<string, mixed>  $o  filter, region, q, age, team, sort, sort_by, dir, agent
      */
-    public function paginate(?array $regions, array $o, int $perPage = 25): LengthAwarePaginator
+    public function paginate(array|TeamSecretaryScope|null $regions, array $o, int $perPage = 25): LengthAwarePaginator
     {
         $page = $this->applySort($this->queue($regions, $o)->select($this->columns()), $o['sort'] ?? 'newest', $o['sort_by'] ?? null, $o['dir'] ?? null)->paginate($perPage);
 
@@ -358,10 +377,10 @@ class StaleInquiryService
      * The same queue, grouped by the agent who holds the inquiries: one card per agent with their newest rows. Ordered by the
      * agent's newest (or oldest) wait, ten agents a page. The rest of one agent's rows come from paginate() with ['agent' => id].
      *
-     * @param  list<string>|null  $regions
+     * @param  list<string>|TeamSecretaryScope|null  $regions
      * @param  array<string, mixed>  $o
      */
-    public function paginateGroups(?array $regions, array $o, int $perPage = 10): LengthAwarePaginator
+    public function paginateGroups(array|TeamSecretaryScope|null $regions, array $o, int $perPage = 10): LengthAwarePaginator
     {
         $sort = $o['sort'] ?? 'newest';
         $agg = $sort === 'oldest' ? 'MIN' : 'MAX';
@@ -416,7 +435,7 @@ class StaleInquiryService
             DB::raw('(SELECT m2.body FROM messages m2 WHERE m2.conversation_id = c.id AND m2.user_id = ch.user_id AND m2.automated = 0 ORDER BY m2.id ASC LIMIT 1) as first_client_message'),
             DB::raw('(SELECT COUNT(*) FROM inquiry_reassignments ir WHERE ir.conversation_id = c.id) as reassign_count'),
             // Answered by now (matters on the Reassigned tab: did the new agent reply?).
-            DB::raw('(CASE WHEN EXISTS (SELECT 1 FROM messages ma WHERE ma.conversation_id = c.id AND ma.user_id <> ch.user_id AND ma.automated = 0) THEN 1 ELSE 0 END) as answered_flag'),
+            DB::raw('(CASE WHEN EXISTS (SELECT 1 FROM messages ma WHERE ma.conversation_id = c.id AND ma.user_id <> ch.user_id AND '.AgentSideReply::sql('ma').') THEN 1 ELSE 0 END) as answered_flag'),
         ];
     }
 
@@ -510,9 +529,9 @@ class StaleInquiryService
      * The inquiry row for one conversation, only when it is in the person's regions AND still waiting for an answer or was
      * handed over by someone (so a secretary can open what they moved). Null otherwise.
      *
-     * @param  list<string>|null  $regions
+     * @param  list<string>|TeamSecretaryScope|null  $regions
      */
-    public function find(?array $regions, int $conversationId): ?object
+    public function find(array|TeamSecretaryScope|null $regions, int $conversationId): ?object
     {
         $base = $this->common($regions)->where('c.id', $conversationId);
 
@@ -531,9 +550,9 @@ class StaleInquiryService
     /**
      * The whole chat and the client's contact details, for the drawer. Read-only.
      *
-     * @param  list<string>|null  $regions
+     * @param  list<string>|TeamSecretaryScope|null  $regions
      */
-    public function detail(?array $regions, int $conversationId): ?array
+    public function detail(array|TeamSecretaryScope|null $regions, int $conversationId): ?array
     {
         $row = $this->find($regions, $conversationId);
 
@@ -552,11 +571,18 @@ class StaleInquiryService
             ->leftJoin('users as u', 'u.id', '=', 'm.user_id')
             ->where('m.conversation_id', $conversationId)
             ->orderBy('m.id')
-            ->get(['m.id', 'm.user_id', 'm.body', 'm.status', 'm.automated', 'm.created_at', 'u.name as sender_name'])
+            ->get(array_merge(
+                ['m.id', 'm.user_id', 'm.body', 'm.status', 'm.automated', 'm.created_at', 'u.name as sender_name'],
+                TeamSecretaries::messagesReady() ? ['m.secretary_team_id', DB::raw('(SELECT t.name FROM teams t WHERE t.id = m.secretary_team_id) as secretary_team')] : [],
+            ))
             ->map(fn ($m) => [
                 'id' => (int) $m->id,
-                'from' => $client && (int) $m->user_id === (int) $client->id ? 'client' : ((bool) $m->automated ? 'assistant' : 'agent'),
+                'from' => $client && (int) $m->user_id === (int) $client->id
+                    ? 'client'
+                    : (($m->secretary_team_id ?? null) !== null ? 'secretary' : ((bool) $m->automated ? 'assistant' : 'agent')),
                 'sender' => $m->sender_name,
+                // "Secretary · <team>" under the bubble; null for everyone else.
+                'secretary_team' => $m->secretary_team ?? null,
                 // A message the sender took back is shown as removed, not read out.
                 'body' => in_array($m->status, ['active', 'updated'], true) ? $m->body : null,
                 'removed' => ! in_array($m->status, ['active', 'updated'], true),
@@ -591,12 +617,14 @@ class StaleInquiryService
             'messages' => $messages,
             'history' => $history,
             // Handing it over needs it still to be waiting for an answer.
-            'can_reassign' => $this->stillOpen($regions, $conversationId),
+            'can_reassign' => $stillOpen = $this->stillOpen($regions, $conversationId),
+            // A team secretary may also answer the client, while it is still waiting for an answer.
+            'can_reply' => $regions instanceof TeamSecretaryScope && $stillOpen,
         ];
     }
 
     /** Still approved, still unanswered, still stale: the three things a reassignment re-checks under its lock. */
-    public function stillOpen(?array $regions, int $conversationId): bool
+    public function stillOpen(array|TeamSecretaryScope|null $regions, int $conversationId): bool
     {
         return $this->applyFilter($this->common($regions)->where('c.id', $conversationId), 'stale')->exists();
     }
@@ -607,10 +635,10 @@ class StaleInquiryService
      * The agents an inquiry may be handed to: active, signed in within the stale window, in the person's regions (an admin:
      * any region), never the client and never the agent who has it. Those in the same region as that agent come first.
      *
-     * @param  list<string>|null  $regions
+     * @param  list<string>|TeamSecretaryScope|null  $regions
      * @return list<array<string, mixed>>
      */
-    public function candidates(?array $regions, object $row, ?string $search, int $limit = 30): array
+    public function candidates(array|TeamSecretaryScope|null $regions, object $row, ?string $search, int $limit = 30): array
     {
         $q = $this->candidateQuery($regions, (int) $row->agent_user_id, $row->chat_id);
 
@@ -627,7 +655,7 @@ class StaleInquiryService
 
         // "Waiting on them": inquiries they hold that nobody has answered, which is what makes one agent a better choice than another.
         $waiting = "(SELECT COUNT(*) FROM conversations cx JOIN chats chx ON chx.id = cx.chat_id WHERE cx.agent_user_id = u.id AND cx.status = 'accepted' AND cx.deleted_at IS NULL AND chx.type = 'listing' AND chx.deleted_at IS NULL"
-            .' AND NOT EXISTS (SELECT 1 FROM messages mx WHERE mx.conversation_id = cx.id AND mx.user_id <> chx.user_id AND mx.automated = 0))';
+            .' AND NOT EXISTS (SELECT 1 FROM messages mx WHERE mx.conversation_id = cx.id AND mx.user_id <> chx.user_id AND '.AgentSideReply::sql('mx').'))';
 
         $people = $q
             ->leftJoinSub($this->teamOfAgent(), 'ctm', 'ctm.agent_id', '=', 'a.id')
@@ -670,9 +698,9 @@ class StaleInquiryService
      * The eligible agents as a query on users (u) and their agent row (a). One definition, used to list them AND to re-check
      * the one chosen under the lock.
      *
-     * @param  list<string>|null  $regions
+     * @param  list<string>|TeamSecretaryScope|null  $regions
      */
-    public function candidateQuery(?array $regions, int $currentAgentUserId, int $chatId): Builder
+    public function candidateQuery(array|TeamSecretaryScope|null $regions, int $currentAgentUserId, int $chatId): Builder
     {
         $seenCut = Carbon::now()->subDays($this->thresholds()['inactive_days'])->toDateTimeString();
 
@@ -688,7 +716,10 @@ class StaleInquiryService
             ->where(fn ($w) => $w->where('u.last_online_at', '>=', $seenCut)
                 ->orWhereExists(fn ($l) => $l->select(DB::raw(1))->from('login_logs as il')->whereColumn('il.user_id', 'u.id')->where('il.logged_in_at', '>=', $seenCut)));
 
-        if ($regions !== null) {
+        if ($regions instanceof TeamSecretaryScope) {
+            // The same team only: a team secretary hands an inquiry to another agent of their own team.
+            $q->whereIn('u.id', $regions->agentUserIds === [] ? [0] : $regions->agentUserIds);
+        } elseif ($regions !== null) {
             $q->whereIn('a.region', $regions === [] ? [''] : $regions);
         }
 

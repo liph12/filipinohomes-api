@@ -7,7 +7,9 @@ use App\Models\Audit;
 use App\Models\User;
 use App\Support\LeftCompany;
 use App\Support\OfficeRegionMap;
+use App\Models\TeamSecretary;
 use App\Support\SecretaryRegions;
+use App\Support\TeamSecretaries;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -30,6 +32,8 @@ class SecretaryRegionController extends Controller
     {
         $secretaries = User::query()
             ->whereHas('role', fn ($q) => $q->where('name', 'secretary'))
+            // Team secretaries are scoped by their team, not by a region: they are not part of regional coverage.
+            ->when(TeamSecretaries::ready(), fn ($q) => $q->whereNotIn('id', TeamSecretary::query()->whereNotNull('user_id')->select('user_id')))
             ->with(['agent', 'agentRecord'])
             ->orderBy('name')
             ->get();
@@ -93,6 +97,7 @@ class SecretaryRegionController extends Controller
     public function update(Request $request, User $user): JsonResponse
     {
         abort_unless($user->isSecretary(), 422, 'Regions can only be assigned to a secretary.');
+        abort_if($user->isTeamSecretary(), 422, 'A team secretary works for one team, not a region.');
 
         $validated = $request->validate([
             'regions' => 'present|array|max:'.count(OfficeRegionMap::REGIONS),

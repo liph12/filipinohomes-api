@@ -38,6 +38,10 @@ class GoogleAuthController extends Controller
             ->first();
 
         if ($user) {
+            if ($refusal = \App\Support\TeamSecretaries::refusalResponse($user)) {
+                return $refusal;
+            }
+
             if (!$user->google_id) {
                 $user->google_id = $googleUser['google_id'];
             }

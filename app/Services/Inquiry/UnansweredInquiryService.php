@@ -41,7 +41,7 @@ class UnansweredInquiryService
                 ->from('messages as m')
                 ->whereColumn('m.conversation_id', 'c.id')
                 ->whereColumn('m.user_id', '!=', 'ch.user_id')
-                ->where('m.automated', false))
+                ->tap(fn ($m) => AgentSideReply::scope($m, 'm')))
             ->leftJoin('inquiry_ai_replies as esc', function ($j) {
                 $j->on('esc.conversation_id', '=', 'c.id')->where('esc.stage', 'escalation')->where('esc.status', 'sent');
             });

@@ -195,6 +195,29 @@ class TeamLeadershipService
             ->all();
     }
 
+    /**
+     * The teams this user leads as {id, name}, oldest team first: what the dashboard header shows beside "Team Leader".
+     * Same membership rule as getLedTeamIds() (an active is_leader row), but a team that is itself inactive is left
+     * out, since a header must not name a team that no longer runs.
+     *
+     * @return array<int, array{id:int, name:string}>
+     */
+    public function getLedTeams(int $leaderUserId): array
+    {
+        $teamIds = $this->getLedTeamIds($leaderUserId);
+        if ($teamIds === []) {
+            return [];
+        }
+
+        return Team::whereIn('id', $teamIds)
+            ->where('status', 'active')
+            ->orderBy('id')
+            ->get(['id', 'name'])
+            ->map(fn ($team) => ['id' => (int) $team->id, 'name' => (string) $team->name])
+            ->values()
+            ->all();
+    }
+
     public function isTeamLeader(int $userId): bool
     {
         if (array_key_exists($userId, $this->isLeaderCache)) {

@@ -148,6 +148,15 @@ Route::middleware('strip.tags')->group(function () {
         // Separate token for the external partner /fh-agent endpoint (own secret).
         Route::post('/fh-agent/token', [GuestTokenController::class, 'issueFhAgent']);
 
+        // The accept page of a team secretary invitation: the person is not signed in yet. Looking a link up never uses it
+        // up (mail scanners open links); accepting does, once.
+        Route::middleware('verify.guest.token')->group(function () {
+            Route::post('/team-secretary-invites/lookup', [\App\Http\Controllers\TeamSecretaryInviteController::class, 'lookup'])
+                ->middleware('throttle:30,1,team-secretary-lookup');
+            Route::post('/team-secretary-invites/accept', [\App\Http\Controllers\TeamSecretaryInviteController::class, 'accept'])
+                ->middleware('throttle:5,1,team-secretary-accept');
+        });
+
         // External partner agent lookup by EMAIL — gated by its OWN token
         // (X-FH-Agent-Token), independent of the site-wide guest token.
         //   POST /api/fh-agent/token            → { token }
@@ -587,6 +596,15 @@ Route::middleware('strip.tags')->group(function () {
         Route::post('/ads/{id}/click', [PublicAdController::class, 'trackClick']);
 
         Route::middleware(['auth:sanctum', 'agent.active'])->group(function () {
+            // A team leader's secretaries (the leader's own page; an admin may use the same calls for any team).
+            Route::get('/team-secretaries', [\App\Http\Controllers\TeamSecretaryController::class, 'index']);
+            Route::get('/team-secretaries/activity', [\App\Http\Controllers\TeamSecretaryController::class, 'activity']);
+            Route::post('/team-secretaries', [\App\Http\Controllers\TeamSecretaryController::class, 'store'])
+                ->middleware('throttle:10,60,team-secretary-invite');
+            Route::post('/team-secretaries/{id}/resend', [\App\Http\Controllers\TeamSecretaryController::class, 'resend'])
+                ->middleware('throttle:10,60,team-secretary-resend')->whereNumber('id');
+            Route::post('/team-secretaries/{id}/cancel', [\App\Http\Controllers\TeamSecretaryController::class, 'cancel'])->whereNumber('id');
+            Route::post('/team-secretaries/{id}/remove', [\App\Http\Controllers\TeamSecretaryController::class, 'remove'])->whereNumber('id');
             Route::get('/client-logins', [UserController::class, 'getClients']);
             Route::get('/authenticate', [UserController::class, 'authenticate']);
 
@@ -748,6 +766,9 @@ Route::middleware('strip.tags')->group(function () {
             Route::get('/inquiries/stale/{conversation}', [\App\Http\Controllers\StaleInquiryController::class, 'show'])->whereNumber('conversation');
             Route::get('/inquiries/stale/{conversation}/candidates', [\App\Http\Controllers\StaleInquiryController::class, 'candidates'])->whereNumber('conversation');
             Route::post('/inquiries/stale/{conversation}/reassign', [\App\Http\Controllers\StaleInquiryController::class, 'reassign'])->whereNumber('conversation');
+            Route::get('/team-secretary/activity', [\App\Http\Controllers\TeamSecretaryActivityController::class, 'show']);
+            Route::post('/inquiries/stale/{conversation}/reply', [\App\Http\Controllers\StaleInquiryController::class, 'reply'])->whereNumber('conversation')
+                ->middleware('throttle:20,1,stale-reply');
             // Reel Maker usage tracking (video is built client-side; this only
             // records open/preview/generate/share into the audit trail).
             Route::post('/reels/events', [ReelController::class, 'logEvent']);
@@ -1504,6 +1525,10 @@ Route::middleware('strip.tags')->group(function () {
                 Route::post('/admin/duplicate-names/dismiss', [\App\Http\Controllers\Admin\DuplicateNamesController::class, 'dismiss'])->middleware('throttle:30,1,duplicate-names-dismiss');
                 Route::post('/admin/duplicate-names/restore', [\App\Http\Controllers\Admin\DuplicateNamesController::class, 'restore'])->middleware('throttle:30,1,duplicate-names-dismiss');
                 Route::post('/admin/duplicate-names/check-lr', [\App\Http\Controllers\Admin\DuplicateNamesController::class, 'checkLr'])->middleware('throttle:30,1,duplicate-names-lr');
+                Route::get('/admin/team-secretaries/teams', [\App\Http\Controllers\TeamSecretaryController::class, 'teams']);
+                Route::get('/admin/team-secretaries/settings', [\App\Http\Controllers\Admin\TeamSecretarySettingsController::class, 'show']);
+                Route::put('/admin/team-secretaries/settings', [\App\Http\Controllers\Admin\TeamSecretarySettingsController::class, 'update'])
+                    ->middleware('throttle:20,1');
                 Route::get('/admin/secretaries', [\App\Http\Controllers\Admin\SecretaryRegionController::class, 'index']);
                 Route::put('/admin/secretaries/{user}/regions', [\App\Http\Controllers\Admin\SecretaryRegionController::class, 'update']);
                 Route::get('/admin/inquiry-summary/settings', [\App\Http\Controllers\Admin\InquirySummaryController::class, 'show']);

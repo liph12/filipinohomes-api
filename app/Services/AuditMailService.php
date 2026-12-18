@@ -200,6 +200,15 @@ class AuditMailService
     }
 
     /**
+     * A team secretary's invitation link carries the one-time secret after a `#`. System Logs are read by many people,
+     * so the secret is cut from the stored copy (the email itself is unchanged).
+     */
+    private static function redactSecrets(string $body): string
+    {
+        return preg_replace('~(/invite/team-secretary(?:\?[^#"\s<]*)?#)[A-Za-z0-9_\-]+~', '$1[removed]', $body) ?? $body;
+    }
+
+    /**
      * Rendered message body as sent. Prefers the HTML part (what most
      * recipients see); also keeps the text part when present. Each is
      * capped so a pathological base64-image email can't bloat the row —
@@ -216,11 +225,11 @@ class AuditMailService
 
         $html = $message->getHtmlBody();
         if (is_string($html) && $html !== '') {
-            $out['body_html'] = mb_substr($html, 0, $cap);
+            $out['body_html'] = mb_substr(self::redactSecrets($html), 0, $cap);
         }
         $text = $message->getTextBody();
         if (is_string($text) && $text !== '') {
-            $out['body_text'] = mb_substr($text, 0, $cap);
+            $out['body_text'] = mb_substr(self::redactSecrets($text), 0, $cap);
         }
         return $out;
     }

@@ -137,7 +137,7 @@ class InquiryReassignmentService
                 ->first(['u.id', 'u.name', 'a.region', 'a.first_name', 'a.last_name']);
 
             if ($target === null) {
-                throw new InquiryReassignmentException('That agent cannot take this inquiry: they must be active, seen in the last '.$this->stale->thresholds()['inactive_days'].' days and in your regions.', 422);
+                throw new InquiryReassignmentException('That agent cannot take this inquiry: they must be active, seen in the last '.$this->stale->thresholds()['inactive_days'].' days and '.($regions instanceof \App\Support\TeamSecretaryScope ? 'on your team.' : 'in your regions.'), 422);
             }
 
             $now = now();
@@ -238,7 +238,8 @@ class InquiryReassignmentService
                 'user_name' => $actor->name,
                 'event' => self::AUDIT_EVENT,
                 'category' => 'inquiries',
-                'source' => 'secretary_reassign',
+                // A team secretary's hand-overs read as their own kind in System Logs.
+                'source' => $actor->isTeamSecretary() ? 'team_secretary_reassign' : 'secretary_reassign',
                 'auditable_type' => Conversation::class,
                 'auditable_id' => $conversationId,
                 'subject_label' => $row->listing_name,

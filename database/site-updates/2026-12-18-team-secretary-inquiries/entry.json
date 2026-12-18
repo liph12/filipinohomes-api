@@ -1,0 +1,25 @@
+{
+  "title": "Your team's inquiries that are waiting",
+  "summary": "Reassign Inquiries lists your team's inquiries that no one has answered yet.",
+  "what_changed": "This list shows the inquiries of your team's agents that are still waiting for a reply. Open one to read the chat. You can answer the client, and your message shows as Secretary with your team's name. To hand an inquiry over, press Reassign and choose another active agent on your team.",
+  "where_to_find": "The menu, under Inbox, Reassign Inquiries",
+  "what_to_do": "Check the list each day. Answer the client or hand the inquiry to an agent who can reply.",
+  "kind": "new",
+  "area": "inquiries",
+  "audience": [
+    "team_secretary"
+  ],
+  "try_path": "/secretary/stale-inquiries",
+  "feature_key": "team_secretary_queue",
+  "show_popup": true,
+  "is_pinned": false,
+  "internal_notes": "Audience team_secretary only (the regional secretary does not get it). A team secretary's reply has messages.secretary_team_id and does not count as the agent's answer, so the inquiry stays in the queue until the agent answers or it is handed over. Candidates = active agents of the same team seen in the last 14 days.",
+  "images": [
+    {
+      "file": "01-inquiry-list.png",
+      "kind": "highlight",
+      "alt": "The Reassign Inquiries page on a phone with the list of waiting inquiries outlined in red.",
+      "caption": "Open an inquiry to answer the client or reassign it."
+    }
+  ]
+}

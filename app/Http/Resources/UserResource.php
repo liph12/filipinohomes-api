@@ -5,6 +5,7 @@ use App\Support\AvatarUrl;
 use App\Support\Impersonation;
 use App\Support\OfficeRegionMap;
 use App\Support\SecretaryRegions;
+use App\Support\TeamSecretaries;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Carbon\Carbon;
@@ -104,6 +105,12 @@ class UserResource extends JsonResource
             // (and similar list endpoints) to "my team only" for the leader
             // sidebar entries. Empty for non-leaders.
             'led_team_ids' => $isTeamLeader ? $teamService->getLedTeamIds($this->id) : [],
+            // The same teams with their names, for the "Team Leader · <team>" label in the dashboard header.
+            'led_teams' => $isTeamLeader ? $teamService->getLedTeams($this->id) : [],
+            // A team leader may add secretaries to their team while the admin switch is on: shows their page in the menu.
+            'can_manage_team_secretaries' => $isTeamLeader && TeamSecretaries::enabled(),
+            // Set only on a team secretary: their team, who invited them, and `block` when they may not work right now.
+            'team_secretary' => $this->role?->name === 'secretary' ? TeamSecretaries::describe($this->resource) : null,
             'active_at' => $lastSeen,
             'last_online_at' => $this->last_online_at,
             'created_at' => $this->created_at,

@@ -134,7 +134,14 @@ class AgentController extends Controller
         // sanctum guard. Guests stay null, and admins are never scoped.
         if ($request->boolean('managed')) {
             $requester = $request->user() ?? Auth::guard('sanctum')->user();
-            if ($requester && $requester->isSecretary()) {
+            if ($requester && $requester->isTeamSecretary()) {
+                // A team secretary sees their own team's agents, whatever team_id or region the page asks for.
+                $team = $requester->teamSecretaryScope();
+                if ($team === null) {
+                    abort(403);
+                }
+                $query->whereIn('agents.id', $team->agentIds);
+            } elseif ($requester && $requester->isSecretary()) {
                 $regions = $requester->secretaryRegions();
                 if ($regions === []) {
                     abort(403);
@@ -428,13 +435,20 @@ class AgentController extends Controller
      * the people who look after that agent: an admin, a secretary for their office region, a team leader for a
      * member of a team they lead, and the agent themself. Anyone else who is signed in is turned away (403).
      */
-    private function guardAgentRecords(Request $request, Agent $agent): void
+    private function guardAgentRecords(Request $request, Agent $agent, bool $teamSecretaryMay = false): void
     {
         $viewer = $request->user();
 
         abort_if($viewer === null, 401);
 
         if ($viewer->isAdmin()) {
+            return;
+        }
+
+        // A team secretary may read the numbers of an agent on their team, never the sign-in history or the clients who wrote.
+        if ($viewer->isTeamSecretary()) {
+            abort_unless($teamSecretaryMay && $viewer->coversTeamAgent((int) $agent->id), 403);
+
             return;
         }
 
@@ -458,7 +472,7 @@ class AgentController extends Controller
     public function statistics(Request $request, $id)
     {
         $agent = Agent::with('user')->withCount('listings')->findOrFail($id);
-        $this->guardAgentRecords($request, $agent);
+        $this->guardAgentRecords($request, $agent, teamSecretaryMay: true);
         $user = $agent->user;
 
         $activeListings = $agent->listings()
@@ -1008,6 +1022,9 @@ class AgentController extends Controller
         $user = Auth::user();
         $role = $user->role?->name;
         $targetId = $user->id; // default to self
+
+        // A team secretary is an outside person with no agent profile, and must not make one.
+        abort_if($user->isTeamSecretary(), 403, 'A team secretary account has no agent profile.');
 
         if ($role === 'admin') {
             // Admin can pass user_id to update any agent, or defaults to themselves

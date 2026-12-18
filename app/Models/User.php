@@ -179,13 +179,42 @@ class User extends Authenticatable implements Auditable
             return [];
         }
 
-        return $this->secretaryRegionsMemo ??= \App\Support\SecretaryRegions::forUser($this);
+        // A team secretary is scoped by their team, never by a region: even if a region row or an agent profile
+        // were ever added to the account, no regional screen may open to them.
+        return $this->secretaryRegionsMemo ??= $this->isTeamSecretary()
+            ? []
+            : \App\Support\SecretaryRegions::forUser($this);
+    }
+
+    /**
+     * An outside secretary a team leader added to their team (App\Support\TeamSecretaries). They are role 5 like the
+     * regional secretary but have no agent profile and no regions.
+     */
+    public function isTeamSecretary(): bool
+    {
+        return $this->isSecretary() && \App\Support\TeamSecretaries::isTeamSecretary($this);
+    }
+
+    /** The team a team secretary may see right now: null when they are not one, or may not work at the moment. */
+    public function teamSecretaryScope(): ?\App\Support\TeamSecretaryScope
+    {
+        return $this->isSecretary() ? \App\Support\TeamSecretaries::scopeFor($this) : null;
     }
 
     /** True when this secretary oversees $region (an agent's agents.region). */
     public function coversRegion(?string $region): bool
     {
         return $region !== null && $region !== '' && in_array($region, $this->secretaryRegions(), true);
+    }
+
+    /** True when this team secretary may see the agent `$agentId`: an active member of their team, right now. */
+    public function coversTeamAgent(?int $agentId): bool
+    {
+        if ($agentId === null || ! $this->isSecretary()) {
+            return false;
+        }
+
+        return $this->teamSecretaryScope()?->hasAgent($agentId) ?? false;
     }
 
     /** Drop the remembered regions after they were changed in this request. */
