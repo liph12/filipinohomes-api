@@ -92,6 +92,14 @@ class MessageNotificationMailer extends Mailable
      */
     public $teamId;
 
+    /**
+     * Set when the inquiry was forwarded to this agent as a Designated Agent (not their listing): the email says so,
+     * and opens with $referralNote (whose buyer this is), when there is one.
+     */
+    public bool $referred = false;
+
+    public ?string $referralNote = null;
+
     public function __construct(
         $sender,
         $receiver,
@@ -103,8 +111,12 @@ class MessageNotificationMailer extends Mailable
         bool $showListingOwner = true,
         ?string $perspective = null,
         ?string $teamName = null,
-        ?int $teamId = null
+        ?int $teamId = null,
+        bool $referred = false,
+        ?string $referralNote = null,
     ) {
+        $this->referred = $referred;
+        $this->referralNote = $referralNote;
         $this->receiverEmail = $receiver->email;
         $this->receiverName = $receiver->name;
         $this->senderEmail = $sender->email;
@@ -213,7 +225,9 @@ class MessageNotificationMailer extends Mailable
 
         return match ($this->perspective) {
             'admin', 'team_leader' => "[Filipino Homes] New inquiry pending review{$suffix}",
-            'agent' => "[Filipino Homes] New inquiry on your listing{$suffix}",
+            'agent' => $this->referred
+                ? "[Filipino Homes] A buyer referred to you{$suffix}"
+                : "[Filipino Homes] New inquiry on your listing{$suffix}",
             'agent_profile' => "[Filipino Homes] New inquiry from your agent profile{$senderSuffix}",
             'agent_page' => "[Filipino Homes] New inquiry from your agent page{$senderSuffix}",
             default => 'Filipino Homes - New message received',
@@ -391,7 +405,9 @@ class MessageNotificationMailer extends Mailable
         $message,
         $slug,
         ?array $listing,
-        ?int $agentUserId
+        ?int $agentUserId,
+        bool $referred = false,
+        ?string $referralNote = null,
     ): void {
         $sharedInbox = 'info@filipinohomes.com';
         $agentEmail = (string) ($agent->email ?? '');
@@ -419,6 +435,8 @@ class MessageNotificationMailer extends Mailable
             agentUserId: $agentUserId,
             showListingOwner: false,
             perspective: 'agent',
+            referred: $referred,
+            referralNote: $referralNote,
         ));
     }
 

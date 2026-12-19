@@ -38,6 +38,14 @@ class InquiryModerationService
         string $auditSource = 'inquiry_accept',
         ?string $actorLabel = null,
     ): void {
+        // A listing inquiry for an inactive agent is forwarded to the Designated Agent first, so everything below (the
+        // agent's email, push and text, the assistant's first reply) is theirs. Leaves it alone when the rule doesn't apply.
+        $designated = app(DesignatedAgent::class);
+        $forwardedTo = $designated->apply($conversation);
+        // Forwarded: the Designated Agent's email, text and push say whose buyer this is (the page's note).
+        $referralNote = $forwardedTo ? $designated->noteFor($forwardedTo) : null;
+        $referred = $forwardedTo !== null;
+
         $latestMessage = $conversation->latestMessage;
         $message = $latestMessage?->body;
         $agent = $conversation->agentUser;
@@ -64,8 +72,8 @@ class InquiryModerationService
         // "invalid"). Falls through gracefully when the chat has
         // no listing (agent-direct chats don't carry a listing).
         $slug = $type
-            ? Str::slug($type->name) . '-' . $conversation->chat_id
-            : 'chat-' . $conversation->chat_id;
+            ? Str::slug($type->name).'-'.$conversation->chat_id
+            : 'chat-'.$conversation->chat_id;
 
         $listingName = $type?->name;
         $actorName = $actor?->name ?? $actorLabel ?? 'The system';
@@ -108,26 +116,28 @@ class InquiryModerationService
         // path. Particularly important for bulkAction() and the
         // scheduled approver, where one bad email shouldn't take
         // down a batch.
-        if (!$agent || !$sender) {
+        if (! $agent || ! $sender) {
             return; // nothing to notify (e.g. agent_user_id was null)
         }
         // Both leave the database, so they wait for the commit (see the class doc). Each still
         // catches its own failure: the approval is already saved.
-        $this->afterCommit($conversation->id, function () use ($conversation, $sender, $agent, $message, $slug, $type, $latestMessage, $actor): void {
+        $this->afterCommit($conversation->id, function () use ($conversation, $sender, $agent, $message, $slug, $type, $latestMessage, $actor, $referred, $referralNote): void {
             try {
                 MessageNotificationMailer::dispatchForAcceptance(
-                    sender:      $sender,
-                    agent:       $agent,
-                    message:     $message ?? '',
-                    slug:        $slug,
-                    listing:     MessageNotificationMailer::buildListingPayload($type),
+                    sender: $sender,
+                    agent: $agent,
+                    message: $message ?? '',
+                    slug: $slug,
+                    listing: MessageNotificationMailer::buildListingPayload($type),
                     agentUserId: $conversation->agent_user_id,
+                    referred: $referred,
+                    referralNote: $referralNote,
                 );
             } catch (Throwable $e) {
                 Log::warning('Acceptance email failed to dispatch', [
                     'conversation_id' => $conversation->id,
-                    'agent_user_id'   => $conversation->agent_user_id,
-                    'error'           => $e->getMessage(),
+                    'agent_user_id' => $conversation->agent_user_id,
+                    'error' => $e->getMessage(),
                 ]);
                 app(AuditMailService::class)->recordFailure(
                     $e,
@@ -136,14 +146,14 @@ class InquiryModerationService
                     'Inquiry accepted — agent notification',
                     [
                         'auditable_type' => Conversation::class,
-                        'auditable_id'   => $conversation->id,
+                        'auditable_id' => $conversation->id,
                     ],
                 );
             }
 
             // A text to the agent's phone as well, whichever of email and push is theirs (off unless
             // INQUIRY_SMS_SEND_MODE says otherwise). It never throws, and goes out after the response.
-            app(InquirySmsNotifier::class)->notifySoon($conversation->agent_user_id, $type?->id, (int) $conversation->chat_id, $conversation->id);
+            app(InquirySmsNotifier::class)->notifySoon($conversation->agent_user_id, $type?->id, (int) $conversation->chat_id, $conversation->id, $referred, $referralNote);
 
             // Push is the agent's channel whenever they prefer it over email —
             // dispatchForAcceptance() above already no-ops silently for a
@@ -161,12 +171,14 @@ class InquiryModerationService
                     $actor?->id ?? 0,
                     $conversation->agent_user_id,
                     true,
+                    $referred,
+                    $referralNote,
                 );
             } catch (Throwable $e) {
                 Log::warning('Acceptance push failed to dispatch', [
                     'conversation_id' => $conversation->id,
-                    'agent_user_id'   => $conversation->agent_user_id,
-                    'error'           => $e->getMessage(),
+                    'agent_user_id' => $conversation->agent_user_id,
+                    'error' => $e->getMessage(),
                 ]);
             }
         });
@@ -185,7 +197,7 @@ class InquiryModerationService
             } catch (Throwable $e) {
                 Log::warning('Acceptance side effect failed', [
                     'conversation_id' => $conversationId,
-                    'error'           => $e->getMessage(),
+                    'error' => $e->getMessage(),
                 ]);
             }
         });

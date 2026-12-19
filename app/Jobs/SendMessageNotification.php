@@ -7,6 +7,7 @@ use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\User;
 use App\Services\ExpoPushService;
+use App\Services\Inquiry\FilipinohomesContact;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -116,7 +117,11 @@ class SendMessageNotification implements ShouldQueue
         if ($pushRecipients->isNotEmpty()) {
             $chat = $conversation->chat;
             $isDirect = $chat->type !== 'listing';
-            $senderName = $sender->name ?? 'New message';
+            // The buyer of a Designated Agent inquiry hears from Filipinohomes, not the agent by name (FilipinohomesContact).
+            $contact = app(FilipinohomesContact::class);
+            $asFilipinohomes = ! $isClientSending && $contact->designated((int) $conversation->id)
+                && $contact->agentSide((int) $conversation->id, (int) $sender->id);
+            $senderName = $asFilipinohomes ? FilipinohomesContact::NAME : ($sender->name ?? 'New message');
             $preview = $message->body ? Str::limit($message->body, 120) : 'Sent an attachment';
 
             // Rich, data-only payload the mobile app renders with Notifee
@@ -128,7 +133,7 @@ class SendMessageNotification implements ShouldQueue
                 'conversation_id' => $conversation->id,
                 'thread_key' => 'conv-'.$conversation->id,
                 'sender_name' => $senderName,
-                'sender_avatar' => $sender->avatar,
+                'sender_avatar' => $asFilipinohomes ? FilipinohomesContact::avatar() : $sender->avatar,
                 're_label' => $isDirect ? null : ($chat->listing->name ?? null),
                 'listing_id' => $isDirect ? null : ($chat->listing->id ?? null),
                 'listing_photo' => $isDirect ? null : $this->listingPhoto($chat->listing ?? null),
@@ -235,13 +240,25 @@ class SendMessageNotification implements ShouldQueue
         // Send email notification — dispatchForInquiry handles the
         // TO-vs-admin-BCC split so the listing owner doesn't see a redundant
         // copy of their own contact info.
+        // The email to the buyer of a Designated Agent inquiry is from Filipinohomes: its name and number in the sender
+        // block, and no listing agent's details on the property card (FilipinohomesContact).
+        $contact = app(FilipinohomesContact::class);
+        $listingPayload = MessageNotificationMailer::buildListingPayload($listing);
+        $emailSender = $sender;
+        if ((int) $recipient->id === (int) $clientUserId && $contact->designated((int) $conversation->id)) {
+            $listingPayload = FilipinohomesContact::withoutOwner($listingPayload);
+            if ($contact->agentSide((int) $conversation->id, (int) $sender->id)) {
+                $emailSender = $contact->personaUser($sender);
+            }
+        }
+
         MessageNotificationMailer::dispatchForInquiry(
-            $sender,
+            $emailSender,
             $recipient,
             $message->body,
             $slug,
             $recipientRole,
-            MessageNotificationMailer::buildListingPayload($listing),
+            $listingPayload,
             $conversation->agent_user_id,
         );
 

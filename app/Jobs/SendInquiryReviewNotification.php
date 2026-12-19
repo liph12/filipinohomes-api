@@ -45,6 +45,9 @@ class SendInquiryReviewNotification implements ShouldQueue
         public int $senderId,
         public ?int $onlyUserId = null,
         public bool $isAcceptance = false,
+        // Forwarded to a Designated Agent: "referred to you", and the page's note (whose buyer this is) first.
+        public bool $referred = false,
+        public ?string $referralNote = null,
     ) {}
 
     public function handle(): void
@@ -137,12 +140,17 @@ class SendInquiryReviewNotification implements ShouldQueue
         // Acceptance copy mirrors the acceptance email's subject line
         // ("Inquiry assigned to you — <listing>") so the two channels read
         // as one notification whichever one a given agent actually gets.
-        $title = $this->isAcceptance ? 'Inquiry assigned to you' : 'New listing inquiry to review';
+        $title = $this->isAcceptance
+            ? ($this->referred ? 'A buyer referred to you' : 'Inquiry assigned to you')
+            : 'New listing inquiry to review';
         $body = $this->isAcceptance
             ? $clientName.' is waiting for your reply on '.$listingName
             : $clientName.' inquired on '.$listingName;
         if ($message->body) {
             $body .= ' — '.Str::limit($message->body, 80);
+        }
+        if ($this->isAcceptance && $this->referralNote) {
+            $body = $this->referralNote.' '.$body;
         }
 
         foreach ($recipients as $recipient) {

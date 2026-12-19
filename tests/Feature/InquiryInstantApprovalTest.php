@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Mail\MessageNotificationMailer;
+use App\Models\Setting;
 use App\Models\User;
+use App\Services\Inquiry\DesignatedAgent;
 use App\Services\Inquiry\InquiryAutoApprovalService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request as GatewayRequest;
@@ -154,6 +156,101 @@ class InquiryInstantApprovalTest extends TestCase
         Mail::assertSent(MessageNotificationMailer::class, fn ($m) => $m->hasBcc('ana@agent.test'));
         Mail::assertNotSent(MessageNotificationMailer::class, fn ($m) => $m->hasBcc('boss@admin.test'));
 
+    }
+
+    // ── An inactive agent's inquiry goes to the Designated Agent, and its buyer sees Filipinohomes ────────────
+
+    /** Ana has never logged in (inactive); Otto, active, is the Designated Agent for every city. */
+    private function ottoIsTheDesignatedAgent(): void
+    {
+        DB::table('users')->where('id', $this->id['otherU'])->update(['last_online_at' => now()->subHour()]);
+        Setting::set(DesignatedAgent::SETTINGS_KEY, json_encode([...DesignatedAgent::DEFAULTS, 'other_cities_user_id' => $this->id['otherU'], 'exclude_team_members' => false]));
+    }
+
+    public function test_a_clients_inquiry_for_an_inactive_agent_goes_to_the_designated_agent_and_the_client_sees_filipinohomes(): void
+    {
+        $this->ottoIsTheDesignatedAgent();
+
+        $sent = $this->inquire()->assertCreated();
+
+        // Otto has it: the conversation, the chat (Ana is out of it) and the email.
+        $conversation = $this->conversation();
+        $this->assertSame($this->id['otherU'], (int) $conversation->agent_user_id);
+        $members = DB::table('conversation_users')->where('conversation_id', $conversation->id)->pluck('user_id')->all();
+        $this->assertContains($this->id['otherU'], $members);
+        $this->assertNotContains($this->id['agentU'], $members);
+        Mail::assertSent(MessageNotificationMailer::class, fn ($m) => $m->hasBcc('otto@agent.test'));
+        Mail::assertNotSent(MessageNotificationMailer::class, fn ($m) => $m->hasBcc('ana@agent.test'));
+
+        // His "Referred by Boss Ton" lists it; his own inquiries don't.
+        $this->app['auth']->forgetGuards();
+        Sanctum::actingAs(User::query()->findOrFail($this->id['otherU']));
+        $this->getJson('/api/chats?scope=referred')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.active_conversation.agent_user.name', User::query()->findOrFail($this->id['otherU'])->name)
+            ->assertJsonPath('data.0.active_conversation.contact_filipinohomes', false);
+        $this->getJson('/api/chats?scope=mine')->assertOk()->assertJsonCount(0, 'data');
+
+        // The client is answered by Filipinohomes: no agent's name anywhere in what they are sent.
+        $sent->assertJsonPath('data.active_conversation.contact_filipinohomes', true)
+            ->assertJsonPath('data.active_conversation.agent_user.name', 'Filipinohomes')
+            ->assertJsonPath('data.active_conversation.agent_user.mobile_no', '(+63) 977-815-0888');
+        $this->app['auth']->forgetGuards();
+        Sanctum::actingAs(User::query()->findOrFail($this->id['client']));
+        $this->app->forgetScopedInstances();
+        $list = $this->getJson('/api/chats')->assertOk()->assertJsonPath('data.0.active_conversation.agent_user.name', 'Filipinohomes');
+        $this->assertStringNotContainsString('Otto', $list->getContent());
+        $this->assertStringNotContainsString('Ana', $list->getContent());
+    }
+
+    public function test_while_it_waits_for_approval_the_client_already_sees_filipinohomes(): void
+    {
+        $this->ottoIsTheDesignatedAgent();
+        $this->approver(['enabled' => false]);
+
+        // Not approved, so not forwarded yet: still Ana's in the database, Filipinohomes to the client.
+        $sent = $this->inquire()->assertCreated();
+        $this->assertSame('pending', $this->conversation()->status);
+        $this->assertSame($this->id['agentU'], (int) $this->conversation()->agent_user_id);
+        $sent->assertJsonPath('data.active_conversation.contact_filipinohomes', true)
+            ->assertJsonPath('data.active_conversation.agent_user.name', 'Filipinohomes');
+        $this->assertStringNotContainsString('Ana', $sent->getContent());
+
+        // The admin reviewing it reads the real agent.
+        $this->app['auth']->forgetGuards();
+        Sanctum::actingAs(User::query()->findOrFail($this->id['admin']));
+        $this->app->forgetScopedInstances();
+        $this->getJson('/api/chats')->assertOk()
+            ->assertJsonPath('data.0.active_conversation.contact_filipinohomes', false)
+            ->assertJsonPath('data.0.active_conversation.agent_user.name', 'Ana Agent');
+
+        // A listing whose agent is active is left as it is.
+        DB::table('users')->where('id', $this->id['agentU'])->update(['last_online_at' => now()]);
+        $this->app->forgetScopedInstances();
+        $this->app['auth']->forgetGuards();
+        Sanctum::actingAs(User::query()->findOrFail($this->id['client']));
+        $this->getJson('/api/chats')->assertOk()->assertJsonPath('data.0.active_conversation.agent_user.name', 'Ana Agent');
+    }
+
+    public function test_an_admins_own_inquiry_for_an_inactive_agent_goes_to_the_designated_agent_too(): void
+    {
+        $this->ottoIsTheDesignatedAgent();
+
+        // An admin's inquiry is approved as it is sent, without the accept: the rule runs there as well.
+        $this->app['auth']->forgetGuards();
+        Sanctum::actingAs(User::query()->findOrFail($this->id['admin']));
+        $sent = $this->postJson('/api/chats', [
+            'type' => 'listing', 'type_id' => $this->id['listing'], 'target_user_id' => $this->id['agentU'], 'message' => 'Is it available?',
+        ])->assertCreated();
+
+        $conversation = $this->conversation();
+        $this->assertSame('accepted', $conversation->status);
+        $this->assertSame($this->id['otherU'], (int) $conversation->agent_user_id);
+        $members = DB::table('conversation_users')->where('conversation_id', $conversation->id)->pluck('user_id')->all();
+        $this->assertContains($this->id['otherU'], $members);
+        $this->assertNotContains($this->id['agentU'], $members);
+        Mail::assertSent(MessageNotificationMailer::class, fn ($m) => $m->hasBcc('otto@agent.test'));
+        Mail::assertNotSent(MessageNotificationMailer::class, fn ($m) => $m->hasBcc('ana@agent.test'));
+        $sent->assertJsonPath('data.active_conversation.agent_user.name', 'Filipinohomes');
     }
 
     public function test_the_agents_email_names_the_listing_and_nothing_of_the_client(): void

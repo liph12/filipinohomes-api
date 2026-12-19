@@ -89,6 +89,10 @@ class ListingResource extends JsonResource
             'property'            => new PropertyResource($this->property),
             'category'            => new CategoryResource($this->category),
             'agent'               => new AgentResource($this->agent),
+            // Its agent is inactive and a buyer's inquiry goes to a Designated Agent, so the listing page's contact
+            // card and the listing's cards show Filipinohomes instead. Set on the listing page (ListingController) and
+            // on pages of cards (ListingResourceCollection); absent anywhere else.
+            'contact_filipinohomes' => $this->whenHas('contact_filipinohomes', fn ($v) => (bool) $v),
             // "For Assume" money. Raw fields plus every derived figure, so the
             // listing page, the cards and the /pasalo hub all read one source
             // and can never quote different monthlies for the same unit.

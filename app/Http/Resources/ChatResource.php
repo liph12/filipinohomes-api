@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Services\Inquiry\FilipinohomesContact;
 use App\Support\LeadChannel;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -54,7 +55,10 @@ class ChatResource extends JsonResource
                     && $this->listing?->relationLoaded('agent')
                     && $this->listing->agent?->relationLoaded('user')
                     && $this->listing->agent->user !== null,
-                fn () => new UserResource($this->listing->agent->user),
+                // The buyer of a Designated Agent inquiry gets Filipinohomes, not the inactive owner (FilipinohomesContact).
+                fn () => $this->asFilipinohomes()
+                    ? app(FilipinohomesContact::class)->persona($this->listing->agent->user)
+                    : new UserResource($this->listing->agent->user),
             ),
             'active_conversation' => new ConversationResource($this->whenLoaded('activeConversation')),
             // The team the assigned agent belongs to — only populated when the
@@ -84,6 +88,18 @@ class ChatResource extends JsonResource
             'lead_channel_label' => LeadChannel::label($this->leadChannel()),
             'created_at' => $this->created_at,
         ];
+    }
+
+    /** Whether the viewer is the buyer of this chat and its active conversation is a Designated Agent inquiry. */
+    private function asFilipinohomes(): bool
+    {
+        $viewerId = Auth::id();
+        if (! $viewerId || (int) $this->user_id !== (int) $viewerId
+            || ! $this->relationLoaded('activeConversation') || ! $this->activeConversation) {
+            return false;
+        }
+
+        return app(FilipinohomesContact::class)->hidesAgentFrom((int) $this->activeConversation->id, (int) $viewerId);
     }
 
     private function leadChannel(): ?string

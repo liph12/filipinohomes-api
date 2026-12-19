@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\BlockedUser;
+use App\Services\Inquiry\FilipinohomesContact;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Auth;
@@ -40,7 +41,7 @@ class ConversationResource extends JsonResource
         // could keep messaging through an existing agent-direct
         // thread.
         $resolvedAgentId = (int) ($this->agent_user_id ?? 0);
-        if (!$resolvedAgentId) {
+        if (! $resolvedAgentId) {
             $this->loadMissing('chat');
             if ($this->chat?->type === 'agent') {
                 $resolvedAgentId = (int) $this->chat->type_id;
@@ -75,12 +76,22 @@ class ConversationResource extends JsonResource
                 ->exists();
         }
 
+        // A Designated Agent inquiry, seen by the buyer who sent it: the agent's side is Filipinohomes (FilipinohomesContact).
+        // Only asked for the buyer's own chats, so everyone else's lists cost nothing more.
+        $contact = app(FilipinohomesContact::class);
+        $asFilipinohomes = $authUserId && $clientUserId === (int) $authUserId
+            && $contact->hidesAgentFrom((int) $this->id, (int) $authUserId);
+        $shown = fn ($user) => $user === null ? null
+            : ($asFilipinohomes && $contact->agentSide((int) $this->id, (int) $user->id) ? $contact->persona($user) : new UserResource($user));
+
         return [
             'id' => $this->id,
             'chat_id' => $this->chat_id,
             'status' => $this->status,
             'agent_user_id' => $this->agent_user_id,
-            'agent_user' => new UserResource($this->whenLoaded('agentUser')),
+            'agent_user' => $this->whenLoaded('agentUser', fn () => $shown($this->agentUser)),
+            // True for the buyer of a Designated Agent inquiry: the agent's profile, reviews and rating are left out.
+            'contact_filipinohomes' => (bool) $asFilipinohomes,
             'reviewed_by' => $this->reviewed_by,
             'reviewed_at' => $this->reviewed_at,
             'reviewed_by_user' => new UserResource($this->whenLoaded('reviewedBy')),
@@ -88,7 +99,9 @@ class ConversationResource extends JsonResource
             'closed_by' => $this->closed_by,
             'closed_by_user' => new UserResource($this->whenLoaded('closedBy')),
             'latest_message' => new MessageResource($this->whenLoaded('latestMessage')),
-            'users' => UserResource::collection($this->whenLoaded('users')),
+            'users' => $this->whenLoaded('users', fn () => $asFilipinohomes
+                ? $this->users->map(fn ($u) => $shown($u))->values()
+                : UserResource::collection($this->users)),
             'unread_count' => $unreadCount,
             'is_blocked_for_me' => $isBlockedForMe,
             'is_client_globally_blocked' => $isClientGloballyBlocked,

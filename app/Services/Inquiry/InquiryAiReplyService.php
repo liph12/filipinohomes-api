@@ -486,6 +486,16 @@ class InquiryAiReplyService
         if (! $userId) {
             return false;
         }
+
+        return $this->userInactive((int) $userId, $s);
+    }
+
+    /**
+     * The inactive rule for one account: never logged in, or no login and no activity on the site or app within
+     * `inactive_agent_days`. The Designated Agent measures inactivity the same way, with its own number of days.
+     */
+    public function userInactive(int $userId, array $s): bool
+    {
         $cutoff = Carbon::now()->subDays($s['inactive_agent_days']);
         $lastLogin = DB::table('login_logs')->where('user_id', $userId)->max('logged_in_at');
         $lastActive = DB::table('users')->where('id', $userId)->value('last_online_at');
@@ -901,9 +911,13 @@ class InquiryAiReplyService
             ->orderBy('id')
             ->value('body');
 
+        // A Designated Agent inquiry: every reply to the buyer names Filipinohomes and its number, never the agent
+        // (FilipinohomesContact; the listing page and the chat say Filipinohomes too).
+        $asFilipinohomes = app(FilipinohomesContact::class)->designated((int) $conversation->id);
+
         return [
             'client' => $this->firstName($conversation->chat->user?->name) ?: 'there',
-            'agent' => $this->agentFirstName($owner) ?: 'your agent',
+            'agent' => $asFilipinohomes ? FilipinohomesContact::NAME : ($this->agentFirstName($owner) ?: 'your agent'),
             'listing' => $conversation->chat->listing?->name,
             // The listing's property code (listings.code, e.g. "CEB-16296").
             'code' => trim((string) $conversation->chat->listing?->code) ?: null,
@@ -917,8 +931,8 @@ class InquiryAiReplyService
             'email' => $conversation->chat->user?->email ?: null,
             'mobile' => trim((string) $conversation->chat->user?->mobile_no) ?: null,
             // The agent's own numbers (already public on their listings/profile).
-            'agent_mobile' => trim((string) $owner?->agent?->mobile_no) ?: null,
-            'agent_whatsapp' => trim((string) $owner?->agent?->whats_app_no) ?: null,
+            'agent_mobile' => $asFilipinohomes ? FilipinohomesContact::PHONE : (trim((string) $owner?->agent?->mobile_no) ?: null),
+            'agent_whatsapp' => $asFilipinohomes ? null : (trim((string) $owner?->agent?->whats_app_no) ?: null),
         ];
     }
 

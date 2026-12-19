@@ -2,8 +2,10 @@
 
 namespace App\Http\Resources;
 
+use App\Services\Inquiry\FilipinohomesContact;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 class MessageResource extends JsonResource
@@ -13,7 +15,7 @@ class MessageResource extends JsonResource
     {
         $app = app();
         if (! $app->bound('fh.message_team_names')) {
-            $app->instance('fh.message_team_names', new \ArrayObject());
+            $app->instance('fh.message_team_names', new \ArrayObject);
         }
 
         $names = $app->make('fh.message_team_names');
@@ -23,14 +25,22 @@ class MessageResource extends JsonResource
 
     public function toArray(Request $request): array
     {
-        $reactions = $this->whenLoaded('reactions', function () {
-            return $this->reactions->groupBy('emoji')->map(function ($group, $emoji) {
+        // The buyer of a Designated Agent inquiry reads the agent's side as Filipinohomes (FilipinohomesContact): the
+        // sender of a message, of the message it answers, and of a reaction.
+        $contact = app(FilipinohomesContact::class);
+        $conversationId = (int) $this->conversation_id;
+        $asFilipinohomes = $contact->hidesAgentFrom($conversationId, Auth::id());
+        $hidden = fn ($user) => $asFilipinohomes && $user && $contact->agentSide($conversationId, (int) $user->id);
+        $nameOf = fn ($user) => $hidden($user) ? FilipinohomesContact::NAME : $user->name;
+
+        $reactions = $this->whenLoaded('reactions', function () use ($nameOf) {
+            return $this->reactions->groupBy('emoji')->map(function ($group, $emoji) use ($nameOf) {
                 return [
                     'emoji' => $emoji,
                     'count' => $group->count(),
                     'users' => $group->map(fn ($r) => [
                         'id' => $r->user->id,
-                        'name' => $r->user->name,
+                        'name' => $nameOf($r->user),
                     ])->values(),
                 ];
             })->values();
@@ -39,7 +49,7 @@ class MessageResource extends JsonResource
         return [
             'id' => $this->id,
             'conversation_id' => $this->conversation_id,
-            'user' => new UserResource($this->whenLoaded('user')),
+            'user' => $this->whenLoaded('user', fn () => $hidden($this->user) ? $contact->persona($this->user) : new UserResource($this->user)),
             'type' => $this->type,
             'body' => $this->body,
             'attachments' => $this->attachments ?? [],
@@ -53,15 +63,18 @@ class MessageResource extends JsonResource
             // The team a team secretary wrote this for: the chat labels it "Secretary · <team>". Null on every other message,
             // and on a server whose database has not got the column yet.
             'secretary_team' => ($teamId = $this->secretary_team_id ?? null) ? self::teamName((int) $teamId) : null,
-            'reply_to' => $this->whenLoaded('replyTo', function () {
-                if (!$this->replyTo) return null;
+            'reply_to' => $this->whenLoaded('replyTo', function () use ($nameOf) {
+                if (! $this->replyTo) {
+                    return null;
+                }
+
                 return [
                     'id' => $this->replyTo->id,
                     'body' => $this->replyTo->body,
                     'attachments' => $this->replyTo->attachments ?? [],
                     'user' => [
                         'id' => $this->replyTo->user->id,
-                        'name' => $this->replyTo->user->name,
+                        'name' => $nameOf($this->replyTo->user),
                     ],
                 ];
             }),

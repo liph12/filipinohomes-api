@@ -17,12 +17,15 @@ use App\Models\UserInfo;
 use App\Services\AuditMailService;
 use App\Services\AuditSecurityService;
 use App\Services\ChatRateLimitService;
+use App\Services\Inquiry\DesignatedAgent;
 use App\Services\Inquiry\InquiryAiReplyService;
 use App\Services\Inquiry\InquiryAutoApprovalService;
 use App\Services\Inquiry\InquiryExpiry;
 use App\Services\Inquiry\InquiryModerationService;
 use App\Services\Inquiry\InquirySmsNotifier;
 use App\Services\TeamLeadershipService;
+use App\Support\ContactNote;
+use App\Support\LeadChannel;
 use App\Support\RolePreview;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -143,15 +146,31 @@ class ChatController extends Controller
         //   scope=all (or absent) — no scope filter (back-compat).
         // Independent of the `mine` boolean above, which exists for
         // duplicate-detection in MessageMeCard and stays untouched.
+        //   scope=referred — "Referred by Boss Ton": listing inquiries the
+        //                      Designated Agent forwarded to the viewer
+        //                      (an inactive owner's buyer). They are left
+        //                      out of scope=mine, so they show here only.
         $scope = $request->query('scope');
-        if ($scope === 'mine' || $scope === 'moderating') {
+        // Only while the viewer is a Designated Agent: otherwise their forwarded inquiries stay in My Inquiries.
+        $viewerDesignated = app(DesignatedAgent::class)->isDesignated((int) $user->id);
+        $referredToViewer = fn ($c) => $c->where('agent_user_id', $user->id)
+            ->whereExists(fn ($r) => $r->from('inquiry_reassignments as dr')
+                ->whereColumn('dr.conversation_id', 'conversations.id')
+                ->where('dr.to_agent_user_id', $user->id)
+                ->where('dr.reason', DesignatedAgent::REASON)
+                ->whereNull('dr.reassigned_by'));
+        if ($scope === 'referred') {
+            $viewerDesignated
+                ? $query->whereHas('activeConversation', $referredToViewer)
+                : $query->whereRaw('1 = 0');
+        } elseif ($scope === 'mine' || $scope === 'moderating') {
             if ($scope === 'mine') {
                 $query->where(function ($q) use ($user) {
                     $q->where('user_id', $user->id)
                         ->orWhereHas('activeConversation', function ($c) use ($user) {
                             $c->where('agent_user_id', $user->id);
                         });
-                });
+                })->when($viewerDesignated, fn ($q) => $q->whereDoesntHave('activeConversation', $referredToViewer));
             } else {
                 $query->where('user_id', '!=', $user->id)
                     ->whereDoesntHave('activeConversation', function ($c) use ($user) {
@@ -291,6 +310,15 @@ class ChatController extends Controller
             // "Team Inquiries" (a team member's thread a leader moderates) — the
             // same rule as the scope=mine filter above.
             $scopeByConv = [];
+            // Forwarded to the viewer by the Designated Agent: counted for "Referred by Boss Ton", not "My Inquiries".
+            $viewerDesignated = app(DesignatedAgent::class)->isDesignated((int) $user->id);
+            $referredConv = ! $viewerDesignated ? [] : array_flip(DB::table('inquiry_reassignments')
+                ->whereIn('conversation_id', $visible->map(fn ($chat) => $chat->activeConversation?->id)->filter()->all())
+                ->where('to_agent_user_id', $user->id)
+                ->where('reason', DesignatedAgent::REASON)
+                ->whereNull('reassigned_by')
+                ->pluck('conversation_id')
+                ->all());
             foreach ($visible as $chat) {
                 $conv = $chat->activeConversation;
                 if (! $conv || isset($expiredForViewer[$conv->id])) {
@@ -299,7 +327,9 @@ class ChatController extends Controller
                 $typeByConv[$conv->id] = $chat->type;
                 $mine = ((int) $conv->agent_user_id === (int) $user->id)
                     || ((int) $chat->user_id === (int) $user->id);
-                $scopeByConv[$conv->id] = $mine ? 'mine' : 'team';
+                $scopeByConv[$conv->id] = $mine
+                    ? ((int) $conv->agent_user_id === (int) $user->id && isset($referredConv[$conv->id]) ? 'referred' : 'mine')
+                    : 'team';
             }
 
             $result = [
@@ -308,6 +338,12 @@ class ChatController extends Controller
                 'messages' => 0,
                 'inquiries_mine' => 0,
                 'inquiries_team' => 0,
+                'inquiries_referred' => 0,
+                // How many inquiries the Designated Agent forwarded to the viewer (read or not): the
+                // "Referred by Boss Ton" sidebar item shows only when there are some.
+                'referred_total' => count(array_filter($scopeByConv, fn ($v) => $v === 'referred')),
+                // A Designated Agent now: the sidebar's "Referred by Boss Ton" shows for them only.
+                'is_designated_agent' => $viewerDesignated,
             ];
 
             if (! empty($typeByConv)) {
@@ -335,6 +371,8 @@ class ChatController extends Controller
                         $result['inquiries'] += $n;
                         if (($scopeByConv[$cid] ?? 'team') === 'mine') {
                             $result['inquiries_mine'] += $n;
+                        } elseif (($scopeByConv[$cid] ?? null) === 'referred') {
+                            $result['inquiries_referred'] += $n;
                         } else {
                             $result['inquiries_team'] += $n;
                         }
@@ -520,7 +558,9 @@ class ChatController extends Controller
                 // The Inquiries Approver is on and open right now: approved the moment it is sent, no one is asked.
                 $approveNow = $this->approvesNow($isListing, $autoAccept, (int) $validated['type_id'], (int) $validated['target_user_id']);
 
-                DB::transaction(function () use ($existing, $validated, $user, $isListing, $autoAccept, $approveNow) {
+                // Set when the Designated Agent rule passes a trusted sender's inquiry on (forwardAutoAccepted).
+                $forwardedTo = null;
+                DB::transaction(function () use ($existing, $validated, $user, $isListing, $autoAccept, $approveNow, &$forwardedTo) {
                     $conversation = new Conversation([
                         'chat_id' => $existing->id,
                         // Inquiries from trusted senders (admin, or a team
@@ -614,6 +654,8 @@ class ChatController extends Controller
                     // assistant's first reply, the audit row), with the approver as the actor.
                     if ($approveNow) {
                         app(InquiryModerationService::class)->accept($conversation, null, 'inquiry_auto_approve', 'Automatic approver');
+                    } elseif ($autoAccept) {
+                        $forwardedTo = $this->forwardAutoAccepted($conversation);
                     }
                 });
 
@@ -631,9 +673,10 @@ class ChatController extends Controller
                         $this->dispatchAcceptanceEmail(
                             chatId: $existing->id,
                             listingId: (int) $validated['type_id'],
-                            agentUserId: (int) $validated['target_user_id'],
+                            agentUserId: $forwardedTo ?? (int) $validated['target_user_id'],
                             message: $validated['message'] ?? '',
                             sender: $user,
+                            referred: $forwardedTo !== null,
                         );
                     } elseif (! $approveNow) {
                         // (Approved on the spot: the agent's email went out with the accept, and no admin is asked.)
@@ -661,7 +704,7 @@ class ChatController extends Controller
             }
 
             // An older chat that never had a channel gets one now; one that has keeps the first (a re-inquiry is the same lead).
-            \App\Support\LeadChannel::stamp($existing, $request->input('lead'), $user->id);
+            LeadChannel::stamp($existing, $request->input('lead'), $user->id);
 
             return new ChatResource($existing);
         }
@@ -711,7 +754,9 @@ class ChatController extends Controller
             }
         }
 
-        $chat = DB::transaction(function () use ($validated, $user, $autoAccept, $approveNow, $originGeo, $isAdmin) {
+        // Set when the Designated Agent rule passes a trusted sender's inquiry on (forwardAutoAccepted).
+        $forwardedTo = null;
+        $chat = DB::transaction(function () use ($validated, $user, $autoAccept, $approveNow, $originGeo, $isAdmin, &$forwardedTo) {
             if (! $isAdmin) {
                 // Lock first: a second request from this user waits here
                 // until the first commits, then its count includes that chat.
@@ -831,6 +876,8 @@ class ChatController extends Controller
             // assistant's first reply, the audit row), with the approver as the actor.
             if ($approveNow) {
                 app(InquiryModerationService::class)->accept($conversation, null, 'inquiry_auto_approve', 'Automatic approver');
+            } elseif ($autoAccept) {
+                $forwardedTo = $this->forwardAutoAccepted($conversation);
             }
 
             return $chat;
@@ -865,7 +912,7 @@ class ChatController extends Controller
 
         // Where the client came from, saved in a step of its own AFTER the chat exists: a host whose migration has not run, a
         // malformed `lead` and any database error all end inside stamp() and can never fail the inquiry itself.
-        \App\Support\LeadChannel::stamp($chat, $request->input('lead'), $user->id);
+        LeadChannel::stamp($chat, $request->input('lead'), $user->id);
 
         $chat->load(['user', 'listing', 'activeConversation.latestMessage.user', 'activeConversation.users', 'activeConversation.agentUser']);
 
@@ -886,9 +933,10 @@ class ChatController extends Controller
                 $this->dispatchAcceptanceEmail(
                     chatId: $chat->id,
                     listingId: (int) $validated['type_id'],
-                    agentUserId: (int) $validated['target_user_id'],
+                    agentUserId: $forwardedTo ?? (int) $validated['target_user_id'],
                     message: $validated['message'] ?? '',
                     sender: $user,
+                    referred: $forwardedTo !== null,
                 );
             } elseif (! $approveNow) {
                 // (Approved on the spot: the agent's email went out with the accept, and no admin is asked.)
@@ -1102,7 +1150,11 @@ class ChatController extends Controller
         int $agentUserId,
         string $message,
         User $sender,
+        bool $referred = false,
     ): void {
+        // Passed on by the Designated Agent rule: the email and text open with whose buyer this is (the page's note).
+        $referralNote = $referred ? app(DesignatedAgent::class)->noteFor($agentUserId) : null;
+
         $listing = Listing::with([
             'agent',
             'category',
@@ -1135,6 +1187,8 @@ class ChatController extends Controller
                 slug: $slug,
                 listing: MessageNotificationMailer::buildListingPayload($listing),
                 agentUserId: $agentUserId,
+                referred: $referred,
+                referralNote: $referralNote,
             );
         } catch (Throwable $e) {
             Log::warning('Auto-acceptance email failed to dispatch', [
@@ -1157,7 +1211,25 @@ class ChatController extends Controller
 
         // A text to the agent's phone as well (off unless INQUIRY_SMS_SEND_MODE says otherwise). It never throws, and
         // goes out after the response.
-        app(InquirySmsNotifier::class)->notifySoon($agentUserId, $listingId, $chatId);
+        app(InquirySmsNotifier::class)->notifySoon($agentUserId, $listingId, $chatId, null, $referred, $referralNote);
+    }
+
+    /**
+     * A trusted sender's inquiry (an admin's) is approved as it is sent, without the accept every other inquiry goes
+     * through, so the Designated Agent rule runs here instead: an inactive agent's inquiry goes to the Designated Agent,
+     * who joins the chat (the forward has already taken the inactive agent out). Returns who it went to, or null when it
+     * stays with its agent.
+     */
+    private function forwardAutoAccepted(Conversation $conversation): ?int
+    {
+        $toId = app(DesignatedAgent::class)->apply($conversation);
+        if ($toId !== null) {
+            $conversation->users()->syncWithoutDetaching([
+                $toId => ['last_read_at' => null, 'last_notified_at' => now()],
+            ]);
+        }
+
+        return $toId;
     }
 
     /**
@@ -1706,7 +1778,7 @@ class ChatController extends Controller
                 DB::raw("SUM(CASE WHEN {$agentRepliedExists} THEN 1 ELSE 0 END) as agent_replied"),
                 // "Contacted outside chat only": the agent left a "Contacted client" note and never wrote a reply here. It
                 // counts as a reply above; this column lets an admin see who leans on it. 0 until the database has the column.
-                DB::raw(\App\Support\ContactNote::columnExists()
+                DB::raw(ContactNote::columnExists()
                     ? "SUM(CASE WHEN EXISTS (
                             SELECT 1 FROM messages mc
                             WHERE mc.conversation_id = c.id AND mc.user_id = c.agent_user_id

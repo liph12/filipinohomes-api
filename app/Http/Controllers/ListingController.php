@@ -427,6 +427,12 @@ class ListingController extends Controller
             app(ProjectService::class)->hydrateCardStats($listing->property->project);
         }
 
+        // The listing page's own data (as in show()): an inactive agent whose buyers go to a Designated Agent shows
+        // Filipinohomes as the contact.
+        if ($listing !== null) {
+            $listing->setAttribute('contact_filipinohomes', app(\App\Services\Inquiry\DesignatedAgent::class)->forwardsListing($listing));
+        }
+
         return [
             'property' => $listing === null ? null : new ListingResource($listing),
             'reason' => $reason,
@@ -2893,6 +2899,9 @@ class ListingController extends Controller
                 abort(404);
             }
         }
+
+        // An inactive agent whose buyers go to a Designated Agent: the page shows Filipinohomes as the contact.
+        $listing->setAttribute('contact_filipinohomes', app(\App\Services\Inquiry\DesignatedAgent::class)->forwardsListing($listing));
 
         return new ListingResource($listing);
     }

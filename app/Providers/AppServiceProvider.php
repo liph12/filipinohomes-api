@@ -29,6 +29,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(AgentCachePurger::class);
         // The same for the homepage's Featured section: one call however many boosts a request changes.
         $this->app->singleton(\App\Services\Listing\FeaturedRailCachePurger::class);
+        // One per request: what it reads about a conversation is kept while the request's resources are built.
+        $this->app->scoped(\App\Services\Inquiry\FilipinohomesContact::class);
     }
 
     public function boot(): void

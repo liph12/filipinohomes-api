@@ -7,7 +7,9 @@ use App\Mail\InquiriesAssignedMailer;
 use App\Mail\InquiryReassignedMailer;
 use App\Mail\MessageNotificationMailer;
 use App\Models\Conversation;
+use App\Models\Setting;
 use App\Models\User;
+use App\Services\Inquiry\DesignatedAgent;
 use App\Services\Inquiry\InquiryExpiry;
 use App\Services\Inquiry\InquiryReassignmentService;
 use Illuminate\Database\Schema\Blueprint;
@@ -840,6 +842,43 @@ class StaleInquiryTest extends TestCase
 
         // Not theirs and never was: the usual refusal.
         $this->getJson("/api/chats/{$this->id['i5Chat']}")->assertForbidden();
+    }
+
+    public function test_an_inquiry_the_designated_agent_forwarded_shows_under_referred_and_not_my_inquiries(): void
+    {
+        // i3 came to Ana from the Designated Agent (Ivan was inactive): "Referred by Boss Ton". i4 is her own.
+        DB::table('inquiry_reassignments')->insert([
+            'conversation_id' => $this->id['i3'], 'from_agent_user_id' => $this->id['idleU'], 'to_agent_user_id' => $this->id['activeU'],
+            'reassigned_by' => null, 'reason' => DesignatedAgent::REASON, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->as('activeU');
+        $chats = fn (string $scope) => collect($this->getJson("/api/chats?type=listing&per_page=50&scope={$scope}")->assertOk()->json('data'))->pluck('id');
+
+        // Not a Designated Agent (yet): nothing apart, the inquiry is in My Inquiries, and no sidebar item.
+        $this->assertSame([], $chats('referred')->all());
+        $this->assertTrue($chats('mine')->contains($this->id['i3Chat']));
+        $this->getJson('/api/chats?unread_only=1')->assertJsonPath('is_designated_agent', false)->assertJsonPath('inquiries_mine', 2);
+
+        // Ana is on the Designated Agent page.
+        Setting::set(DesignatedAgent::SETTINGS_KEY, json_encode([
+            ...DesignatedAgent::DEFAULTS, 'agents' => [['user_id' => $this->id['activeU'], 'city_ids' => [1]]],
+        ]));
+        $this->assertSame([$this->id['i3Chat']], $chats('referred')->all());
+        $this->assertFalse($chats('mine')->contains($this->id['i3Chat']));
+        $this->assertTrue($chats('mine')->contains($this->id['i4Chat']));
+
+        // The badges split the same way: one unread each.
+        $this->getJson('/api/chats?unread_only=1')->assertOk()
+            ->assertJsonPath('inquiries', 2)
+            ->assertJsonPath('inquiries_mine', 1)
+            ->assertJsonPath('inquiries_referred', 1)
+            ->assertJsonPath('referred_total', 1)
+            ->assertJsonPath('is_designated_agent', true);
+
+        // A hand-over by a secretary (reassigned_by set) is not Boss Ton's referral: it stays in My Inquiries.
+        DB::table('inquiry_reassignments')->update(['reassigned_by' => $this->id['sec']]);
+        $this->assertSame([], $chats('referred')->all());
+        $this->assertTrue($chats('mine')->contains($this->id['i3Chat']));
     }
 
     public function test_the_inbox_marks_expired_inquiries_and_does_not_count_them_as_unread(): void

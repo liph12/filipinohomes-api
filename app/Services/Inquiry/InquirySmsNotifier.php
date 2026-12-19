@@ -51,15 +51,15 @@ class InquirySmsNotifier
      * Tells the agent, after the response has gone (so the person who accepted, or the client who sent, does not wait
      * on the gateway). Call it where the agent's email is sent.
      */
-    public function notifySoon(?int $agentUserId, ?int $listingId, int $chatId, ?int $conversationId = null): void
+    public function notifySoon(?int $agentUserId, ?int $listingId, int $chatId, ?int $conversationId = null, bool $referred = false, ?string $note = null): void
     {
         if (! $agentUserId || $this->mode() === 'off') {
             return;
         }
 
         try {
-            dispatch(function () use ($agentUserId, $listingId, $chatId, $conversationId) {
-                app(self::class)->notifyNow($agentUserId, $listingId, $chatId, $conversationId);
+            dispatch(function () use ($agentUserId, $listingId, $chatId, $conversationId, $referred, $note) {
+                app(self::class)->notifyNow($agentUserId, $listingId, $chatId, $conversationId, $referred, $note);
             })->afterResponse();
         } catch (Throwable $e) {
             Log::warning('Inquiry SMS could not be scheduled', ['chat_id' => $chatId, 'agent_user_id' => $agentUserId, 'error' => $e->getMessage()]);
@@ -71,10 +71,13 @@ class InquirySmsNotifier
      *
      * @return 'sent'|'skipped'|'failed'
      */
-    public function notifyNow(int $agentUserId, ?int $listingId, int $chatId, ?int $conversationId = null): string
+    public function notifyNow(int $agentUserId, ?int $listingId, int $chatId, ?int $conversationId = null, bool $referred = false, ?string $note = null): string
     {
         try {
-            return $this->send($agentUserId, $listingId, $chatId, $conversationId);
+            // Forwarded to a Designated Agent: not their listing, and it opens with whose buyer this is.
+            $text = $referred ? $this->text($listingId ? Listing::find($listingId) : null, $chatId, $note, true) : null;
+
+            return $this->send($agentUserId, $listingId, $chatId, $conversationId, $text);
         } catch (Throwable $e) {
             Log::warning('Inquiry SMS failed', ['chat_id' => $chatId, 'agent_user_id' => $agentUserId, 'error' => $e->getMessage()]);
 
@@ -157,14 +160,14 @@ class InquirySmsNotifier
      * Inquiries page shows beside the conversation. Everything is brought into the GSM alphabet first, and a line with
      * nothing to say (no name, no code, no number) is left out.
      */
-    public function text(?Listing $listing, ?int $chatId = null): string
+    public function text(?Listing $listing, ?int $chatId = null, ?string $note = null, bool $referred = false): string
     {
         $hours = max(1, (int) config('inquiries.stale.reply_hours', 24));
         // On one line, whatever line breaks the name was saved with.
         $name = SmsText::toGsm((string) preg_replace('/\s+/u', ' ', (string) ($listing?->name ?? '')));
         $code = SmsText::toGsm((string) ($listing?->code ?? ''));
 
-        $heading = ['New inquiry on your Listing in Filipinohomes'];
+        $heading = [$referred ? 'A buyer referred to you in Filipinohomes' : 'New inquiry on your Listing in Filipinohomes'];
         // Never a name that reads as a web address: the networks drop a text that carries a link.
         if ($name !== '' && ! self::looksLikeALink($name)) {
             $heading[] = "({$name})";
@@ -174,7 +177,10 @@ class InquirySmsNotifier
             $chatId ? "Inquiry number: {$chatId}" : null,
         ]);
 
+        $note = $note !== null ? SmsText::toGsm((string) preg_replace('/\s+/u', ' ', trim($note))) : '';
+
         return implode("\n\n", array_filter([
+            $note !== '' ? $note : null,
             implode("\n", $heading),
             implode("\n", $facts),
             "Please reply within {$hours} hours on your dashboard.",

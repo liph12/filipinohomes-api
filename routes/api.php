@@ -1273,6 +1273,11 @@ Route::middleware('strip.tags')->group(function () {
                 // Unanswered Inquiries (admin sidebar): approved listing
                 // inquiries no person has replied to. Literal before {inquiry}.
                 Route::get('/admin/inquiries/unanswered', [UnansweredInquiryController::class, 'index']);
+                // Designated Agent (admin sidebar, under Reassign Inquiries): who inactive agents' new listing
+                // inquiries are forwarded to, and those forwarded so far. Literal before {inquiry}.
+                Route::get('/admin/inquiries/designated-agent', [\App\Http\Controllers\DesignatedAgentController::class, 'show']);
+                Route::put('/admin/inquiries/designated-agent', [\App\Http\Controllers\DesignatedAgentController::class, 'update'])
+                    ->middleware('throttle:20,1');
                 Route::get('/admin/inquiries/ai-reply', [InquiryAiReplyController::class, 'show']);
                 Route::put('/admin/inquiries/ai-reply', [InquiryAiReplyController::class, 'update']);
                 Route::post('/admin/inquiries/ai-reply/preview', [InquiryAiReplyController::class, 'preview'])
