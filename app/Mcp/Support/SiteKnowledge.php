@@ -282,7 +282,7 @@ final class SiteKnowledge
                 ['System Users', '/admin/system-users', 'who can sign in, and with which role'],
                 ['System Logs', '/admin/system-logs', 'who did what'],
                 ['System Settings', '/admin/system-settings', 'switches and settings'],
-                ['SEO Manage', '/admin/seo-manage', 'the SEO pages and their jobs'],
+                ['SEO Manage', '/admin/system-settings/seo-manage', 'the SEO pages and their jobs'],
                 ['NATCON', '/natcon/admin', 'the NATCON admin'],
             ],
             'ask' => [
@@ -691,7 +691,7 @@ final class SiteKnowledge
                 ['System Users', '/admin/system-users', 'who can sign in, and with which role'],
                 ['System Logs', '/admin/system-logs', 'who did what, with security events and log management'],
                 ['System Settings', '/admin/system-settings', 'switches and settings'],
-                ['SEO Manage', '/admin/seo-manage', 'inventory, facilities, scan candidates, jobs, barangays'],
+                ['SEO Manage', '/admin/system-settings/seo-manage', 'inventory, facilities, scan candidates, jobs, barangays'],
             ],
             'ask' => [
                 ['How many agents are active right now?', 'fh_metric', 'agents.headcount'],
