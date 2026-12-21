@@ -18,7 +18,8 @@ use Illuminate\Support\Facades\Schema;
  *   - agent_view_sources : for all three — listings, profile, website — where each view's visitor
  *                          came from ("Traffic Source").
  *
- * A view counts once per visitor per day and never for a crawler. The visitor's channel is the one
+ * A VIEW counts once per device per day and never for a crawler. A CLICK is its own count and is not limited: every
+ * one a person makes is counted (a crawler's never). The visitor's channel is the one
  * an inquiry of theirs would carry (LeadChannel: the browser's last outside arrival, "direct" when
  * it has none or it is over 30 days old). Counting must not get in a visitor's way: a failed write
  * is swallowed, and so is a table not existing yet (deployed before the migration ran).
@@ -68,10 +69,16 @@ class AgentViewDays
         return $this->firstToday($request, "agent_{$agentId}_{$surface}") && $this->record($request, $agentId, $surface);
     }
 
-    /** Counts a click on the agent's profile card or contact buttons: once per visitor per day, never a crawler. */
-    public function recordClickOncePerDay(Request $request, int $agentId): bool
+    /** A person, not a crawler: whose clicks count (every one of them; only views are limited to one a day). */
+    public function isPerson(Request $request): bool
     {
-        return $this->firstToday($request, "agent_{$agentId}_".self::PROFILE_CLICK)
+        return ! $this->isBot($request);
+    }
+
+    /** Counts a click on the agent's profile card or contact buttons: every click of a person, never a crawler's. */
+    public function recordClick(Request $request, int $agentId): bool
+    {
+        return $this->isPerson($request)
             && $this->bump('agent_view_days', ['date' => $this->today(), 'agent_id' => $agentId, 'surface' => self::PROFILE_CLICK]);
     }
 
@@ -221,12 +228,16 @@ class AgentViewDays
         return $ua === '' || preg_match(self::BOTS, $ua) === 1;
     }
 
-    /** Who is looking: their device id when the page sent one, else their address and browser. */
+    /**
+     * Who is looking: the device, by the id its browser sends. The id alone, not the id and the address: a phone that
+     * moves from Wi-Fi to mobile data is still the one device and counts once that day. Only a caller that sends no
+     * id (an old page, an old app) falls back to its address and browser.
+     */
     private function visitor(Request $request): string
     {
         $deviceId = $request->input('device_id') ?? $request->header('X-Device-Id') ?? $request->cookie('device_id');
         if ($deviceId) {
-            return 'dev_'.$deviceId.'|'.$request->ip();
+            return 'dev_'.substr((string) $deviceId, 0, 64);
         }
 
         return 'guest_'.substr(hash('sha256', $request->ip().'|'.$request->userAgent()), 0, 32);

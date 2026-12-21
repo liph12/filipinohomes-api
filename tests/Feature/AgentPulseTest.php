@@ -6,6 +6,7 @@ use App\Http\Controllers\AgentPulseController;
 use App\Http\Controllers\AgentViewController;
 use App\Http\Controllers\ListingViewController;
 use App\Http\Controllers\PageBuilderController;
+use App\Models\PageBuilder;
 use App\Models\User;
 use App\Services\Dashboard\AgentPulseService;
 use App\Services\Dashboard\AgentViewDays;
@@ -438,24 +439,24 @@ class AgentPulseTest extends TestCase
         $this->assertSame(404, app(AgentViewController::class)($this->visit('phone-a'), 999999, $views)->getStatusCode());
     }
 
-    public function test_a_profile_click_is_its_own_count_once_per_visitor_per_day_and_never_a_view(): void
+    public function test_every_profile_click_of_a_person_counts_and_is_never_a_view(): void
     {
         $tap = fn (Request $r, ?int $agent = null) => app(AgentViewController::class)->click($r, $agent ?? $this->a2, app(AgentViewDays::class))->getStatusCode();
 
         $this->assertSame(200, $tap($this->visit('phone-a')));
-        $this->assertSame(200, $tap($this->visit('phone-a'))); // the same visitor again
+        $this->assertSame(200, $tap($this->visit('phone-a'))); // the same device again: clicks are not limited to one a day
         $this->assertSame(200, $tap($this->visit('phone-b')));
         $this->assertSame(200, $tap($this->visit('bot-1', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'))); // answered, not counted
         $this->assertSame(404, $tap($this->visit('phone-a'), 999999));
 
-        // Two visitors tapped; the profile's views did not move, and no traffic source was filed for a tap.
-        $this->assertSame(2, $this->viewsToday($this->a2, 'profile_click'));
+        // Three clicks by people; the profile's views did not move, and no traffic source was filed for a click.
+        $this->assertSame(3, $this->viewsToday($this->a2, 'profile_click'));
         $this->assertSame(9, $this->viewsToday($this->a2, 'profile'));
         $this->assertSame(0, DB::table('agent_view_sources')->where('surface', 'profile_click')->count());
 
         // On the dashboard: clicks beside the views, each its own number.
         $pages = $this->section('pages', $this->a2, $this->u2);
-        $this->assertSame(['total' => 2, 'since' => '2026-11-10'], $pages['profile']['clicks']);
+        $this->assertSame(['total' => 3, 'since' => '2026-11-10'], $pages['profile']['clicks']);
         $this->assertSame(9, $pages['profile']['views']['total']);
     }
 
@@ -470,6 +471,71 @@ class AgentPulseTest extends TestCase
         // 6 were there; the running total and today's count move together.
         $this->assertSame(8, $this->viewsToday($this->a1, 'website'));
         $this->assertSame(122, (int) DB::table('page_builder')->where('slug', 'agent-one')->value('impressions'));
+        // Opening the website is a click as well, every time: three openings, three clicks (45 were there), while the
+        // views above counted each device once.
+        $this->assertSame(48, (int) DB::table('page_builder')->where('slug', 'agent-one')->value('clicks'));
+
+        // A tap on a contact button afterwards is one more click, and no view.
+        app(PageBuilderController::class)->trackClick($this->visit('phone-a'), 'agent-one');
+        $this->assertSame(49, (int) DB::table('page_builder')->where('slug', 'agent-one')->value('clicks'));
+        $this->assertSame(122, (int) DB::table('page_builder')->where('slug', 'agent-one')->value('impressions'));
+    }
+
+    public function test_every_tap_on_the_card_or_a_contact_button_is_a_click_and_adds_no_view(): void
+    {
+        $tap = fn (Request $r) => app(PageBuilderController::class)->trackClick($r, 'agent-one')->getStatusCode();
+        $page = fn (string $column) => (int) DB::table('page_builder')->where('slug', 'agent-one')->value($column);
+
+        $this->assertSame(200, $tap($this->visit('phone-a')));
+        $this->assertSame(200, $tap($this->visit('phone-a'))); // the same device again: it counts again
+        $this->assertSame(200, $tap($this->visit('phone-b')));
+        $this->assertSame(200, $tap($this->visit('bot-1', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'))); // answered, not counted
+        $this->assertSame(404, app(PageBuilderController::class)->trackClick($this->visit('phone-a'), 'no-such-page')->getStatusCode());
+
+        // 45 were there; three taps by people. A tap is not a view: neither the running total nor today's views moved.
+        $this->assertSame(48, $page('clicks'));
+        $this->assertSame(120, $page('impressions'));
+        $this->assertSame(6, $this->viewsToday($this->a1, 'website'));
+    }
+
+    public function test_a_view_is_one_a_day_for_a_device_whatever_network_it_is_on_while_every_click_counts(): void
+    {
+        $phone = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) Chrome/131.0 Mobile Safari/537.36';
+        $from = fn (string $device, string $ip) => Request::create('/api/track', 'POST', ['device_id' => $device], server: ['HTTP_USER_AGENT' => $phone, 'REMOTE_ADDR' => $ip]);
+        $open = fn (Request $r) => app(PageBuilderController::class)->trackImpression($r, 'agent-one');
+        $tap = fn (Request $r) => app(PageBuilderController::class)->trackClick($r, 'agent-one');
+        $page = fn (string $column) => (int) DB::table('page_builder')->where('slug', 'agent-one')->value($column);
+
+        // The same phone at home, then on mobile data: ONE view that day. Its clicks all count: two openings, two taps.
+        foreach (['203.0.113.7', '198.51.100.20'] as $ip) {
+            $open($from('phone-a', $ip));
+            $tap($from('phone-a', $ip));
+        }
+        $this->assertSame(121, $page('impressions'));
+        $this->assertSame(49, $page('clicks'));
+
+        // Another phone of the same model on the same Wi-Fi is another visitor: its own view, and two more clicks.
+        $open($from('phone-b', '203.0.113.7'));
+        $tap($from('phone-b', '203.0.113.7'));
+        $this->assertSame(122, $page('impressions'));
+        $this->assertSame(51, $page('clicks'));
+    }
+
+    public function test_most_viewed_orders_the_websites_by_their_views_and_clicks_is_a_sort_of_its_own(): void
+    {
+        DB::table('page_builder')->insert([
+            ['slug' => 'many-views', 'agent_id' => $this->a2, 'impressions' => 900, 'clicks' => 5],
+            ['slug' => 'many-clicks', 'agent_id' => $this->a2, 'impressions' => 10, 'clicks' => 500],
+        ]);
+        $sorted = fn (string $by) => (function () use ($by) {
+            $query = PageBuilder::query();
+            $this->applyPageSort($query, Request::create('/api/page/agents', 'GET', ['sort_by' => $by, 'sort_dir' => 'desc']));
+
+            return $query->pluck('slug')->all();
+        })->call(app(PageBuilderController::class));
+
+        $this->assertSame(['many-views', 'agent-one', 'many-clicks'], $sorted('views'));
+        $this->assertSame(['many-clicks', 'agent-one', 'many-views'], $sorted('clicks'));
     }
 
     public function test_someone_with_no_agent_profile_gets_zeros(): void

@@ -13,7 +13,8 @@ use Illuminate\Http\Request;
  * website does the same through its existing impression ping (PageBuilderController).
  *
  * POST /agents/{id}/click — a visitor tapped the agent's card in the agents directory or a contact button
- * of their profile. Its own count ("Clicks" on the dashboard's Agent Profile card), never part of the views.
+ * of their profile. Its own count ("Clicks" on the dashboard's Agent Profile card), never part of the views, and
+ * not limited like them: every click counts.
  */
 class AgentViewController extends Controller
 {
@@ -34,7 +35,7 @@ class AgentViewController extends Controller
             return response()->json(['message' => 'Agent not found'], 404);
         }
 
-        $views->recordClickOncePerDay($request, $id);
+        $views->recordClick($request, $id);
 
         return response()->json(['success' => true]);
     }

@@ -270,8 +270,8 @@ class AgentPulseService
                     'last_30d' => array_sum($viewDays[AgentViewDays::PROFILE] ?? []),
                     'since' => $this->agentViews->since(AgentViewDays::PROFILE),
                 ],
-                // Taps on their card in the agents directory and on their profile's contact buttons: a count of its
-                // own, never part of the views. Counted from the day it was added (`since`).
+                // Every tap on their card in the agents directory and on their profile's contact buttons: a count of
+                // its own, never part of the views and not limited to one a day. Counted from the day it was added.
                 'clicks' => [
                     'total' => $agentId ? $this->agentViews->total($agentId, AgentViewDays::PROFILE_CLICK) : 0,
                     'since' => $this->agentViews->since(AgentViewDays::PROFILE_CLICK),
@@ -285,10 +285,10 @@ class AgentPulseService
                     'last_30d' => array_sum($viewDays[AgentViewDays::WEBSITE] ?? []),
                     'since' => $this->agentViews->since(AgentViewDays::WEBSITE),
                 ],
-                // A different count from the views, kept apart so the two are never read as one: the taps on the
-                // website's card in the agents directory and on its contact buttons (page_builder.clicks). It is the
-                // number the public pages show under the name "views", which is why an agent's public figure is not
-                // their Views figure.
+                // A different count from the views, kept apart so the two are never read as one: every opening of the
+                // website and every tap on its card in the agents directory or on its contact buttons
+                // (page_builder.clicks), with no one-a-day limit. The public pages show the views (impressions), the
+                // same figure as `views.total` above.
                 'clicks' => ['total' => $sites ? (int) (clone $sites)->sum('clicks') : 0],
                 'inquiries' => $inquiries('agent_website'),
             ],

@@ -10,7 +10,6 @@ use App\Services\Dashboard\AgentViewDays;
 use App\Services\PageBuilder\PageBuilderCachePurger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 
 class PageBuilderController extends Controller
 {
@@ -20,27 +19,6 @@ class PageBuilderController extends Controller
      * (`$events`; no path, one POST, only on those four, never on an ordinary edit).
      */
     public function __construct(private PageBuilderCachePurger $purger, private LandingCachePurger $events) {}
-
-    private function trackingIdentifier(Request $request): string
-    {
-        if ($request->user()) {
-            return 'user_'.$request->user()->id;
-        }
-
-        $deviceId = $request->input('device_id')
-            ?? $request->header('X-Device-Id')
-            ?? $request->header('x-device-id')
-            ?? $request->cookie('device_id');
-
-        if ($deviceId) {
-            return 'dev_'.(string) $deviceId.'|'.(string) $request->ip();
-        }
-
-        $ua = (string) ($request->userAgent() ?? 'unknown');
-        $ip = (string) $request->ip();
-
-        return 'guest_'.substr(hash('sha256', $ip.'|'.$ua), 0, 32);
-    }
 
     public function index(Request $request)
     {
@@ -61,10 +39,10 @@ class PageBuilderController extends Controller
             });
         }
 
-        // Default order: most-viewed first (biggest clicks → smallest) when no
-        // explicit sort is requested.
+        // Default order: most-viewed first when no explicit sort is requested. Views are `impressions` (the times the
+        // website was opened), the number the cards show; `clicks` is a different count and never stands in for it.
         if (! $this->applyPageSort($query, $request)) {
-            $query->orderByDesc('clicks');
+            $query->orderByDesc('impressions')->orderBy('page_builder.id');
         }
 
         // Each page's agent in one query, with how many of their listings the public can see (the directory card's
@@ -109,7 +87,7 @@ class PageBuilderController extends Controller
 
     /**
      * Server-side sort across the WHOLE dataset (not just the current page).
-     * Supported: title, views (clicks), agent (by the page agent's name).
+     * Supported: title, views (times opened: `impressions`), clicks, agent (by the page agent's name).
      * Returns false (no order applied) when no/unknown sort is requested so
      * the caller can fall back to its default ordering.
      */
@@ -127,6 +105,10 @@ class PageBuilderController extends Controller
 
                 return true;
             case 'views':
+                $query->orderBy('impressions', $sortDir)->orderBy('page_builder.id');
+
+                return true;
+            case 'clicks':
                 $query->orderBy('clicks', $sortDir)->orderBy('page_builder.id');
 
                 return true;
@@ -366,6 +348,14 @@ class PageBuilderController extends Controller
         return PageBuilderResource::collection($q->paginate($perPage));
     }
 
+    /**
+     * The agent's website was opened: a VIEW. Once per device per Philippine day, never for a crawler (the same rule,
+     * and the same idea of a visitor, as a listing's and a profile's views: AgentViewDays). It adds to the page's
+     * running total (`impressions`, the number shown as "views" on the public pages and on the dashboard) and to the
+     * day's count behind the dashboard's "Website views" and "Traffic Source".
+     *
+     * Opening the website is a click as well, every time: only the view is limited to one a day for a device.
+     */
     public function trackImpression(Request $request, string $slug)
     {
         $page = PageBuilder::where('slug', $slug)->first();
@@ -373,17 +363,11 @@ class PageBuilderController extends Controller
             return response()->json(['message' => 'Page not found'], 404);
         }
 
-        $identifier = $this->trackingIdentifier($request);
-
-        $now = now('Asia/Manila');
-        $today = $now->toDateString();
-        $cacheKey = "{$identifier}_page_{$slug}_imp_{$today}";
-
-        if (! Cache::has($cacheKey)) {
+        if (app(AgentViewDays::class)->firstToday($request, "page_{$page->id}_view")) {
             $page->increment('impressions');
-            Cache::put($cacheKey, true, $now->copy()->endOfDay());
             $this->countWebsiteView($request, $page);
         }
+        $this->countClick($request, $page);
 
         return response()->json(['success' => true]);
     }
@@ -396,34 +380,31 @@ class PageBuilderController extends Controller
         }
     }
 
+    /**
+     * A tap on the website's card in the agents directory or on one of its contact buttons: a CLICK, counted every
+     * time (never for a crawler). A tap is not a view and adds none: only opening the website is a view
+     * (trackImpression, which counts a click too).
+     */
     public function trackClick(Request $request, string $slug)
     {
-        $identifier = $this->trackingIdentifier($request);
-
         $page = PageBuilder::where('slug', $slug)->first();
         if (! $page) {
             return response()->json(['message' => 'Page not found'], 404);
         }
 
-        $now = now('Asia/Manila');
-        $today = $now->toDateString();
-
-        $clickKey = "{$identifier}_page_{$slug}_click";
-        $impKey = "{$identifier}_page_{$slug}_imp_{$today}";
-        // Ensure impression counted if somehow missed
-        if (! Cache::has($impKey)) {
-            $page->increment('impressions');
-            Cache::put($impKey, true, $now->copy()->endOfDay());
-            $this->countWebsiteView($request, $page);
-        }
-
-        // Count click once per day per device
-        $lastClicked = Cache::get($clickKey);
-        if ($lastClicked !== $today) {
-            $page->increment('clicks');
-            Cache::put($clickKey, $today, $now->copy()->endOfDay());
-        }
+        $this->countClick($request, $page);
 
         return response()->json(['success' => true]);
+    }
+
+    /**
+     * Every click of a person counts: each opening of the website, each tap on its card in the directory, each tap on
+     * a contact button. Clicks are not limited to one a day for a device (only views are). Never for a crawler.
+     */
+    private function countClick(Request $request, PageBuilder $page): void
+    {
+        if (app(AgentViewDays::class)->isPerson($request)) {
+            $page->increment('clicks');
+        }
     }
 }
