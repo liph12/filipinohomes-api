@@ -24,7 +24,7 @@ final class MessagePoster
 {
     /**
      * Why this person cannot send into this conversation, in the words the website's Send answers with (a 403), or null when
-     * they can: the conversation is closed or rejected, or they are blocked from the person on the other side. For a listing chat
+     * they can: the inquiry was deleted, the conversation is closed or rejected, or they are blocked from the person on the other side. For a listing chat
      * that person is the conversation's agent; for a direct message ("Message me") the conversation has none and it is the chat's
      * target, so a person who was banned cannot keep writing in a thread that already exists. Who may open the conversation at all
      * (the policy) is the caller's to have asked first.
@@ -32,6 +32,12 @@ final class MessagePoster
     public function refusal(Conversation $conversation, User|int $sender): ?string
     {
         $senderId = $sender instanceof User ? (int) $sender->id : $sender;
+
+        // A deleted inquiry is read-only until it is restored (Deleted Inquiries): its conversation went with it, or the
+        // chat alone was deleted and the conversation is still there to be written to.
+        if ($conversation->trashed() || DB::table('chats')->where('id', $conversation->chat_id)->whereNotNull('deleted_at')->exists()) {
+            return 'This inquiry was deleted. Restore it to reply.';
+        }
 
         if (in_array($conversation->status, ['rejected', 'closed'])) {
             return 'Cannot send messages to a '.$conversation->status.' conversation.';

@@ -87,6 +87,9 @@ class ChatResource extends JsonResource
             'lead_channel' => $this->leadChannel(),
             'lead_channel_label' => LeadChannel::label($this->leadChannel()),
             'created_at' => $this->created_at,
+            // Set only on a soft-deleted chat, which only the admin's Deleted tab ever lists (ChatController@index,
+            // scope=deleted): the inbox shows it read-only, with Restore.
+            'deleted_at' => $this->deleted_at,
         ];
     }
 

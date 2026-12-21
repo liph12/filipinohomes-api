@@ -1277,6 +1277,13 @@ Route::middleware('strip.tags')->group(function () {
                 // Unanswered Inquiries (admin sidebar): approved listing
                 // inquiries no person has replied to. Literal before {inquiry}.
                 Route::get('/admin/inquiries/unanswered', [UnansweredInquiryController::class, 'index']);
+                // Deleted Inquiries (admin sidebar, System): every soft-deleted listing inquiry. It shows clients' contact
+                // details, so it is for admins only, whoever else this group lets in. Literal before {inquiry}.
+                Route::get('/admin/inquiries/deleted', [\App\Http\Controllers\DeletedInquiryController::class, 'index'])
+                    ->middleware(RoleMiddleware::class.':admin');
+                Route::post('/admin/inquiries/deleted/{chat}/restore', [\App\Http\Controllers\DeletedInquiryController::class, 'restore'])
+                    ->whereNumber('chat')
+                    ->middleware([RoleMiddleware::class.':admin', 'throttle:60,1']);
                 // Designated Agent (admin sidebar, under Reassign Inquiries): who inactive agents' new listing
                 // inquiries are forwarded to, and those forwarded so far. Literal before {inquiry}.
                 Route::get('/admin/inquiries/designated-agent', [\App\Http\Controllers\DesignatedAgentController::class, 'show']);

@@ -47,4 +47,19 @@ class Chat extends Model
             },
         );
     }
+
+    /**
+     * activeConversation() for a chat that was deleted: its newest conversation whether or not it was deleted with the
+     * chat (the clean-up of old unanswered inquiries deletes both). Only the Deleted Inquiries views read it.
+     * withTrashed() comes before ofMany() so the aggregate inside drops the soft-delete scope too.
+     */
+    public function latestConversationWithTrashed()
+    {
+        return $this->hasOne(Conversation::class)->withTrashed()->ofMany(
+            ['id' => 'max'],
+            function ($query) {
+                $query->whereIn('status', ['pending', 'accepted', 'rejected', 'closed']);
+            },
+        );
+    }
 }

@@ -217,7 +217,7 @@ final class SiteKnowledge
         return [
             'how' => [
                 'The admin side lives under /admin. Only an account with the admin role stays on it: a link asks the person to sign in, and anyone who is not an admin is sent to their own portal.',
-                'The left menu has a Create Listing button; Main Dashboard, Insights & Analytics, Listings & Projects, Company Ecosystem and AI Connections; the inbox pages (Listing Inquiries, Unanswered Inquiries, Messages, Contact Inbox, Mailbox); Agents & Teams, Agent Resource, Buyer & Seller Leads, Photo Albums, Events and NATCON; then System Users, System Logs and System Settings.',
+                'The left menu has a Create Listing button; Main Dashboard, Insights & Analytics, Listings & Projects, Company Ecosystem and AI Connections; the inbox pages (Listing Inquiries, Unanswered Inquiries, Messages, Contact Inbox, Mailbox); Agents & Teams, Agent Resource, Buyer & Seller Leads, Photo Albums, Events and NATCON; then System Users, System Logs, System Settings and Deleted Inquiries (listing inquiries that were soft deleted).',
                 'The Main Dashboard opens with the business pulse (today against yesterday, this month against last, how leads are handled, the agents, the live listings, recent deals, this month\'s top agents), then who is online now (clicking a person opens a chat) and the listings by type. It can be downloaded as an image or a PDF.',
                 'A hub page shows tiles, and each tile opens a page under the hub. Listings & Projects, then Audit Listings, is /admin/listings-projects/audit.',
                 'SEO Manage has no menu entry. It opens from System Settings, or from the search box in the top bar, which finds dashboard pages by name.',

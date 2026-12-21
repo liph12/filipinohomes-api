@@ -18,7 +18,10 @@ class MessageController extends Controller
             'conversation_id' => 'required|exists:conversations,id',
         ]);
 
-        $conversation = Conversation::findOrFail($validated['conversation_id']);
+        // A deleted inquiry's thread stays readable for an admin (the inbox's Deleted tab); for anyone else a deleted
+        // conversation is not found, as before.
+        $conversation = Conversation::withTrashed()->findOrFail($validated['conversation_id']);
+        abort_if($conversation->trashed() && Auth::user()?->role?->name !== 'admin', 404);
 
         // Use ConversationPolicy::view which already covers:
         //   - admin bypass (via the policy's before())

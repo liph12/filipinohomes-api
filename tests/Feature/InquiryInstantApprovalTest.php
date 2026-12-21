@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Mail\MessageNotificationMailer;
+use App\Models\Conversation;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\Chat\MessagePoster;
 use App\Services\Inquiry\DesignatedAgent;
 use App\Services\Inquiry\InquiryAutoApprovalService;
 use Illuminate\Database\Schema\Blueprint;
@@ -382,6 +384,130 @@ class InquiryInstantApprovalTest extends TestCase
         $this->assertSame(2, DB::table('conversations')->count());
         Mail::assertSent(MessageNotificationMailer::class, 1);
         Mail::assertSent(MessageNotificationMailer::class, fn ($m) => $m->hasBcc('ana@agent.test'));
+    }
+
+    // ── Inquiring again on a listing whose old inquiry was removed ──────────
+
+    /** The live table holds one chat for a client and a listing, removed or not: a second row is refused by the database. */
+    private function oneChatPerClientAndListing(): void
+    {
+        Schema::table('chats', fn (Blueprint $table) => $table->unique(['type', 'type_id', 'user_id']));
+    }
+
+    public function test_a_client_can_inquire_again_after_the_old_inquiry_was_cleared_out(): void
+    {
+        $this->oneChatPerClientAndListing();
+        $this->inquire(message: 'First time')->assertCreated();
+        $chatId = (int) DB::table('chats')->value('id');
+        // What inquiries:prune-unanswered leaves behind: the chat and its conversation, both marked deleted.
+        DB::table('conversations')->update(['deleted_at' => now()]);
+        DB::table('chats')->update(['deleted_at' => now()]);
+        Mail::fake();
+
+        $this->inquire(message: 'Is it still for sale?')->assertOk()->assertJsonPath('data.id', $chatId);
+
+        // The same chat, back, with a new inquiry in it that went through approval like any other.
+        $this->assertSame(1, DB::table('chats')->count());
+        $this->assertNull(DB::table('chats')->value('deleted_at'));
+        $this->assertSame(1, DB::table('conversations')->whereNull('deleted_at')->count());
+        $latest = $this->conversation();
+        $this->assertNull($latest->deleted_at);
+        $this->assertSame('accepted', $latest->status);
+        $this->assertSame('Is it still for sale?', DB::table('messages')->where('conversation_id', $latest->id)->value('body'));
+        Mail::assertSent(MessageNotificationMailer::class, fn ($m) => $m->hasBcc('ana@agent.test'));
+    }
+
+    public function test_a_chat_someone_deleted_by_hand_comes_back_as_it_was_when_the_client_inquires_again(): void
+    {
+        $this->oneChatPerClientAndListing();
+        $this->inquire(message: 'First time')->assertCreated();
+        DB::table('chats')->update(['deleted_at' => now()]); // the chat alone: its conversation was never touched
+
+        $this->inquire(message: 'Hello again')->assertOk();
+
+        $this->assertNull(DB::table('chats')->value('deleted_at'));
+        $this->assertSame(1, DB::table('conversations')->count()); // the thread it had, not a second one
+    }
+
+    // ── A deleted inquiry in the inbox: the admin's "Deleted" tab ────────────
+
+    private function actAs(int $userId): void
+    {
+        $this->app['auth']->forgetGuards();
+        Sanctum::actingAs(User::query()->findOrFail($userId));
+    }
+
+    /** Sent, approved, then cleared out the way inquiries:prune-unanswered leaves it: the chat and its conversation. */
+    private function clearedOutInquiry(): array
+    {
+        $this->inquire(message: 'Is it still for sale?')->assertCreated();
+        $chatId = (int) DB::table('chats')->value('id');
+        $conversationId = (int) $this->conversation()->id;
+        DB::table('conversations')->update(['deleted_at' => now()]);
+        DB::table('chats')->update(['deleted_at' => now()]);
+
+        return [$chatId, $conversationId];
+    }
+
+    public function test_the_deleted_tab_lists_a_cleared_out_inquiry_with_its_conversation_and_says_it_is_deleted(): void
+    {
+        [$chatId, $conversationId] = $this->clearedOutInquiry();
+        $this->actAs($this->id['admin']);
+
+        $this->getJson('/api/chats?type=listing')->assertOk()->assertJsonCount(0, 'data'); // gone from the inbox itself
+
+        $this->getJson('/api/chats?type=listing&scope=deleted')->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $chatId)
+            ->assertJsonPath('data.0.user.name', 'Carlos Client')
+            ->assertJsonPath('data.0.listing.name', 'Condo in Cebu IT Park')
+            ->assertJsonPath('data.0.active_conversation.id', $conversationId)
+            ->assertJsonPath('data.0.active_conversation.status', 'accepted')
+            ->assertJsonPath('data.0.active_conversation.latest_message.body', 'Is it still for sale?')
+            ->assertJsonPath('data.0.active_conversation.unread_count', 0)
+            ->assertJsonPath('meta.total', 1);
+        $this->assertNotNull($this->getJson('/api/chats?type=listing&scope=deleted')->json('data.0.deleted_at'));
+
+        // Found by its number; and it is an inquiry, so the Messages tab has none.
+        $this->getJson('/api/chats?type=listing&scope=deleted&q=%23'.$chatId)->assertOk()->assertJsonCount(1, 'data');
+        $this->getJson('/api/chats?type=listing&scope=deleted&q=nobody')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/chats?type=agent&scope=deleted')->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_only_an_admin_gets_the_deleted_tab_and_only_an_admin_reads_a_deleted_thread(): void
+    {
+        [, $conversationId] = $this->clearedOutInquiry();
+        (require database_path('migrations/2026_03_22_110002_create_message_reactions_table.php'))->up(); // a thread is read with its reactions
+
+        $this->actAs($this->id['admin']);
+        $this->getJson('/api/messages?conversation_id='.$conversationId)->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.body', 'Is it still for sale?');
+
+        foreach ([$this->id['client'], $this->id['agentU']] as $userId) {
+            $this->actAs($userId);
+            $this->getJson('/api/chats?type=listing&scope=deleted')->assertForbidden();
+            $this->getJson('/api/messages?conversation_id='.$conversationId)->assertNotFound();
+        }
+    }
+
+    public function test_nobody_can_write_in_a_deleted_inquiry_until_it_is_restored(): void
+    {
+        $this->inquire()->assertCreated();
+        $conversationId = (int) $this->conversation()->id;
+        DB::table('chats')->update(['deleted_at' => now()]); // by hand: the conversation itself is still there
+
+        foreach ([$this->id['admin'], $this->id['client']] as $userId) {
+            $this->actAs($userId);
+            $this->postJson('/api/messages', ['conversation_id' => $conversationId, 'body' => 'Hello?'])
+                ->assertForbidden()
+                ->assertJsonPath('message', 'This inquiry was deleted. Restore it to reply.');
+        }
+        $this->assertSame(1, DB::table('messages')->count());
+
+        // Restored: nothing stands in the way of a message anymore.
+        DB::table('chats')->update(['deleted_at' => null]);
+        $this->assertNull(app(MessagePoster::class)->refusal(Conversation::query()->findOrFail($conversationId), $this->id['client']));
     }
 
     // ── The 5-minute pass ───────────────────────────────────────────────────

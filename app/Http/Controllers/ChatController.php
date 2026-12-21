@@ -17,6 +17,7 @@ use App\Models\UserInfo;
 use App\Services\AuditMailService;
 use App\Services\AuditSecurityService;
 use App\Services\ChatRateLimitService;
+use App\Services\Inquiry\DeletedInquiryService;
 use App\Services\Inquiry\DesignatedAgent;
 use App\Services\Inquiry\InquiryAiReplyService;
 use App\Services\Inquiry\InquiryAutoApprovalService;
@@ -29,6 +30,7 @@ use App\Support\LeadChannel;
 use App\Support\RolePreview;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -44,6 +46,20 @@ class ChatController extends Controller
         // agent or client view sees that role's slice of their own chats, not
         // the full moderation inbox. store()/send keep reading the real role.
         $roleName = RolePreview::scopeRole($request);
+
+        // The inbox's "Deleted" tab (admins only): soft-deleted listing inquiries, read-only there until restored. Its own
+        // list (DeletedInquiryService), since everything below reads live chats and their live conversations.
+        if ($request->query('scope') === 'deleted') {
+            abort_unless($user->role?->name === 'admin', 403);
+
+            $perPage = min(max((int) $request->query('per_page', 10), 1), 50);
+            // Deleted inquiries are listing chats: asked for direct messages (the Messages tab), the list is empty.
+            $listing = in_array($request->query('type'), [null, 'listing'], true);
+
+            return ChatResource::collection($listing
+                ? app(DeletedInquiryService::class)->chats($request->query('q'), $perPage)
+                : new LengthAwarePaginator([], 0, $perPage));
+        }
 
         // Show endpoint hydrates the rest on demand.
         $query = Chat::with([
@@ -540,16 +556,26 @@ class ChatController extends Controller
             abort(403, 'You can no longer contact this agent.');
         }
 
-        $existing = Chat::where('type', $validated['type'])
+        // Deleted ones too: the table holds ONE chat for a person and a listing (or agent), deleted or not, so a second row
+        // is refused by the database and the person could never write about that listing again.
+        $existing = Chat::withTrashed()
+            ->where('type', $validated['type'])
             ->where('type_id', $validated['type_id'])
             ->where('user_id', $user->id)
             ->first();
 
+        // A chat that was deleted (by hand, or cleared out by inquiries:prune-unanswered) comes back when its person writes again.
+        if ($existing?->trashed()) {
+            $existing->restore();
+        }
+
         if ($existing) {
             $existing->load(['user', 'listing', 'activeConversation.latestMessage.user', 'activeConversation.users', 'activeConversation.agentUser']);
 
-            // If the active conversation was rejected, allow re-inquiry by creating a new conversation
-            if ($existing->activeConversation && $existing->activeConversation->status === 'rejected') {
+            // A new conversation, so a new inquiry, when the last one was rejected, and when the chat has none left (the
+            // prune deletes a chat's conversations with it): approval, the agent's email and the Designated Agent rule all
+            // apply to it as to a first inquiry.
+            if (! $existing->activeConversation || $existing->activeConversation->status === 'rejected') {
                 $isListing = $validated['type'] === 'listing';
                 // Trusted senders skip Pending Review (see fresh-chat path
                 // below for the same predicate + rationale).
