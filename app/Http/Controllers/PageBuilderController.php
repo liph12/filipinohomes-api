@@ -67,6 +67,13 @@ class PageBuilderController extends Controller
             $query->orderByDesc('clicks');
         }
 
+        // Each page's agent in one query, with how many of their listings the public can see (the directory card's
+        // "Cebu City · 35 listings").
+        $query->with([
+            'agent' => fn ($a) => $a->withCount(['listings as public_listings_count' => fn ($l) => $l->publiclyListed()]),
+            'agent.user',
+        ]);
+
         return PageBuilderResource::collection($query->paginate($perPage));
     }
 
