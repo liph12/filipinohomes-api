@@ -1587,6 +1587,9 @@ Route::middleware('strip.tags')->group(function () {
             // chats apiResource — otherwise `/chats/stats` matches `show`
             // and tries to bind `stats` as a Chat model id.
             Route::get('chats/stats', [ChatController::class, 'stats']);
+            // The inbox's Select mode: mark the chosen chats, or all of a kind, as read for the caller only. Literal
+            // before chats/{chat}.
+            Route::post('chats/mark-read', [\App\Http\Controllers\ChatReadController::class, 'store'])->middleware('throttle:30,1');
             Route::apiResource('chats', ChatController::class)->only(['index', 'store', 'show', 'destroy']);
             Route::apiResource('conversations', ConversationController::class)->only(['index', 'show']);
             Route::post('conversations/{conversation}/mark-read', [ConversationController::class, 'markRead']);

@@ -510,6 +510,90 @@ class InquiryInstantApprovalTest extends TestCase
         $this->assertNull(app(MessagePoster::class)->refusal(Conversation::query()->findOrFail($conversationId), $this->id['client']));
     }
 
+    // ── Mark as read, many at once (the inbox's Select mode) ────────────────
+
+    /** Two inquiries from two clients, both waiting for an admin: unread for every admin there is. */
+    private function twoUnreadInquiries(): array
+    {
+        $this->approver(['enabled' => false]);
+        $this->inquire(message: 'First')->assertCreated();
+        $first = (int) DB::table('chats')->max('id');
+
+        $second = $this->makeUser(self::CLIENT, ['name' => 'Dora Client', 'email' => 'dora@client.test', 'mobile_no' => '09170000001']);
+        $this->actAs($second);
+        $this->postJson('/api/chats', ['type' => 'listing', 'type_id' => $this->id['listing'], 'target_user_id' => $this->id['agentU'], 'message' => 'Second'])->assertCreated();
+
+        return [$first, (int) DB::table('chats')->max('id')];
+    }
+
+    private function unreadInquiries(int $userId): int
+    {
+        $this->actAs($userId);
+
+        return (int) $this->getJson('/api/chats?unread_only=1')->assertOk()->json('inquiries');
+    }
+
+    public function test_an_admin_marks_the_chosen_inquiries_as_read_for_themselves_only(): void
+    {
+        $otherAdmin = $this->makeUser(self::ADMIN, ['name' => 'Second Boss', 'email' => 'second@admin.test']);
+        [$first] = $this->twoUnreadInquiries();
+        $this->assertSame(2, $this->unreadInquiries($this->id['admin']));
+
+        $this->actAs($this->id['admin']);
+        $this->postJson('/api/chats/mark-read', ['type' => 'listing', 'chat_ids' => [$first]])
+            ->assertOk()->assertJson(['marked' => 1]);
+
+        $this->assertSame(1, $this->unreadInquiries($this->id['admin']));
+        $this->assertSame(2, $this->unreadInquiries($otherAdmin)); // somebody else's count is theirs
+        $this->assertNull(DB::table('conversation_users')->where('user_id', $otherAdmin)->value('last_read_at'));
+
+        // Asked again, there is nothing left to mark in it.
+        $this->actAs($this->id['admin']);
+        $this->postJson('/api/chats/mark-read', ['type' => 'listing', 'chat_ids' => [$first]])->assertOk()->assertJson(['marked' => 0]);
+        $this->assertSame(1, $this->unreadInquiries($this->id['admin'])); // the other inquiry is still unread
+    }
+
+    public function test_mark_all_clears_every_unread_inquiry_the_admin_watches_and_leaves_a_deleted_one_alone(): void
+    {
+        [, $second] = $this->twoUnreadInquiries();
+        DB::table('conversations')->where('chat_id', $second)->update(['deleted_at' => now()]);
+        DB::table('chats')->where('id', $second)->update(['deleted_at' => now()]);
+
+        $this->actAs($this->id['admin']);
+        $this->postJson('/api/chats/mark-read', ['type' => 'listing', 'all' => true])->assertOk()->assertJson(['marked' => 1]);
+
+        $this->assertSame(0, $this->unreadInquiries($this->id['admin']));
+        // The deleted one was not touched: restored, it is as unread as it was.
+        $secondConversation = (int) DB::table('conversations')->where('chat_id', $second)->value('id');
+        $this->assertNull(DB::table('conversation_users')->where('user_id', $this->id['admin'])->where('conversation_id', $secondConversation)->value('last_read_at'));
+        $this->assertNotNull(DB::table('conversation_users')->where('user_id', $this->id['admin'])->where('conversation_id', '!=', $secondConversation)->value('last_read_at'));
+    }
+
+    public function test_an_agent_can_mark_their_own_inquiry_read_too_and_only_their_own_count_changes(): void
+    {
+        $this->inquire(message: 'Is it still available?')->assertCreated(); // approved at once: it is with the agent
+        $chat = (int) DB::table('chats')->value('id');
+        $this->assertSame(1, $this->unreadInquiries($this->id['agentU']));
+        $clientReadAt = DB::table('conversation_users')->where('user_id', $this->id['client'])->value('last_read_at');
+
+        $this->actAs($this->id['agentU']);
+        $this->postJson('/api/chats/mark-read', ['type' => 'listing', 'chat_ids' => [$chat]])->assertOk()->assertJson(['marked' => 1]);
+
+        $this->assertSame(0, $this->unreadInquiries($this->id['agentU']));
+        // Nothing of the client's own row moved.
+        $this->assertSame($clientReadAt, DB::table('conversation_users')->where('user_id', $this->id['client'])->value('last_read_at'));
+    }
+
+    public function test_mark_as_read_needs_a_kind_and_either_chats_or_all(): void
+    {
+        $this->actAs($this->id['admin']);
+
+        $this->postJson('/api/chats/mark-read', ['type' => 'listing'])->assertUnprocessable();
+        $this->postJson('/api/chats/mark-read', ['chat_ids' => [1]])->assertUnprocessable();
+        $this->postJson('/api/chats/mark-read', ['type' => 'project', 'all' => true])->assertUnprocessable();
+        $this->postJson('/api/chats/mark-read', ['type' => 'listing', 'chat_ids' => []])->assertUnprocessable();
+    }
+
     // ── The 5-minute pass ───────────────────────────────────────────────────
 
     private function pending(string $createdUtc): int
