@@ -22,6 +22,7 @@ use App\Services\TeamLeadershipService;
 use App\Support\WordSearch;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -234,6 +235,9 @@ class AgentController extends Controller
             ['user' => ['users.email', 'users.name']],
         );
 
+        // Public directory filters beside the search: where an agent sells ("City") and what ("Buy | Rent").
+        $this->applyDirectoryFilters($query, $request);
+
         // Per-team breakdown of the CURRENT filtered set (Agents Management
         // shows it while the no-listings / no-posts filters are active):
         // which teams have the most matching agents, plus how many matching
@@ -382,6 +386,87 @@ class AgentController extends Controller
         $adminIds = User::query()->admin()->pluck('id');
 
         return response()->json($adminIds);
+    }
+
+    /**
+     * What the directory's "Buy | Rent" filter means. "Buy" is anything you purchase (For Sale, Foreclosed, Assume
+     * Balance), by category name like the rest of the listing code.
+     */
+    private const DIRECTORY_TYPES = [
+        'buy' => ['For Sale', 'Foreclosed', 'Assume Balance'],
+        'rent' => ['For Rent'],
+    ];
+
+    /**
+     * `city_id` and `listing_type` (buy | rent) on the agents list: keeps the agents who have a live public listing
+     * in that city and/or of that kind. Both together must hold on the SAME listing ("a rental in Cebu City", not
+     * "a sale somewhere and a rental somewhere else"). One derived table of agent ids, joined once: the agents
+     * query keeps its single pass and its paginate() count. An unknown type or a non-numeric city is ignored (the
+     * page shows everyone) rather than refused, since it only ever comes from a hand-edited address.
+     */
+    private function applyDirectoryFilters($query, Request $request): void
+    {
+        $cityId = (int) $request->query('city_id', 0);
+        $categories = self::DIRECTORY_TYPES[strtolower((string) $request->query('listing_type', ''))] ?? null;
+        if ($cityId < 1 && $categories === null) {
+            return;
+        }
+
+        $match = DB::table('listings as dl')
+            ->join('properties as dp', 'dp.id', '=', 'dl.property_id')
+            ->whereNull('dl.deleted_at')
+            ->whereNull('dp.deleted_at')
+            ->where('dl.visibility', 'public')
+            ->where('dp.status', 'active');
+        if ($cityId > 0) {
+            $match->join('barangays as db', 'db.id', '=', 'dp.address_id')->where('db.city_id', $cityId);
+        }
+        if ($categories !== null) {
+            $match->join('categories as dc', 'dc.id', '=', 'dl.category_id')->whereIn('dc.name', $categories);
+        }
+
+        $query->joinSub($match->select('dl.agent_id')->distinct(), 'directory_match', 'directory_match.agent_id', '=', 'agents.id');
+    }
+
+    /**
+     * The cities for the directory's City filter: every city where an active agent has a live public listing,
+     * with how many agents that is, most agents first. Cached for an hour (the list moves slowly and the page asks
+     * for it on every visit).
+     */
+    public function filterOptions()
+    {
+        $payload = Cache::remember('agents:directory-filter-options:v1', 3600, function () {
+            $count = DB::raw('COUNT(DISTINCT l.agent_id)');
+
+            $cities = DB::table('listings as l')
+                ->join('properties as p', 'p.id', '=', 'l.property_id')
+                ->join('barangays as b', 'b.id', '=', 'p.address_id')
+                ->join('cities as c', 'c.id', '=', 'b.city_id')
+                ->leftJoin('provinces as pr', 'pr.id', '=', 'c.province_id')
+                ->join('agents as a', 'a.id', '=', 'l.agent_id')
+                ->whereNull('l.deleted_at')
+                ->whereNull('p.deleted_at')
+                ->whereNull('a.deleted_at')
+                ->where('l.visibility', 'public')
+                ->where('p.status', 'active')
+                ->where('a.status', 'active')
+                ->groupBy('c.id', 'c.name', 'pr.name')
+                ->orderByDesc($count)
+                ->orderBy('c.name')
+                ->get(['c.id', 'c.name', 'pr.name as province', DB::raw('COUNT(DISTINCT l.agent_id) as agents')])
+                ->map(fn ($row) => [
+                    'id' => (int) $row->id,
+                    'name' => $row->name,
+                    'province' => $row->province,
+                    'agents' => (int) $row->agents,
+                ])
+                ->values()
+                ->all();
+
+            return ['cities' => $cities];
+        });
+
+        return response()->json($payload);
     }
 
     // Lightweight presence endpoint used by the public /agents

@@ -290,6 +290,7 @@ Route::middleware('strip.tags')->group(function () {
             // Must come BEFORE `agents/{id}` so it doesn't bind
             // "online-ids" as the {id} param.
             Route::get('agents/online-ids', [AgentController::class, 'onlineAgentIds']);
+            Route::get('agents/filter-options', [AgentController::class, 'filterOptions']);
             Route::get('agents/deleted', [AgentController::class, 'deletedAgents'])->middleware(['auth:sanctum', 'agent.active']);
             Route::get('agents/{id}', [AgentController::class, 'show']);
             // The public agent profile was opened — counted once per visitor per day for the agent's dashboard.
