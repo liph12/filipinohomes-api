@@ -988,7 +988,7 @@ class DataLayerService
                 $areaCounts = \Illuminate\Support\Facades\Cache::remember("asa:area-agents:v1:{$key}", 600, function () use ($propertyType) {
                     $q = DB::table('listings')
                         ->join('properties', 'properties.id', '=', 'listings.property_id')
-                        ->join('agents', fn ($j) => $j->on('agents.id', '=', 'listings.agent_id')->where('agents.status', 'active')->whereNull('agents.deleted_at'))
+                        ->join('agents', fn ($j) => $j->on('agents.id', '=', 'listings.agent_id')->whereIn('agents.status', Agent::LISTING_STATUSES)->whereNull('agents.deleted_at'))
                         ->whereNull('listings.deleted_at')->whereNull('properties.deleted_at')
                         ->where('listings.visibility', 'public')
                         ->where(fn ($w) => $w->whereNull('listings.verification_status')->orWhere('listings.verification_status', '!=', 'flagged'));

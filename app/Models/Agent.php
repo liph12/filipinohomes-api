@@ -1,10 +1,13 @@
 <?php
+
 namespace App\Models;
+
+use App\Auditing\LogsActivity;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use App\Auditing\LogsActivity;
 use OwenIt\Auditing\Contracts\Auditable;
+
 class Agent extends Model implements Auditable
 {
     use HasFactory, SoftDeletes;
@@ -18,6 +21,31 @@ class Agent extends Model implements Auditable
     public const STATUSES = ['active', 'inactive', 'resigned', 'deactivated', 'terminated'];
 
     /**
+     * The statuses whose PUBLIC listings stay on the website: an active agent's, and a deactivated one's (away too
+     * long: the 45-day sweep, agents:deactivate-dormant). A deactivated agent cannot answer, so the Designated Agent
+     * takes their inquiries and the public sees Filipinohomes as the contact (Services\Inquiry\DesignatedAgent). The
+     * agent themself stays off the directory, with their profile and their own website closed, as before. Inactive,
+     * resigned and terminated are an admin's decision about the person and still take the listings down.
+     *
+     * The ONE definition of the agent half of "publicly listed": Listing::scopePubliclyListed() and every query that
+     * writes the same rule out on a join (the sitemap, the SEO counts, the price guide, the AI's listing search) read it
+     * from here, so they cannot drift.
+     */
+    public const LISTING_STATUSES = ['active', 'deactivated'];
+
+    /** Whether this agent's public listings are on the website (see LISTING_STATUSES); never for a deleted agent. */
+    public function listsPublicly(): bool
+    {
+        return ! $this->trashed() && in_array($this->status, self::LISTING_STATUSES, true);
+    }
+
+    /** The same rule for a raw SQL string, on the given column: "a.status IN ('active','deactivated')". */
+    public static function listingStatusSql(string $column): string
+    {
+        return $column." IN ('".implode("','", self::LISTING_STATUSES)."')";
+    }
+
+    /**
      * Audit sources that mean "an admin set this agent's status". The LR sync
      * and the dormancy-lockout repair treat a later admin decision as final, so
      * accepting a reactivation request has to count the same as the dropdown.
@@ -25,6 +53,7 @@ class Agent extends Model implements Auditable
     public const ADMIN_STATUS_SOURCES = ['admin_status_dropdown', 'reactivation_approval'];
 
     protected string $auditCategory = 'agents';
+
     protected array $auditLabelAttributes = ['first_name', 'last_name'];
 
     protected $fillable = [
@@ -36,7 +65,7 @@ class Agent extends Model implements Auditable
         'whats_app_no',
         'address',
         'socials',
-        "bio",
+        'bio',
         'avatar',
         'geo_location',
         // Last save through the profile-edit form (not updated_at — see the

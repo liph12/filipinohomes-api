@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\Agent;
 use App\Models\Facility;
 use App\Models\FacilityCandidate;
 use App\Services\Seo\FacilityCountService;
@@ -277,7 +278,7 @@ class ScanFacilityCandidates extends Command
             ->join('properties', 'properties.id', '=', 'listings.property_id')
             ->join('agents', function ($j) {
                 $j->on('agents.id', '=', 'listings.agent_id')
-                  ->where('agents.status', 'active')
+                  ->whereIn('agents.status', Agent::LISTING_STATUSES)
                   ->whereNull('agents.deleted_at');
             })
             ->leftJoin('barangays as addr_b', 'addr_b.id', '=', 'properties.address_id')

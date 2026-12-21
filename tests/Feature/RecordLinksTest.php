@@ -32,21 +32,26 @@ class RecordLinksTest extends TestCase
 
     // ── Is it on the website ────────────────────────────────────────────────
 
-    public function test_a_listing_is_on_the_website_only_while_it_is_public_and_its_agent_is_active_and_not_deleted(): void
+    public function test_a_listing_is_on_the_website_only_while_it_is_public_and_its_agent_keeps_listings_up_and_is_not_deleted(): void
     {
         $this->assertTrue(RecordLinks::onWebsite('public', 'active', null));
+        // A deactivated agent (away too long) keeps their public listings up: the Designated Agent attends to them.
+        $this->assertTrue(RecordLinks::onWebsite('public', 'deactivated', null));
 
         $this->assertFalse(RecordLinks::onWebsite('private', 'active', null), 'a private listing');
+        $this->assertFalse(RecordLinks::onWebsite('private', 'deactivated', null), 'a private listing of a deactivated agent');
         $this->assertFalse(RecordLinks::onWebsite(null, 'active', null));
 
-        foreach (['inactive', 'resigned', 'deactivated', 'terminated', null, ''] as $status) {
+        foreach (['inactive', 'resigned', 'terminated', null, ''] as $status) {
             $this->assertFalse(RecordLinks::onWebsite('public', $status, null), 'an agent who is '.var_export($status, true));
         }
 
         $this->assertFalse(RecordLinks::onWebsite('public', 'active', '2026-11-01 08:00:00'), 'a deleted agent');
+        $this->assertFalse(RecordLinks::onWebsite('public', 'deactivated', '2026-11-01 08:00:00'), 'a deleted agent');
 
-        // The agent's own profile follows the same two facts.
+        // The agent's own profile is stricter: only an active agent's is there.
         $this->assertTrue(RecordLinks::agentIsPublic('active'));
+        $this->assertFalse(RecordLinks::agentIsPublic('deactivated'));
         $this->assertFalse(RecordLinks::agentIsPublic('inactive'));
         $this->assertFalse(RecordLinks::agentIsPublic('active', '2026-11-01 08:00:00'));
         $this->assertFalse(RecordLinks::agentIsPublic(null));

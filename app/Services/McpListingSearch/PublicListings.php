@@ -2,6 +2,7 @@
 
 namespace App\Services\McpListingSearch;
 
+use App\Models\Agent;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -15,9 +16,10 @@ use Illuminate\Support\Facades\DB;
  *
  * What "publicly listed" is, as the listing model's publiclyListed scope has it:
  *   - the listing is public (`listings.visibility = 'public'`) and not soft-deleted;
- *   - its agent is active (`agents.status = 'active'`, the agent not soft-deleted). The scope's whereHas('agent')
- *     gets the soft-delete half from the agent model's global scope; here it is written out. An inactive, resigned,
- *     deactivated or deleted agent's listings are off every public list, so they are off this one.
+ *   - its agent's status keeps listings up (Agent::LISTING_STATUSES: active, and deactivated, whose buyers the
+ *     Designated Agent attends to), the agent not soft-deleted. The scope's whereHas('agent') gets the soft-delete half
+ *     from the agent model's global scope; here it is written out. An inactive, resigned, terminated or deleted
+ *     agent's listings are off every public list, so they are off this one.
  * Every verification status shows on the website, flagged included, so it shows here.
  *
  * What is added to that, because these tools are for forwarding a listing to a client: the property is
@@ -62,7 +64,7 @@ final class PublicListings
             // The agent gate of publiclyListed(): an inner join on the primary key, so a listing with no
             // active agent is no row at all (and cannot fan the rows out).
             ->join('agents as a', function ($join): void {
-                $join->on('a.id', '=', 'listings.agent_id')->where('a.status', 'active')->whereNull('a.deleted_at');
+                $join->on('a.id', '=', 'listings.agent_id')->whereIn('a.status', Agent::LISTING_STATUSES)->whereNull('a.deleted_at');
             })
             ->where('listings.visibility', 'public')
             ->whereNull('listings.deleted_at')

@@ -2,6 +2,8 @@
 
 namespace App\Mcp\Support;
 
+use App\Models\Agent;
+
 /**
  * Which page opens which record, for whoever is asking: the one place that chooses the `link` a record carries in an
  * answer. McpLinks knows where the website keeps a page; this class knows which of those pages is the right one for
@@ -35,13 +37,15 @@ final class RecordLinks
     // ── Is it on the website ────────────────────────────────────────────────
 
     /**
-     * Whether the website lists a listing: it is public, and its agent is active and was not deleted. It is the
-     * website's own rule (Listing::scopePubliclyListed), said once here so every tool gives a public page for the same
-     * listings. A sold or rented listing that is still public is on the website: its page opens.
+     * Whether the website lists a listing: it is public, and its agent's status keeps listings up (active, or
+     * deactivated: Agent::LISTING_STATUSES) and they were not deleted. It is the website's own rule
+     * (Listing::scopePubliclyListed), said once here so every tool gives a public page for the same listings. A sold or
+     * rented listing that is still public is on the website: its page opens. (The agent's own profile is another
+     * matter, agentIsPublic: a deactivated agent's listings are up while their profile is closed.)
      */
     public static function onWebsite(?string $visibility, ?string $agentStatus, mixed $agentDeletedAt = null): bool
     {
-        return $visibility === 'public' && self::agentIsPublic($agentStatus, $agentDeletedAt);
+        return $visibility === 'public' && $agentDeletedAt === null && in_array($agentStatus, Agent::LISTING_STATUSES, true);
     }
 
     /** Whether an agent's public profile is there: only for an active agent that was not deleted (the website shows a notice for anyone else). */

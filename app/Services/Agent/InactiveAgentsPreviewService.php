@@ -2,6 +2,8 @@
 
 namespace App\Services\Agent;
 
+use App\Models\Agent;
+use App\Services\Inquiry\AgentSideReply;
 use App\Services\Reports\Executive\PeopleQueries;
 use App\Support\OfficeRegionMap;
 use Illuminate\Support\Carbon;
@@ -11,9 +13,11 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Inactive agents, as a DRY RUN. For a number of days without a sign-in it says what hiding those agents would take off the
- * site: how many agents, how many public listings and profile pages, and how many inquiries are with them. It changes nothing
- * and has no apply step: hiding is what `agents:deactivate-dormant` / an agent's status already does.
+ * Inactive agents, as a DRY RUN. For a number of days without a sign-in it says who `agents:deactivate-dormant` would
+ * deactivate and what goes with them: how many agents, how many public listings and profile pages, and how many inquiries
+ * are with them. It changes nothing and has no apply step. Deactivating closes the agent's profile and locks them out; their
+ * public listings stay on the website under Filipinohomes' name (Agent::LISTING_STATUSES), with the Designated Agent
+ * attending to their buyers.
  *
  * "Inactive" is the AI Report's rule (PeopleQueries::dormantAgents, which is User::scopeDormantSince): an active-status agent
  * whose last heartbeat is older than the cut-off, or who has never been online and signed up before it. Agents who have left
@@ -117,7 +121,7 @@ class InactiveAgentsPreviewService
             ->join('chats as ch', 'ch.id', '=', 'c.chat_id')
             ->where('ch.type', 'listing')->whereNull('ch.deleted_at')->whereNull('c.deleted_at')->where('c.status', 'accepted')
             ->whereNotNull('c.agent_user_id')
-            ->selectRaw('c.agent_user_id, COUNT(*) as open_total, SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.user_id <> ch.user_id AND '.\App\Services\Inquiry\AgentSideReply::sql('m').') THEN 1 ELSE 0 END) as open_unanswered')
+            ->selectRaw('c.agent_user_id, COUNT(*) as open_total, SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.user_id <> ch.user_id AND '.AgentSideReply::sql('m').') THEN 1 ELSE 0 END) as open_unanswered')
             ->groupBy('c.agent_user_id');
 
         // The column arrives with the LR status sync's migration; a server without it shows no status.
@@ -162,12 +166,15 @@ class InactiveAgentsPreviewService
         })->all();
 
         $activeListings = (int) DB::table('listings as l')->join('agents as a', 'a.id', '=', 'l.agent_id')
-            ->where('l.visibility', 'public')->whereNull('l.deleted_at')->where('a.status', 'active')->whereNull('a.deleted_at')->count();
+            ->where('l.visibility', 'public')->whereNull('l.deleted_at')->whereIn('a.status', Agent::LISTING_STATUSES)->whereNull('a.deleted_at')->count();
 
-        // Hidden already: agents the site shows nothing of (an agent-role account that is inactive or deactivated, not gone).
+        // Hidden already: agents the site shows no profile of (an agent-role account that is inactive or deactivated, not
+        // gone). Their listings are another matter: a deactivated agent's stay on the website, under Filipinohomes' name
+        // (Agent::LISTING_STATUSES), so only the other hidden agents' listings are counted as hidden.
         $hidden = $this->people->agents()->whereIn('agents.status', ['inactive', 'deactivated']);
         $hiddenAgents = (int) (clone $hidden)->count();
-        $hiddenListings = (int) (clone $hidden)->join('listings as hl', 'hl.agent_id', '=', 'agents.id')->where('hl.visibility', 'public')->whereNull('hl.deleted_at')->count();
+        $hiddenListings = (int) (clone $hidden)->whereNotIn('agents.status', Agent::LISTING_STATUSES)
+            ->join('listings as hl', 'hl.agent_id', '=', 'agents.id')->where('hl.visibility', 'public')->whereNull('hl.deleted_at')->count();
 
         return [
             'generated_at' => $now->toIso8601String(),

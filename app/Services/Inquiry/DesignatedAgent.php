@@ -242,8 +242,9 @@ class DesignatedAgent
     }
 
     /**
-     * The same answer as forwardsListing, for a whole page of listing cards at once: sets `contact_filipinohomes` on
-     * each listing whose inquiries would be forwarded now, so its card names Filipinohomes, not the inactive agent
+     * The same answer as contactIsFilipinohomes, for a whole page of listing cards at once: sets `contact_filipinohomes`
+     * on each listing whose agent is deactivated or whose inquiries would be forwarded now, so its card names
+     * Filipinohomes, not the agent
      * (ListingResourceCollection). Made for the public result pages: it reads only what the feed already loaded (the
      * agent, their account with its last login, the property's barangay) and never loads anything card by card. The
      * queries it adds are per page, not per card: who covers each city and category on the page, and one for the
@@ -255,20 +256,27 @@ class DesignatedAgent
     {
         try {
             $s = $this->settings();
-            if ($s['agents'] === [] && ! $s['other_cities_user_id']) {
-                return;
-            }
+            $nobodyDesignated = $s['agents'] === [] && ! $s['other_cities_user_id'];
 
             $receivers = [];   // "city|category" => the receiver, or false
             $inactive = [];    // "owner|days" => bool
             $candidates = [];  // [listing, owner id, receiver] whose owner is inactive
             foreach ($listings as $listing) {
-                if (! $listing instanceof Listing || ! $listing->relationLoaded('agent') || ! $listing->relationLoaded('property')) {
+                if (! $listing instanceof Listing || ! $listing->relationLoaded('agent') || ! $listing->agent) {
                     continue;
                 }
                 $agent = $listing->agent;
+                // A deactivated agent's listing says Filipinohomes whoever covers its city (contactIsFilipinohomes).
+                if ($agent->status === 'deactivated') {
+                    $listing->setAttribute('contact_filipinohomes', true);
+
+                    continue;
+                }
+                if ($nobodyDesignated || ! $listing->relationLoaded('property')) {
+                    continue;
+                }
                 $property = $listing->property;
-                $ownerId = (int) ($agent?->user_id ?? 0);
+                $ownerId = (int) ($agent->user_id ?? 0);
                 if ($ownerId === 0 || ! $property || ! $property->relationLoaded('barangay')) {
                     continue;
                 }
@@ -370,9 +378,27 @@ class DesignatedAgent
     }
 
     /**
-     * Whether a buyer's inquiry on this listing would be forwarded now: its agent is inactive and a Designated Agent
-     * takes it. The public listing page then shows Filipinohomes as the contact, not the inactive agent (the listing
-     * payload's `contact_filipinohomes`, ListingController::show). Never throws: on a failure, false.
+     * Whether the public sees Filipinohomes as this listing's contact, not its agent (the listing payload's
+     * `contact_filipinohomes`, ListingController): the agent's account is deactivated (their listings stay on the
+     * website, Agent::LISTING_STATUSES, but they are locked out and cannot answer, whether or not a Designated Agent
+     * covers the city), or a buyer's inquiry would be forwarded now (forwardsListing). Never throws: on a failure, false.
+     */
+    public function contactIsFilipinohomes(Listing $listing): bool
+    {
+        try {
+            $listing->loadMissing('agent');
+
+            return $listing->agent?->status === 'deactivated' || $this->forwardsListing($listing);
+        } catch (Throwable $e) {
+            Log::warning('Designated Agent: checking a listing\'s contact failed', ['listing_id' => $listing->id, 'error' => $e->getMessage()]);
+
+            return false;
+        }
+    }
+
+    /**
+     * Whether a buyer's inquiry on this listing would be forwarded now: its agent is inactive (or deactivated) and a
+     * Designated Agent takes it. Never throws: on a failure, false.
      */
     public function forwardsListing(Listing $listing): bool
     {
@@ -410,8 +436,12 @@ class DesignatedAgent
             return null;
         }
 
-        // The rule of the agent it would go to (their own, or the page's): the owner must be inactive that long ...
-        if (! $this->inactive($ownerId, ['inactive_days' => $to['inactive_days']])) {
+        // The rule of the agent it would go to (their own, or the page's): the owner must be inactive that long. An
+        // owner whose account is deactivated is away whatever their last sign-in says: they are locked out of the
+        // dashboard (a sign-in still stamps them as seen), so they cannot answer.
+        $listing->loadMissing('agent');
+        $deactivated = $listing->agent?->status === 'deactivated' && (int) $listing->agent->user_id === $ownerId;
+        if (! $deactivated && ! $this->inactive($ownerId, ['inactive_days' => $to['inactive_days']])) {
             return null;
         }
 

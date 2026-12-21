@@ -2,6 +2,7 @@
 
 namespace App\Services\Project;
 
+use App\Models\Agent;
 use App\Models\ProjectTagDismissal;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -78,7 +79,7 @@ class ProjectTagAudit
         $projects = $index['projects'];
         $listings = DB::table('listings')
             ->join('properties', 'properties.id', '=', 'listings.property_id')
-            ->join('agents', fn ($j) => $j->on('agents.id', '=', 'listings.agent_id')->where('agents.status', 'active')->whereNull('agents.deleted_at'))
+            ->join('agents', fn ($j) => $j->on('agents.id', '=', 'listings.agent_id')->whereIn('agents.status', Agent::LISTING_STATUSES)->whereNull('agents.deleted_at'))
             ->join('categories', 'categories.id', '=', 'listings.category_id')
             ->whereNull('listings.deleted_at')->whereNull('properties.deleted_at')
             ->where('listings.visibility', 'public')

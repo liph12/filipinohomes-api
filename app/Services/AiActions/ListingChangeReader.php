@@ -3,6 +3,7 @@
 namespace App\Services\AiActions;
 
 use App\Mcp\Support\McpRole;
+use App\Models\Agent;
 use App\Models\User;
 use App\Services\Listing\ListingPriceChanger;
 use App\Services\Listing\ListingStatusChanger;
@@ -100,10 +101,10 @@ final class ListingChangeReader
             && (int) $facts->agent_user_id === (int) $person->id;
     }
 
-    /** Whether the website lists it: public, and its agent is active (a private listing's page still opens for anyone with the link). */
+    /** Whether the website lists it: public, and its agent's status keeps listings up (a private listing's page still opens for anyone with the link). */
     public function listed(object $facts): bool
     {
-        return $facts->visibility === 'public' && $facts->agent_status === 'active' && $facts->agent_deleted_at === null;
+        return $facts->visibility === 'public' && in_array($facts->agent_status, Agent::LISTING_STATUSES, true) && $facts->agent_deleted_at === null;
     }
 
     /** Whether it is marked sold, rented or leased. */

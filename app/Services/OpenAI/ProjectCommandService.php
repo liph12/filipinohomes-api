@@ -2,6 +2,7 @@
 
 namespace App\Services\OpenAI;
 
+use App\Models\Agent;
 use App\Services\Listing\PriceGuideService;
 use App\Services\Listing\ProjectFinder;
 use Illuminate\Support\Facades\Cache;
@@ -134,7 +135,7 @@ class ProjectCommandService extends CacheService
             }
             $rows = DB::table('listings')
                 ->join('properties', 'properties.id', '=', 'listings.property_id')
-                ->join('agents', fn ($j) => $j->on('agents.id', '=', 'listings.agent_id')->where('agents.status', 'active')->whereNull('agents.deleted_at'))
+                ->join('agents', fn ($j) => $j->on('agents.id', '=', 'listings.agent_id')->whereIn('agents.status', Agent::LISTING_STATUSES)->whereNull('agents.deleted_at'))
                 ->join('categories', 'categories.id', '=', 'listings.category_id')
                 ->join('property_attributes', 'property_attributes.id', '=', 'properties.property_attribute_id')
                 ->join('property_subtypes', 'property_subtypes.id', '=', 'property_attributes.property_subtype_id')

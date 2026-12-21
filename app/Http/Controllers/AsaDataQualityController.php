@@ -163,7 +163,7 @@ class AsaDataQualityController extends Controller
             ->whereNull('properties.deleted_at')
             ->whereNull('property_attributes.deleted_at')
             ->whereNull('agents.deleted_at')
-            ->where('agents.status', 'active')
+            ->whereIn('agents.status', \App\Models\Agent::LISTING_STATUSES)
             ->where('listings.visibility', 'public')
             ->where(function ($w) {
                 $w->whereNull('listings.verification_status')->orWhere('listings.verification_status', '!=', 'flagged');

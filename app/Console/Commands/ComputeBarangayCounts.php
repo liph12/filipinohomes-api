@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\Agent;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -44,7 +45,7 @@ class ComputeBarangayCounts extends Command
             // INNER JOIN on the PK (agent_id NOT NULL + FK) never fans out.
             ->join('agents', function ($j) {
                 $j->on('agents.id', '=', 'listings.agent_id')
-                  ->where('agents.status', 'active')
+                  ->whereIn('agents.status', Agent::LISTING_STATUSES)
                   ->whereNull('agents.deleted_at');
             })
             ->leftJoin('barangays as addr_b', 'addr_b.id', '=', 'properties.address_id')

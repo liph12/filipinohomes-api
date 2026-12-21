@@ -122,8 +122,8 @@ class InactiveAgentsPreviewTest extends TestCase
         $this->assertSame(2, $s['open_inquiries']);              // a's answered one and b's unanswered one
         $this->assertSame(1, $s['unanswered_inquiries']);
         $this->assertSame(5, $s['headcount']);                   // a, b, c, d, e are active; f, g are not
-        $this->assertSame(10, $s['all_public_listings']);        // a2 b1 d4 e3 (g's are of a deactivated agent)
-        $this->assertEquals(60.0, $s['public_listings_percent']);
+        $this->assertSame(15, $s['all_public_listings']);        // a2 b1 d4 e3, and g's 5: a deactivated agent's stay on the website
+        $this->assertEquals(40.0, $s['public_listings_percent']);
         $this->assertEquals(80.0, $s['agents_percent']);
     }
 
@@ -179,7 +179,8 @@ class InactiveAgentsPreviewTest extends TestCase
     {
         $this->as('admin');
 
-        $this->assertSame(['agents' => 1, 'public_listings' => 5], $this->preview()->json('already_hidden'));
+        // g is deactivated: their profile is hidden, their five public listings are not (they stay on the website).
+        $this->assertSame(['agents' => 1, 'public_listings' => 0], $this->preview()->json('already_hidden'));
     }
 
     public function test_it_is_admin_only_and_writes_nothing(): void

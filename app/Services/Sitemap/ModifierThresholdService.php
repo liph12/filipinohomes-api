@@ -2,6 +2,7 @@
 
 namespace App\Services\Sitemap;
 
+use App\Models\Agent;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -255,7 +256,7 @@ class ModifierThresholdService
             // INNER JOIN on the PK (agent_id NOT NULL + FK) never fans out.
             ->join('agents', function ($j) {
                 $j->on('agents.id', '=', 'listings.agent_id')
-                  ->where('agents.status', 'active')
+                  ->whereIn('agents.status', Agent::LISTING_STATUSES)
                   ->whereNull('agents.deleted_at');
             })
             ->join('barangays', 'barangays.id', '=', 'properties.address_id')

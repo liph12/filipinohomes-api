@@ -317,6 +317,55 @@ class DesignatedAgentTest extends TestCase
         $this->assertFalse($bare->contains(fn ($l) => $l->getAttribute('contact_filipinohomes')));
     }
 
+    public function test_a_deactivated_agents_listings_stay_up_under_filipinohomes_and_their_buyers_are_forwarded(): void
+    {
+        Schema::table('listings', function (Blueprint $t) {
+            $t->unsignedBigInteger('agent_id')->nullable();
+            $t->string('visibility')->default('public');
+        });
+        $ownerAgentId = (int) DB::table('agents')->where('user_id', $this->owner->id)->value('id');
+        DB::table('listings')->update(['agent_id' => $ownerAgentId]);
+        DB::table('listings')->where('id', 9)->update(['visibility' => 'private']);
+        $onTheWebsite = fn () => Listing::publiclyListed()->orderBy('id')->pluck('id')->all();
+
+        // Deactivated (away too long): the public listings stay on the website, the private one stays off it.
+        DB::table('agents')->where('id', $ownerAgentId)->update(['status' => 'deactivated']);
+        $this->assertSame([7, 8], $onTheWebsite());
+        // The statuses an admin sets about the person still take everything down.
+        foreach (['inactive', 'resigned', 'terminated'] as $status) {
+            DB::table('agents')->where('id', $ownerAgentId)->update(['status' => $status]);
+            $this->assertSame([], $onTheWebsite(), $status);
+        }
+        DB::table('agents')->where('id', $ownerAgentId)->update(['status' => 'deactivated']);
+
+        // They signed in yesterday (a locked-out sign-in still counts as seen): deactivated is away all the same, so
+        // the buyer on the Talisay listing goes to its Designated Agent.
+        DB::table('login_logs')->where('user_id', $this->owner->id)->update(['logged_in_at' => now()->subDay()]);
+        $this->owner->forceFill(['last_online_at' => now()->subDay()])->save();
+        $this->assertSame($this->designated->id, $this->forward($this->inquiry()));
+
+        // The public sees Filipinohomes on every one of their listings: Talisay (forwarded) and Mandaue (nobody is
+        // designated there, so the inquiry stays, but the agent cannot answer by name either).
+        $contact = fn (int $id) => app(DesignatedAgent::class)->contactIsFilipinohomes(Listing::findOrFail($id));
+        $this->assertTrue($contact(7));
+        $this->assertTrue($contact(8));
+        $this->assertFalse(app(DesignatedAgent::class)->forwardsListing(Listing::findOrFail(8)));
+        $cards = Listing::with(['agent.user', 'property.barangay'])->whereIn('id', [7, 8])->orderBy('id')->get();
+        app(DesignatedAgent::class)->flagCards($cards);
+        $this->assertSame([true, true], $cards->map(fn ($l) => (bool) $l->getAttribute('contact_filipinohomes'))->all());
+
+        // ... and in the chat of an inquiry that stayed with them.
+        $kept = $this->inquiry(listingId: 8);
+        $this->assertNull($this->forward($kept));
+        $this->assertTrue(app(FilipinohomesContact::class)->hidesAgentFrom($kept->id, $this->client->id));
+
+        // Switched back on, and active: their own name again.
+        DB::table('agents')->where('id', $ownerAgentId)->update(['status' => 'active']);
+        $this->app->forgetScopedInstances();
+        $this->assertFalse($contact(8));
+        $this->assertFalse(app(FilipinohomesContact::class)->hidesAgentFrom($kept->id, $this->client->id));
+    }
+
     public function test_the_inactive_agent_leaves_the_chat(): void
     {
         $conversation = $this->inquiry();

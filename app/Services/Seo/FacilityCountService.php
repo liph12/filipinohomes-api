@@ -2,6 +2,7 @@
 
 namespace App\Services\Seo;
 
+use App\Models\Agent;
 use App\Console\Commands\ComputeFacilityCounts;
 use App\Models\Facility;
 use Illuminate\Support\Carbon;
@@ -58,7 +59,7 @@ class FacilityCountService
             // INNER JOIN on the PK (agent_id NOT NULL + FK) never fans out.
             ->join('agents', function ($j) {
                 $j->on('agents.id', '=', 'listings.agent_id')
-                  ->where('agents.status', 'active')
+                  ->whereIn('agents.status', Agent::LISTING_STATUSES)
                   ->whereNull('agents.deleted_at');
             })
             ->join('categories', 'categories.id', '=', 'listings.category_id')

@@ -2,6 +2,7 @@
 
 namespace App\Services\Listing;
 
+use App\Models\Agent;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -960,7 +961,7 @@ class PriceGuideService
             ->join('properties', 'properties.id', '=', 'listings.property_id')
             ->join('agents', function ($j) {
                 $j->on('agents.id', '=', 'listings.agent_id')
-                    ->where('agents.status', 'active')
+                    ->whereIn('agents.status', Agent::LISTING_STATUSES)
                     ->whereNull('agents.deleted_at');
             })
             ->leftJoin('barangays as addr_b', 'addr_b.id', '=', 'properties.address_id')

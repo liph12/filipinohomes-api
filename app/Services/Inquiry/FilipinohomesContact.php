@@ -9,8 +9,9 @@ use Throwable;
 
 /**
  * Filipinohomes as the agent the buyer sees. On an inquiry a Designated Agent took over from an inactive agent
- * (DesignatedAgent: an inquiry_reassignments row with its reason and no person behind it), and on one still waiting
- * for approval that the rule will take over then, the buyer who sent it sees
+ * (DesignatedAgent: an inquiry_reassignments row with its reason and no person behind it), on one still waiting
+ * for approval that the rule will take over then, and on one that stays with a deactivated agent, the buyer who sent
+ * it sees
  * "Filipinohomes" wherever the agent would be named: the chat's agent, the listing's owner, the sender of the agent's
  * messages, the assistant's replies, and the email and push about a reply. Everyone else (the agent, admins, team
  * leaders) sees the real people. The listing page says Filipinohomes too (DesignatedAgent::forwardsListing), so the
@@ -139,6 +140,13 @@ class FilipinohomesContact
         return $designated->forwardsListing($listing) && ! $designated->isDesignated((int) $row->user_id) ? $owner : null;
     }
 
+    /** Whether this account's agent profile is deactivated (away too long: locked out, their listings still up). */
+    private function deactivated(mixed $userId): bool
+    {
+        return $userId !== null
+            && DB::table('agents')->where('user_id', (int) $userId)->whereNull('deleted_at')->value('status') === 'deactivated';
+    }
+
     /** The conversation with its chat's buyer and listing, read once. */
     private function row(int $id): ?object
     {
@@ -172,9 +180,11 @@ class FilipinohomesContact
 
             if (! $moves->contains(fn ($m) => $m->reason === DesignatedAgent::REASON && $m->reassigned_by === null)) {
                 // Not forwarded (yet). Still waiting for approval, on a listing whose inquiries go to a Designated Agent:
-                // the buyer already sees Filipinohomes, as on the listing page they sent it from.
+                // the buyer already sees Filipinohomes, as on the listing page they sent it from. And an inquiry that
+                // stays with a deactivated agent (nobody is designated for its city): their listings are up under
+                // Filipinohomes' name (DesignatedAgent::contactIsFilipinohomes), so the chat says the same.
                 $owner = $row->status === 'pending' ? $this->ownerWhoseInquiriesAreForwarded($row) : null;
-                if ($owner === null) {
+                if ($owner === null && ! $this->deactivated($row->agent_user_id)) {
                     return $this->read[$id] = null;
                 }
                 $agents->push($owner);

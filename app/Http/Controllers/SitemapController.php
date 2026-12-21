@@ -153,7 +153,7 @@ class SitemapController extends Controller
             // on the PK (agent_id is NOT NULL + FK) never fans out COUNT(*).
             ->join('agents', function ($j) {
                 $j->on('agents.id', '=', 'listings.agent_id')
-                  ->where('agents.status', 'active')
+                  ->whereIn('agents.status', Agent::LISTING_STATUSES)
                   ->whereNull('agents.deleted_at');
             })
             // Effective city = reverse-geocoded map pin when present, else the
@@ -408,7 +408,7 @@ class SitemapController extends Controller
             // on the PK (agent_id is NOT NULL + FK) never fans out COUNT(*).
             ->join('agents', function ($j) {
                 $j->on('agents.id', '=', 'listings.agent_id')
-                  ->where('agents.status', 'active')
+                  ->whereIn('agents.status', Agent::LISTING_STATUSES)
                   ->whereNull('agents.deleted_at');
             })
             // Effective city = COALESCE(geo pin, agent-picked barangay's city)

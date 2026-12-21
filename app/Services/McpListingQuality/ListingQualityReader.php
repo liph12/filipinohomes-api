@@ -93,16 +93,17 @@ final class ListingQualityReader extends ListingInsightsService
     private const PLACEHOLDER_PROJECT_NAMES = ['nothing selected', 'n/a', 'none', ''];
 
     /**
-     * What the website treats as live (the listing is public, its property is active, its agent is active and not deleted).
-     * Written out on the joined tables: `a` is the agent.
+     * What the website treats as live (the listing is public, its property is active, its agent's status keeps listings
+     * up and they are not deleted). Written out on the joined tables: `a` is the agent. The two statuses are
+     * Agent::LISTING_STATUSES, spelled out because a constant cannot call it (AgentListingStatusesTest keeps them in step).
      */
-    private const LIVE = "listings.visibility = 'public' AND properties.status = 'active' AND a.status = 'active' AND a.deleted_at IS NULL";
+    private const LIVE = "listings.visibility = 'public' AND properties.status = 'active' AND a.status IN ('active','deactivated') AND a.deleted_at IS NULL";
 
     /** A listing no auditor has flagged (the Needs Improvement page leaves flagged ones to the audit). */
     private const NOT_FLAGGED = "(listings.verification_status IS NULL OR listings.verification_status <> 'flagged')";
 
     /** Why a listing is not indexable, in the order the website decides it: its agent, then its property, then its visibility. */
-    private const NOT_INDEXABLE_REASON = "CASE WHEN a.status <> 'active' OR a.deleted_at IS NOT NULL THEN 'agent_not_active' WHEN properties.status <> 'active' THEN 'property_not_active' ELSE 'private' END";
+    private const NOT_INDEXABLE_REASON = "CASE WHEN a.status NOT IN ('active','deactivated') OR a.deleted_at IS NOT NULL THEN 'agent_not_active' WHEN properties.status <> 'active' THEN 'property_not_active' ELSE 'private' END";
 
     private const NOT_INDEXABLE_REASONS = [
         'agent_not_active' => ['the agent\'s account is not active, so the website keeps all their listings off its pages', 'Switching an agent back on is an admin\'s decision on the Agents page; nothing to edit on the listing.'],
@@ -1278,7 +1279,7 @@ final class ListingQualityReader extends ListingInsightsService
         ];
     }
 
-    /** Whether the website lists it, by the rule every tool shares: public, and its agent active and not deleted. Its status is not part of it. */
+    /** Whether the website lists it, by the rule every tool shares: public, and its agent's status keeps listings up and they are not deleted. The listing's own status is not part of it. */
     private function onWebsite(object $row): bool
     {
         return RecordLinks::onWebsite($row->visibility, $row->agent_status, $row->agent_deleted_at);

@@ -370,14 +370,16 @@ class ListingController extends Controller
                     );
                 }
 
-                // Any listing whose owning agent is still active resolves by
-                // its direct link — private listings included, so an agent can
-                // share a private listing's URL. Private rows stay out of every
+                // Any listing whose owning agent's status keeps listings up
+                // (Agent::LISTING_STATUSES: active, and deactivated, whose buyers
+                // the Designated Agent attends to) resolves by its direct link —
+                // private listings included, so an agent can share a private
+                // listing's URL. Private rows stay out of every
                 // browse/search/sitemap surface (those use publiclyListed()); the
                 // frontend marks a private detail page noindex. A listing of an
-                // inactive/resigned/deactivated (or soft-deleted) agent is
+                // inactive/resigned/terminated (or soft-deleted) agent is
                 // treated as not-viewable → the "no longer available" page below.
-                $agentActive = $found->agent && $found->agent->status === 'active';
+                $agentActive = (bool) $found->agent?->listsPublicly();
                 $listing = $agentActive ? $found : null;
             }
         }
@@ -427,10 +429,10 @@ class ListingController extends Controller
             app(ProjectService::class)->hydrateCardStats($listing->property->project);
         }
 
-        // The listing page's own data (as in show()): an inactive agent whose buyers go to a Designated Agent shows
-        // Filipinohomes as the contact.
+        // The listing page's own data (as in show()): a deactivated agent, or an inactive one whose buyers go to a
+        // Designated Agent, shows Filipinohomes as the contact.
         if ($listing !== null) {
-            $listing->setAttribute('contact_filipinohomes', app(\App\Services\Inquiry\DesignatedAgent::class)->forwardsListing($listing));
+            $listing->setAttribute('contact_filipinohomes', app(\App\Services\Inquiry\DesignatedAgent::class)->contactIsFilipinohomes($listing));
         }
 
         return [
@@ -2883,12 +2885,13 @@ class ListingController extends Controller
             }
         }
 
-        // Agent-status gate: a public listing whose owning agent is no longer
-        // active 404s for the public (as if it doesn't exist), matching the
-        // site-wide gate. The same privileged viewers as the visibility guard
-        // keep access; the owner check uses the agent_id column so it still holds
-        // when the relation is null for a soft-deleted agent.
-        if (optional($listing->agent)->status !== 'active') {
+        // Agent-status gate: a public listing whose owning agent's status takes
+        // listings down (anything but Agent::LISTING_STATUSES) 404s for the public
+        // (as if it doesn't exist), matching the site-wide gate. The same
+        // privileged viewers as the visibility guard keep access; the owner check
+        // uses the agent_id column so it still holds when the relation is null for
+        // a soft-deleted agent.
+        if (! $listing->agent?->listsPublicly()) {
             $canView = $user && (
                 $user->role->name === 'admin'
                 || $listing->agent_id === ($user->agent->id ?? null)
@@ -2900,8 +2903,9 @@ class ListingController extends Controller
             }
         }
 
-        // An inactive agent whose buyers go to a Designated Agent: the page shows Filipinohomes as the contact.
-        $listing->setAttribute('contact_filipinohomes', app(\App\Services\Inquiry\DesignatedAgent::class)->forwardsListing($listing));
+        // A deactivated agent, or an inactive one whose buyers go to a Designated Agent: the page shows Filipinohomes
+        // as the contact.
+        $listing->setAttribute('contact_filipinohomes', app(\App\Services\Inquiry\DesignatedAgent::class)->contactIsFilipinohomes($listing));
 
         return new ListingResource($listing);
     }
