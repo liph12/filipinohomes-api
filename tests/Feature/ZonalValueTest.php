@@ -29,7 +29,7 @@ final class ZonalValueTest extends TestCase
                 ['CEBU', 'CEBU CITY'], ['CEBU', 'NAGA'], ['CEBU', 'STA. FE'], ['CEBU', 'BOLJOON, CEBU'], ['CEBU', 'SAN REMIGIO*'],
                 ['NCR', 'MAKATI CITY'], ['NCR', 'PARAÑAQUE CITY'],
                 ['DAVAO CITY', 'DAVAO CITY'], ['DAVAO DEL SUR', 'DIGOS CITY'],
-                ['NORTH COTABATO', 'KIDAPAWAN CITY'],
+                ['NORTH COTABATO', 'KIDAPAWAN CITY'], ['NORTH COTABATO', 'PIGCAWAYAN'], ['CEBU', 'DAANBANTAYAN'],
                 ['BATAAN', 'SAMAL'], ['DAVAO DEL NORTE', 'ISLAND GARDEN CITY OF SAMAL'], ['CAVITE', 'TRECE MARTIRES CITY'],
             ]]),
             'zonal.test/api/facets/barangays*' => Http::response(['province' => 'CEBU', 'city' => 'CEBU CITY', 'barangays' => ['LAHUG', 'BASAK PARDO', 'BASAK SAN NICOLAS', 'APAS', 'HIPODROMO', 'TUNGHA-AN', '61 - CARMEN', 'COGON CENTRAL', 'COGON PARDO']]),
@@ -64,6 +64,9 @@ final class ZonalValueTest extends TestCase
         $this->assertSame('ISLAND GARDEN CITY OF SAMAL', $zonal->resolve('Davao del Norte', 'Samal')['city'], 'Our city name the BIR spells differently.');
         $this->assertSame(['province' => 'BATAAN', 'city' => 'SAMAL', 'barangay' => null], $zonal->resolve('Bataan', 'Samal'), 'The alias is only for its province.');
         $this->assertSame('TRECE MARTIRES CITY', $zonal->resolve('Cavite', 'Trece Martirez City')['city']);
+        $this->assertSame('DAANBANTAYAN', $zonal->resolve('Cebu', 'Daang-Bantayan')['city']);
+        $this->assertSame('SAN REMIGIO*', $zonal->resolve('Cebu', 'San Remegio')['city']);
+        $this->assertSame(['province' => 'NORTH COTABATO', 'city' => 'PIGCAWAYAN', 'barangay' => null], $zonal->resolve('Cotabato', 'Pigkawayan'));
         $this->assertSame('HIPODROMO', $zonal->resolve('Cebu', 'Cebu City', 'Hippodromo')['barangay'], 'A doubled letter.');
         $this->assertSame('TUNGHA-AN', $zonal->resolve('Cebu', 'Cebu City', 'Tunghaan')['barangay'], 'A hyphen.');
         $this->assertSame('61 - CARMEN', $zonal->resolve('Cebu', 'Cebu City', 'Carmen')['barangay'], 'The number in front of a Cagayan de Oro barangay.');
