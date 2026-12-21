@@ -55,6 +55,12 @@ class SeoCommandRegistry
             'description' => 'Records per-tier URL/row counts after the nightly computes so day-over-day deltas are trackable.',
             'table'       => 'seo_tier_snapshots',
         ],
+        'zonal:warm-places' => [
+            'cron'        => '0 6 * * *',
+            'label'       => 'Zonal values',
+            'description' => 'Loads the BIR zonal values of every city and barangay page from zonalvalue.ph into the cache, so the zonal block is in each page\'s first render.',
+            'table'       => null,
+        ],
         'facilities:geocode-missing' => [
             'cron'        => null, // on-demand only
             'label'       => 'Geocode missing facilities',

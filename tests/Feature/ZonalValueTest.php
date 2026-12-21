@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Middleware\VerifyGuestToken;
 use App\Services\Zonal\ZonalValueService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -29,8 +30,9 @@ final class ZonalValueTest extends TestCase
                 ['NCR', 'MAKATI CITY'], ['NCR', 'PARAÑAQUE CITY'],
                 ['DAVAO CITY', 'DAVAO CITY'], ['DAVAO DEL SUR', 'DIGOS CITY'],
                 ['NORTH COTABATO', 'KIDAPAWAN CITY'],
+                ['BATAAN', 'SAMAL'], ['DAVAO DEL NORTE', 'ISLAND GARDEN CITY OF SAMAL'], ['CAVITE', 'TRECE MARTIRES CITY'],
             ]]),
-            'zonal.test/api/facets/barangays*' => Http::response(['province' => 'CEBU', 'city' => 'CEBU CITY', 'barangays' => ['LAHUG', 'BASAK PARDO', 'BASAK SAN NICOLAS', 'APAS']]),
+            'zonal.test/api/facets/barangays*' => Http::response(['province' => 'CEBU', 'city' => 'CEBU CITY', 'barangays' => ['LAHUG', 'BASAK PARDO', 'BASAK SAN NICOLAS', 'APAS', 'HIPODROMO', 'TUNGHA-AN', '61 - CARMEN', 'COGON CENTRAL', 'COGON PARDO']]),
         ];
     }
 
@@ -59,6 +61,14 @@ final class ZonalValueTest extends TestCase
         $this->assertSame(['province' => 'DAVAO CITY', 'city' => 'DAVAO CITY', 'barangay' => null], $zonal->resolve('Davao del Sur', 'Davao City'), 'A highly urbanised city is its own BIR province.');
         $this->assertSame('KIDAPAWAN CITY', $zonal->resolve('Cotabato', 'Kidapawan City')['city']);
         $this->assertSame('MAKATI CITY', $zonal->resolve('', 'Makati')['city'], 'Without a province a city found in exactly one province is accepted.');
+        $this->assertSame('ISLAND GARDEN CITY OF SAMAL', $zonal->resolve('Davao del Norte', 'Samal')['city'], 'Our city name the BIR spells differently.');
+        $this->assertSame(['province' => 'BATAAN', 'city' => 'SAMAL', 'barangay' => null], $zonal->resolve('Bataan', 'Samal'), 'The alias is only for its province.');
+        $this->assertSame('TRECE MARTIRES CITY', $zonal->resolve('Cavite', 'Trece Martirez City')['city']);
+        $this->assertSame('HIPODROMO', $zonal->resolve('Cebu', 'Cebu City', 'Hippodromo')['barangay'], 'A doubled letter.');
+        $this->assertSame('TUNGHA-AN', $zonal->resolve('Cebu', 'Cebu City', 'Tunghaan')['barangay'], 'A hyphen.');
+        $this->assertSame('61 - CARMEN', $zonal->resolve('Cebu', 'Cebu City', 'Carmen')['barangay'], 'The number in front of a Cagayan de Oro barangay.');
+        $this->assertNull($zonal->resolve('Cebu', 'Cebu City', 'Cogon')['barangay'], 'Two barangays fit loosely: neither is taken.');
+        $this->assertNull($zonal->resolve('Cebu', 'Cebu City', 'Cogon Ramos')['barangay']);
         $this->assertNull($zonal->resolve('Cebu', 'Atlantis'));
         $this->assertNull($zonal->resolve('Cebu', ''));
         $this->assertSame('https://zonalvalue.ph/zonal-value/basak-san-nicolas', ZonalValueService::pageUrl('BASAK SAN NICOLAS'));
@@ -149,5 +159,98 @@ final class ZonalValueTest extends TestCase
         $this->withoutMiddleware()->getJson('/api/zonal/summary?province=Cebu&city=Cebu%20City&barangay=Lahug')->assertOk()->assertJsonPath('zonal', null);
         $this->withoutMiddleware()->getJson('/api/zonal/summary?province=Cebu&city=Cebu%20City&barangay=Lahug')->assertOk()->assertJsonPath('zonal', null);
         $this->assertSame(1, collect(Http::recorded())->filter(fn ($pair) => str_contains($pair[0]->url(), 'zonal-summary'))->count());
+    }
+
+    /** Cebu City with twelve barangays, highest median first as upstream sends them in any order. */
+    private function citySummary(): array
+    {
+        $names = ['LAHUG' => 25000, 'APAS' => 18000, 'BASAK PARDO' => 6000, 'BASAK SAN NICOLAS' => 4000];
+        foreach (['BUSAY' => 900, 'GUADALUPE' => 12000, 'KASAMBAGAN' => 15000, 'LUZ' => 20000, 'MABOLO' => 22000, 'PARIAN' => 9000, 'SAPANGDAKU' => 700, 'TALAMBAN' => 11000] as $n => $m) {
+            $names[$n] = $m;
+        }
+        $rows = [];
+        foreach ($names as $name => $median) {
+            $rows[] = ['barangay' => $name, 'count' => 10, 'min' => $median / 2, 'max' => $median * 3, 'median' => $median, 'classifications' => ['RR', 'CR']];
+        }
+
+        return ['ok' => true, 'province' => 'CEBU', 'city' => 'CEBU CITY', 'count' => 4213, 'city_stats' => ['min' => 400, 'max' => 250000, 'median' => 9500], 'barangays' => $rows];
+    }
+
+    public function test_the_place_endpoint_gives_a_barangay_its_rank_and_a_city_its_highest_and_lowest(): void
+    {
+        Http::fake($this->facets() + ['zonal.test/api/partner/zonal-summary*' => Http::response($this->citySummary())]);
+
+        $this->withoutMiddleware()->getJson('/api/zonal/place?province=Cebu&city=Cebu%20City&barangay=Brgy.%20Basak%20Pardo')
+            ->assertOk()
+            ->assertJsonPath('zonal.city', 'CEBU CITY')
+            ->assertJsonPath('zonal.barangay', 'BASAK PARDO')
+            ->assertJsonPath('zonal.barangay_stats.median', 6000)
+            ->assertJsonPath('zonal.barangay_stats.classifications', ['RR', 'CR'])
+            ->assertJsonPath('zonal.barangay_rank', 9)
+            ->assertJsonPath('zonal.barangay_count', 12)
+            ->assertJsonPath('zonal.city_stats.median', 9500)
+            ->assertJsonPath('zonal.source_url', 'https://zonalvalue.ph/zonal-value/cebu-city/basak-pardo');
+
+        $response = $this->withoutMiddleware()->getJson('/api/zonal/place?province=Cebu&city=Cebu%20City')
+            ->assertOk()
+            ->assertJsonPath('zonal.barangay', null)
+            ->assertJsonPath('zonal.barangay_stats', null)
+            ->assertJsonPath('zonal.barangay_rank', null)
+            ->assertJsonPath('zonal.source_url', 'https://zonalvalue.ph/zonal-value/cebu-city');
+        $this->assertSame(['LAHUG', 'MABOLO', 'LUZ', 'APAS', 'KASAMBAGAN'], array_column($response->json('zonal.highest'), 'name'));
+        $this->assertSame(['SAPANGDAKU', 'BUSAY', 'BASAK SAN NICOLAS', 'BASAK PARDO', 'PARIAN'], array_column($response->json('zonal.lowest'), 'name'), 'Lowest first.');
+        $this->assertArrayNotHasKey('classifications', $response->json('zonal.highest.0'));
+        $this->assertStringContainsString('max-age=3600', (string) $response->headers->get('Cache-Control'));
+
+        $this->assertSame(1, collect(Http::recorded())->filter(fn ($pair) => str_contains($pair[0]->url(), 'zonal-summary'))->count(), 'The city page and its barangay pages share one upstream answer.');
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/partner/zonal-summary') && ! isset($request['barangay']));
+
+        $this->withoutMiddleware()->getJson('/api/zonal/place?province=Cebu&city=Atlantis')->assertOk()->assertJsonPath('zonal', null);
+        $this->withoutMiddleware()->getJson('/api/zonal/place?province=Cebu')->assertStatus(422);
+    }
+
+    public function test_a_small_city_gets_no_lowest_list_that_would_repeat_its_highest(): void
+    {
+        $summary = $this->citySummary();
+        $summary['barangays'] = array_slice($summary['barangays'], 0, 4);
+        Http::fake($this->facets() + ['zonal.test/api/partner/zonal-summary*' => Http::response($summary)]);
+
+        $this->withoutMiddleware()->getJson('/api/zonal/place?province=Cebu&city=Cebu%20City')
+            ->assertOk()
+            ->assertJsonCount(4, 'zonal.highest')
+            ->assertJsonPath('zonal.lowest', [])
+            ->assertJsonPath('zonal.barangay_count', 4);
+    }
+
+    public function test_a_fresh_load_asks_again_and_keeps_what_was_remembered_when_upstream_fails(): void
+    {
+        $updated = $this->citySummary();
+        $updated['city_stats']['median'] = 9900;
+        Http::fake($this->facets() + ['zonal.test/api/partner/zonal-summary*' => Http::sequence()
+            ->push($this->citySummary())
+            ->push($updated)
+            ->push(['message' => 'busy'], 503),
+        ]);
+        $zonal = app(ZonalValueService::class);
+
+        $this->assertSame(9500, (int) $zonal->place('Cebu', 'Cebu City')['city_stats']['median']);
+        $this->assertSame(9500, (int) $zonal->place('Cebu', 'Cebu City')['city_stats']['median'], 'Remembered: no second call.');
+        $this->assertSame(9900, (int) $zonal->place('Cebu', 'Cebu City', null, true)['city_stats']['median'], 'Fresh: asked again.');
+        $this->assertSame(9900, (int) $zonal->place('Cebu', 'Cebu City', null, true)['city_stats']['median'], 'Upstream failed: the last answer stays.');
+        $this->assertSame(9900, (int) $zonal->place('Cebu', 'Cebu City')['city_stats']['median']);
+        $this->assertSame(3, collect(Http::recorded())->filter(fn ($pair) => str_contains($pair[0]->url(), 'zonal-summary'))->count());
+    }
+
+    public function test_the_zonal_limiter_counts_visitors_but_not_the_websites_own_renders(): void
+    {
+        config(['services.zonal.key' => null, 'app.build_token' => 'build-secret']);
+        $this->withoutMiddleware(VerifyGuestToken::class);
+
+        for ($i = 0; $i < 60; $i++) {
+            $this->getJson('/api/zonal/place?city=Cebu%20City')->assertOk();
+        }
+        $this->getJson('/api/zonal/place?city=Cebu%20City')->assertStatus(429);
+        $this->getJson('/api/zonal/place?city=Cebu%20City', ['X-Build-Token' => 'build-secret'])->assertOk();
+        $this->getJson('/api/zonal/place?city=Cebu%20City', ['X-Build-Token' => 'wrong'])->assertStatus(429);
     }
 }

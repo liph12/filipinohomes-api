@@ -41,6 +41,14 @@ final class ZonalValueService
         'COMPOSTELA VALLEY' => 'DAVAO DE ORO',
     ];
 
+    /** Our cities the BIR tables spell differently, by our (normalised) province: Bataan's SAMAL is another town. */
+    private const CITY_ALIASES = [
+        'DAVAO DEL NORTE|SAMAL' => 'ISLAND GARDEN CITY OF SAMAL',
+        'DAVAO DEL NORTE|SAMAL CITY' => 'ISLAND GARDEN CITY OF SAMAL',
+        'CAVITE|TRECE MARTIREZ CITY' => 'TRECE MARTIRES CITY',
+        'NEGROS ORIENTAL|BACUNG' => 'BACONG',
+    ];
+
     private const GROUP_LABELS = [
         'residential' => 'Residential', 'commercial' => 'Commercial', 'agricultural' => 'Agricultural',
         'industrial' => 'Industrial', 'parking' => 'Parking slot', 'institutional' => 'Institutional',
@@ -138,6 +146,7 @@ final class ZonalValueService
         if ($cityKey === '') {
             return null;
         }
+        $cityKey = self::CITY_ALIASES[$provinceKey.'|'.$cityKey] ?? $cityKey;
 
         // Candidate provinces: a highly urbanised city (Davao City, General
         // Santos) is its own "province" in the BIR tables; then ours.
@@ -197,9 +206,12 @@ final class ZonalValueService
      * returns them. Null without a key, for a city the tables don't have, or when the partner API
      * didn't answer (that last one is not remembered). Never throws.
      *
+     * $fresh (zonal:warm-places) asks upstream even when the city is remembered and keeps it two days, so
+     * the pages that read it never wait; when upstream doesn't answer, what was remembered stays.
+     *
      * @return array{province: string, city: string, count: int, stats: ?array{count: int, min: float, max: float, median: float}, barangays: list<array{name: string, count: int, min: float, max: float, median: float, classifications: string[]}>}|null
      */
-    public function city(string $province, string $city): ?array
+    public function city(string $province, string $city, bool $fresh = false): ?array
     {
         if (! $this->configured() || trim($city) === '') {
             return null;
@@ -207,13 +219,13 @@ final class ZonalValueService
         $cacheKey = 'zonal:city:v1:'.md5($province.'|'.$city);
         try {
             $cached = Cache::get($cacheKey);
-            if ($cached !== null) {
+            if ($cached !== null && ! $fresh) {
                 return $cached === 'none' ? null : $cached;
             }
 
             $data = $this->partner('/partner/zonal-summary', ['province' => $province, 'city' => $city]);
             if ($data === null) {
-                return null;
+                return is_array($cached) ? $cached : null;
             }
             $out = null;
             if ((int) ($data['count'] ?? 0) > 0) {
@@ -234,11 +246,68 @@ final class ZonalValueService
                     'barangays' => $barangays,
                 ];
             }
-            Cache::put($cacheKey, $out ?? 'none', now()->addHours($out === null ? 6 : $this->cacheHours));
+            Cache::put($cacheKey, $out ?? 'none', now()->addHours($out === null ? 6 : ($fresh ? max(48, $this->cacheHours) : $this->cacheHours)));
 
             return $out;
         } catch (\Throwable $e) {
             Log::warning('zonal.city.failed', ['province' => $province, 'city' => $city, 'error' => $e->getMessage()]);
+
+            return null;
+        }
+    }
+
+    /**
+     * A city or barangay location page's block ("BIR zonal values in Lahug, Cebu City"): the place's range
+     * and median, the city's for comparison, where the barangay ranks in its city, and the city's five
+     * highest and five lowest barangays by median. Read from city(), so one remembered upstream answer
+     * serves a city's page and all its barangay pages. Null without a key, for a place the BIR tables
+     * don't have, or when the partner API didn't answer. Never throws.
+     *
+     * @return array{province: string, city: string, barangay: ?string, city_stats: array{count: int, min: float, max: float, median: float}, barangay_stats: ?array{count: int, min: float, max: float, median: float, classifications: string[]}, barangay_rank: ?int, barangay_count: int, highest: list<array{name: string, count: int, min: float, max: float, median: float}>, lowest: list<array{name: string, count: int, min: float, max: float, median: float}>, source: string, source_url: string, disclaimer: string}|null
+     */
+    public function place(string $province, string $city, ?string $barangay = null, bool $fresh = false): ?array
+    {
+        if (! $this->configured() || trim($city) === '') {
+            return null;
+        }
+
+        try {
+            $place = $this->resolve($province, $city, $barangay);
+            $data = $place === null ? null : $this->city($place['province'], $place['city'], $fresh);
+            if ($data === null || $data['stats'] === null) {
+                return null;
+            }
+
+            $row = null;
+            $rank = null;
+            foreach ($data['barangays'] as $i => $b) {
+                if ($place['barangay'] !== null && $b['name'] === $place['barangay']) {
+                    [$row, $rank] = [$b, $i + 1];
+                    break;
+                }
+            }
+            $brief = fn (array $b) => ['name' => $b['name'], 'count' => $b['count'], 'min' => $b['min'], 'max' => $b['max'], 'median' => $b['median']];
+            $n = count($data['barangays']);
+            // city() sorts by median, highest first; with ten or fewer barangays the two lists would repeat each other.
+            $highest = array_map($brief, array_slice($data['barangays'], 0, 5));
+            $lowest = $n > 10 ? array_map($brief, array_reverse(array_slice($data['barangays'], -5))) : [];
+
+            return [
+                'province' => $data['province'],
+                'city' => $data['city'],
+                'barangay' => $row['name'] ?? null,
+                'city_stats' => $data['stats'],
+                'barangay_stats' => $row === null ? null : ['count' => $row['count'], 'min' => $row['min'], 'max' => $row['max'], 'median' => $row['median'], 'classifications' => $row['classifications']],
+                'barangay_rank' => $rank,
+                'barangay_count' => $n,
+                'highest' => $highest,
+                'lowest' => $lowest,
+                'source' => self::SOURCE,
+                'source_url' => self::pageUrl($data['city'], $row['name'] ?? null),
+                'disclaimer' => self::DISCLAIMER,
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('zonal.place.failed', ['province' => $province, 'city' => $city, 'barangay' => $barangay, 'error' => $e->getMessage()]);
 
             return null;
         }
@@ -492,13 +561,20 @@ final class ZonalValueService
     /** Short names the BIR tables write in capitals that stay capitals (src/lib/zonal.ts ZONAL_ACRONYMS). */
     private const ACRONYMS = ['NCR', 'IT', 'BGC', 'SM', 'BPI', 'BDO', 'CBP', 'BIR', 'NHA', 'GSIS', 'SSS', 'DBP', 'PNB', 'PLDT', 'MRT', 'LRT', 'EDSA', 'UP', 'AFP', 'PNP', 'II', 'III', 'IV'];
 
-    /** "LAPU-LAPU CITY" → "Lapu-Lapu City", "CENTRAL (POB.)" → "Central (Pob.)", "IT PARK" → "IT Park" (src/lib/zonal.ts zonalTitle). */
+    /**
+     * "LAPU-LAPU CITY" → "Lapu-Lapu City", "CENTRAL (POB.)" → "Central (Pob.)", "IT PARK" → "IT Park",
+     * "CAGAYAN DE ORO CITY" → "Cagayan de Oro City", "61 - CARMEN" → "Carmen", "TO-ONG" → "To-ong" and
+     * "SAN ANTONIO(POB)" → "San Antonio (Pob)" (src/lib/zonal.ts zonalTitle).
+     */
     public static function title(string $name): string
     {
-        $s = mb_strtolower(trim($name));
-        $s = preg_replace_callback('/(^|[\s\-(\/.])(\p{Ll})/u', fn (array $m) => $m[1].mb_strtoupper($m[2]), $s) ?? $s;
+        $s = preg_replace('/^\d+\s*-\s*(?=\S)/', '', trim($name)) ?? trim($name);
+        $s = mb_strtolower(preg_replace('/([^\s(])\(/', '$1 (', $s) ?? $s);
+        $s = preg_replace_callback('/(^|[\s(\/.])(\p{Ll})/u', fn (array $m) => $m[1].mb_strtoupper($m[2]), $s) ?? $s;
+        $s = preg_replace_callback('/-(\p{Ll})(?=\p{Ll}{3})/u', fn (array $m) => '-'.mb_strtoupper($m[1]), $s) ?? $s;
+        $s = preg_replace_callback('/\b[A-Za-z]{2,4}\b/', fn (array $m) => in_array(strtoupper($m[0]), self::ACRONYMS, true) ? strtoupper($m[0]) : $m[0], $s) ?? $s;
 
-        return preg_replace_callback('/\b[A-Za-z]{2,4}\b/', fn (array $m) => in_array(strtoupper($m[0]), self::ACRONYMS, true) ? strtoupper($m[0]) : $m[0], $s) ?? $s;
+        return preg_replace_callback('/(?<=\S )(De|Del) (?=\S)/', fn (array $m) => mb_strtolower($m[0]), $s) ?? $s;
     }
 
     /** count / min / max / median of a list of ₱ per sqm values. */
@@ -700,7 +776,10 @@ final class ZonalValueService
         return $out;
     }
 
-    /** The BIR name for ours: exact, then ignoring CITY, then one side starting with the other (when unique). */
+    /**
+     * The BIR name for ours: exact, then ignoring CITY, then one side starting with the other (when
+     * unique), then the loose form (when unique).
+     */
     private static function match(array $index, string $key): ?string
     {
         if ($key === '') {
@@ -727,7 +806,30 @@ final class ZonalValueService
                 return array_key_first($hits);
             }
         }
+        $loose = self::loose($key);
+        if ($loose !== '') {
+            $hits = [];
+            foreach ($index as $k => $name) {
+                if (self::loose($k) === $loose) {
+                    $hits[$name] = true;
+                }
+            }
+            if (count($hits) === 1) {
+                return array_key_first($hits);
+            }
+        }
 
         return null;
+    }
+
+    /**
+     * The last resort: without the BIR's number in front (Cagayan de Oro's "61 - CARMEN"), spaces or
+     * doubled letters, so "Carmen" is 61 - CARMEN, "Hippodromo" HIPODROMO and "Tunghaan" TUNGHA-AN.
+     */
+    private static function loose(string $key): string
+    {
+        $s = str_replace(' ', '', preg_replace('/^\d+ (?=[A-Z])/', '', self::bare($key)) ?? '');
+
+        return preg_replace('/([A-Z])\1+/', '$1', $s) ?? '';
     }
 }

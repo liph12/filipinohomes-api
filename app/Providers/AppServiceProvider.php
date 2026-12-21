@@ -61,6 +61,18 @@ class AppServiceProvider extends ServiceProvider
             );
         });
 
+        // BIR zonal values (GET /zonal/*): 60 a minute per visitor, its own counter. The website's server
+        // renders carry the build token and aren't counted, or a crawl of the listing and location pages
+        // from Vercel's few addresses would hide the zonal block once the minute's 60 were used.
+        RateLimiter::for('zonal', function (Request $request) {
+            $buildToken = config('app.build_token');
+            if ($buildToken && hash_equals($buildToken, (string) $request->header('X-Build-Token', ''))) {
+                return Limit::none();
+            }
+
+            return Limit::perMinute(60)->by('zonal|'.$request->ip());
+        });
+
         // FH One's own limit, one bucket per key (VerifyFhOneKey runs first and names it).
         // Unlike 'api', no token lifts it: a key that misbehaves is slowed whatever else it holds.
         RateLimiter::for('fhone', function (Request $request) {

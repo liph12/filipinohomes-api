@@ -29,6 +29,24 @@ final class ZonalValueController extends Controller
     }
 
     /**
+     * GET /zonal/place?province=&city=&barangay= — a city or barangay location page's block: the
+     * place's range and median, the city's, the barangay's rank in its city and the city's highest
+     * and lowest barangays. `{"zonal": null}` when there is nothing to show.
+     */
+    public function place(Request $request, ZonalValueService $zonal): JsonResponse
+    {
+        $data = $request->validate([
+            'province' => 'nullable|string|max:80',
+            'city' => 'required|string|max:80',
+            'barangay' => 'nullable|string|max:120',
+        ]);
+
+        $place = $zonal->place((string) ($data['province'] ?? ''), $data['city'], $data['barangay'] ?? null);
+
+        return response()->json(['zonal' => $place])->header('Cache-Control', 'public, max-age=3600');
+    }
+
+    /**
      * GET /zonal/listing/{listing} — the listing page's block: the summary of the listing's place
      * (its map pin's barangay first) and what it means for this property — its land class and
      * area, the BIR record its building or street falls under, the class's street rates to pick

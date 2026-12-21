@@ -271,9 +271,12 @@ Route::middleware('strip.tags')->group(function () {
             // Before `/listings/{slug}`, or "price-context" would bind as a slug.
             Route::get('/listings/price-context', [ListingController::class, 'priceContext']);
             // BIR zonal values for a listing's barangay (zonalvalue.ph partner API, key server-side, cached a day).
-            Route::get('/zonal/summary', [ZonalValueController::class, 'summary'])->middleware('throttle:60,1');
+            // The 'zonal' limiter is 60 a minute per visitor; the website's own server renders aren't counted.
+            Route::get('/zonal/summary', [ZonalValueController::class, 'summary'])->middleware('throttle:zonal');
             // The same for one listing: its class, area, matched street record and the rates to pick from.
-            Route::get('/zonal/listing/{listing}', [ZonalValueController::class, 'listing'])->whereNumber('listing')->middleware('throttle:60,1');
+            Route::get('/zonal/listing/{listing}', [ZonalValueController::class, 'listing'])->whereNumber('listing')->middleware('throttle:zonal');
+            // The city and barangay location pages' block: the place's range, its rank and the city's highest and lowest barangays.
+            Route::get('/zonal/place', [ZonalValueController::class, 'place'])->middleware('throttle:zonal');
             Route::get('/listings/{slug}', [ListingController::class, 'show']);
             // The public listing page was opened — each visitor's own view, with where they came from.
             Route::post('/listings/{id}/view', \App\Http\Controllers\ListingViewController::class)->whereNumber('id');
