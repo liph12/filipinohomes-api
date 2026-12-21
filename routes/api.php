@@ -295,6 +295,8 @@ Route::middleware('strip.tags')->group(function () {
             Route::get('agents/{id}', [AgentController::class, 'show']);
             // The public agent profile was opened — counted once per visitor per day for the agent's dashboard.
             Route::post('agents/{id}/view', \App\Http\Controllers\AgentViewController::class)->whereNumber('id');
+            // A tap on the agent's card in the directory or on a contact button of their profile: "Clicks", apart from the views.
+            Route::post('agents/{id}/click', [\App\Http\Controllers\AgentViewController::class, 'click'])->whereNumber('id');
 
             Route::get('/resolve-properties-keywords', [ListingController::class, 'resolveByKeywordsAndSlug']);
         });

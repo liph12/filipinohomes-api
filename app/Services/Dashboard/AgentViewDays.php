@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\Schema;
  * Counts the views of an agent's pages for their dashboard, per Philippine day:
  *
  *   - agent_view_days    : views of their public profile and of their website ("Profile views",
- *                          "Website views"); a listing's daily views live in listing_view_days;
+ *                          "Website views"), and the clicks on their profile (a count of its own, see
+ *                          PROFILE_CLICK); a listing's daily views live in listing_view_days;
  *   - agent_view_sources : for all three — listings, profile, website — where each view's visitor
  *                          came from ("Traffic Source").
  *
@@ -29,6 +30,13 @@ class AgentViewDays
     public const PROFILE = 'profile';
 
     public const WEBSITE = 'website';
+
+    /**
+     * Not a view: a tap on the agent's card in the agents directory (Profile, WhatsApp, Message) or on a contact
+     * button of their profile page. Kept in agent_view_days under its own surface, so it is never summed into the
+     * profile's views, and never filed under a traffic source. The website's clicks are page_builder.clicks.
+     */
+    public const PROFILE_CLICK = 'profile_click';
 
     private const TZ = 'Asia/Manila';
 
@@ -58,6 +66,13 @@ class AgentViewDays
     public function recordOncePerDay(Request $request, int $agentId, string $surface): bool
     {
         return $this->firstToday($request, "agent_{$agentId}_{$surface}") && $this->record($request, $agentId, $surface);
+    }
+
+    /** Counts a click on the agent's profile card or contact buttons: once per visitor per day, never a crawler. */
+    public function recordClickOncePerDay(Request $request, int $agentId): bool
+    {
+        return $this->firstToday($request, "agent_{$agentId}_".self::PROFILE_CLICK)
+            && $this->bump('agent_view_days', ['date' => $this->today(), 'agent_id' => $agentId, 'surface' => self::PROFILE_CLICK]);
     }
 
     /**

@@ -270,6 +270,12 @@ class AgentPulseService
                     'last_30d' => array_sum($viewDays[AgentViewDays::PROFILE] ?? []),
                     'since' => $this->agentViews->since(AgentViewDays::PROFILE),
                 ],
+                // Taps on their card in the agents directory and on their profile's contact buttons: a count of its
+                // own, never part of the views. Counted from the day it was added (`since`).
+                'clicks' => [
+                    'total' => $agentId ? $this->agentViews->total($agentId, AgentViewDays::PROFILE_CLICK) : 0,
+                    'since' => $this->agentViews->since(AgentViewDays::PROFILE_CLICK),
+                ],
                 'inquiries' => $inquiries('agent_profile'),
             ],
             'website' => [
@@ -279,6 +285,11 @@ class AgentPulseService
                     'last_30d' => array_sum($viewDays[AgentViewDays::WEBSITE] ?? []),
                     'since' => $this->agentViews->since(AgentViewDays::WEBSITE),
                 ],
+                // A different count from the views, kept apart so the two are never read as one: the taps on the
+                // website's card in the agents directory and on its contact buttons (page_builder.clicks). It is the
+                // number the public pages show under the name "views", which is why an agent's public figure is not
+                // their Views figure.
+                'clicks' => ['total' => $sites ? (int) (clone $sites)->sum('clicks') : 0],
                 'inquiries' => $inquiries('agent_website'),
             ],
             'unrecorded' => array_sum($ever['places']['agent_unrecorded']),

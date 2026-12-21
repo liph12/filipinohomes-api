@@ -123,7 +123,7 @@ class AgentPulseTest extends TestCase
             DB::table('agent_view_days')->insert(['date' => $date, 'agent_id' => $agentId, 'surface' => $surface, 'views' => $views]);
         }
         // The website's own running total is older than the daily counts.
-        DB::table('page_builder')->insert(['slug' => 'agent-one', 'agent_id' => $this->a1, 'impressions' => 120]);
+        DB::table('page_builder')->insert(['slug' => 'agent-one', 'agent_id' => $this->a1, 'impressions' => 120, 'clicks' => 45]);
 
         // ── Inquiries addressed to agent 1 ──
         $mine = ['agent_user_id' => $this->u1];
@@ -292,6 +292,8 @@ class AgentPulseTest extends TestCase
         // The website's own running total, not just the days counted.
         $this->assertTrue($pages['website']['has_site']);
         $this->assertSame(['total' => 120, 'last_30d' => 6, 'since' => '2026-11-10'], $pages['website']['views']);
+        // The clicks (the public pages' "views") are their own number, apart from the views.
+        $this->assertSame(['total' => 45], $pages['website']['clicks']);
         $this->assertSame([
             'replied' => 0, 'other_replied' => 0, 'no_reply' => 1, 'pending' => 0, 'other' => 0,
             'total' => 1, 'last_30d' => 1, 'median_minutes' => null,
@@ -306,6 +308,7 @@ class AgentPulseTest extends TestCase
         $this->assertSame(1, $theirs['profile']['inquiries']['no_reply']);
         $this->assertFalse($theirs['website']['has_site']);
         $this->assertSame(0, $theirs['website']['views']['total']);
+        $this->assertSame(0, $theirs['website']['clicks']['total']);
     }
 
     /**
@@ -433,6 +436,27 @@ class AgentPulseTest extends TestCase
         $this->assertSame(10, $this->viewsToday($this->a2, 'profile'));
 
         $this->assertSame(404, app(AgentViewController::class)($this->visit('phone-a'), 999999, $views)->getStatusCode());
+    }
+
+    public function test_a_profile_click_is_its_own_count_once_per_visitor_per_day_and_never_a_view(): void
+    {
+        $tap = fn (Request $r, ?int $agent = null) => app(AgentViewController::class)->click($r, $agent ?? $this->a2, app(AgentViewDays::class))->getStatusCode();
+
+        $this->assertSame(200, $tap($this->visit('phone-a')));
+        $this->assertSame(200, $tap($this->visit('phone-a'))); // the same visitor again
+        $this->assertSame(200, $tap($this->visit('phone-b')));
+        $this->assertSame(200, $tap($this->visit('bot-1', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'))); // answered, not counted
+        $this->assertSame(404, $tap($this->visit('phone-a'), 999999));
+
+        // Two visitors tapped; the profile's views did not move, and no traffic source was filed for a tap.
+        $this->assertSame(2, $this->viewsToday($this->a2, 'profile_click'));
+        $this->assertSame(9, $this->viewsToday($this->a2, 'profile'));
+        $this->assertSame(0, DB::table('agent_view_sources')->where('surface', 'profile_click')->count());
+
+        // On the dashboard: clicks beside the views, each its own number.
+        $pages = $this->section('pages', $this->a2, $this->u2);
+        $this->assertSame(['total' => 2, 'since' => '2026-11-10'], $pages['profile']['clicks']);
+        $this->assertSame(9, $pages['profile']['views']['total']);
     }
 
     public function test_a_website_view_is_counted_on_its_day_with_the_running_total(): void
