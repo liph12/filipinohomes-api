@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Http\Middleware\EnsureAgentActive;
 use App\Models\User;
 use App\Services\Location\PinPlaceResolver;
 use Illuminate\Database\Schema\Blueprint;
@@ -24,8 +23,10 @@ class PinPlaceTest extends TestCase
         parent::setUp();
         Cache::flush();
         config(['services.google_maps.geocoding_key' => '']);
-        // The route sits in the signed-in group; whether the person's agent profile is active is not what is tested.
-        $this->withoutMiddleware(EnsureAgentActive::class);
+        // The routes are public behind the website's guest token (the Sellers Link's owner is not signed in), so
+        // every request here carries one, as the website's always do.
+        config(['app.guest_api_secret' => 'test-guest-secret']);
+        $this->withHeader('X-Guest-Token', $this->guestToken());
 
         foreach (['barangays', 'cities', 'provinces'] as $table) {
             Schema::dropIfExists($table);
@@ -65,6 +66,13 @@ class PinPlaceTest extends TestCase
             ['id' => 310, 'name' => 'Poblacion', 'city_id' => 31],
             ['id' => 311, 'name' => 'Katipunan', 'city_id' => 31],
         ]);
+    }
+
+    private function guestToken(): string
+    {
+        $json = json_encode(['exp' => time() + 600]);
+
+        return base64_encode($json).'.'.hash_hmac('sha256', $json, 'test-guest-secret');
     }
 
     private function osm(array $address, string $label = 'Somewhere'): void
@@ -215,12 +223,28 @@ class PinPlaceTest extends TestCase
         $this->actingAs($user, 'sanctum')->getJson('/api/locations/barangays?q=b')->assertStatus(422);
     }
 
-    public function test_it_needs_a_signed_in_person_and_a_pin_in_the_philippines(): void
+    public function test_an_owner_who_is_not_signed_in_gets_the_place_of_a_pin_and_the_barangay_search(): void
     {
-        $this->getJson('/api/locations/at?lat=10.3&lng=123.9')->assertUnauthorized();
+        $this->osm(['suburb' => 'Guadalupe', 'city' => 'Cebu City', 'state' => 'Cebu', 'road' => 'V. Rama Avenue']);
 
-        $this->actingAs(User::factory()->make(['id' => 1]), 'sanctum')
-            ->getJson('/api/locations/at?lat=48.85&lng=2.35')
-            ->assertStatus(422);
+        $this->getJson('/api/locations/at?lat=10.315024&lng=123.874239')
+            ->assertOk()
+            ->assertJsonPath('found', true)
+            ->assertJsonPath('city.id', 10)
+            ->assertJsonPath('barangay.id', 100);
+
+        $this->getJson('/api/locations/barangays?q=guada')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', 100)
+            ->assertJsonPath('data.0.city.id', 10);
+    }
+
+    public function test_it_needs_the_websites_guest_token_and_a_pin_in_the_philippines(): void
+    {
+        $this->getJson('/api/locations/at?lat=48.85&lng=2.35')->assertStatus(422);
+
+        $this->withoutHeader('X-Guest-Token');
+        $this->getJson('/api/locations/at?lat=10.3&lng=123.9')->assertUnauthorized();
+        $this->getJson('/api/locations/barangays?q=guada')->assertUnauthorized();
     }
 }

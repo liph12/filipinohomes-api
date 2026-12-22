@@ -258,6 +258,15 @@ Route::middleware('strip.tags')->group(function () {
             // The Sellers Link's project picker (a condominium's project, as on the create-listing form): the
             // same list of projects the agents' form reads, which the public project pages already show.
             Route::get('/briefs/projects', [ProjectController::class, 'index']);
+            // The location step of the listing form, which the Sellers Link's owner fills in without signing in:
+            // the province / city / barangay (ours, by ID) and street a map pin is in, and barangays by name, each
+            // with its city and province. One OpenStreetMap lookup per new pin, so it is rate limited; the limits
+            // are named because nobody is signed in here and an unnamed one shares its counter per IP with every
+            // other route.
+            Route::get('/locations/at', \App\Http\Controllers\PinPlaceController::class)
+                ->middleware('throttle:30,1,pin-place');
+            Route::get('/locations/barangays', \App\Http\Controllers\BarangaySearchController::class)
+                ->middleware('throttle:120,1,barangay-search');
             Route::get('/cities/search', [CityController::class, 'search']);
             Route::get('/search-by-location', [ListingController::class, 'listingsByLocation']);
             Route::get('/group-by-location', [ListingController::class, 'listingsByLocationAll']);
@@ -809,13 +818,8 @@ Route::middleware('strip.tags')->group(function () {
             // Email a Top-10 leaderboard certificate (PNG uploaded by admin) to
             // the agent. Admin-gated in the controller.
             Route::post('agents/{id}/send-certificate', [AgentController::class, 'sendCertificate']);
-            // The province / city / barangay (ours, by ID) and street a map pin is in: the project form fills its
-            // location from the pin. One OpenStreetMap lookup per new pin, so it is rate limited.
-            Route::get('/locations/at', \App\Http\Controllers\PinPlaceController::class)->middleware('throttle:30,1');
             // The website's nearby scan checks the person is signed in here before it spends Google money (limit per person).
             Route::get('/maps/scan-access', [\App\Http\Controllers\MapSettingsController::class, 'scanAccess'])->middleware('throttle:40,1');
-            // Barangays by name, each with its city and province: the form's one barangay picker.
-            Route::get('/locations/barangays', \App\Http\Controllers\BarangaySearchController::class)->middleware('throttle:120,1');
             Route::get('/projects', [ProjectController::class, 'index']);
             Route::get('/project-list', [ProjectController::class, 'projects']);
             Route::get('/projects/by-province', [ProjectController::class, 'byProvince']);
