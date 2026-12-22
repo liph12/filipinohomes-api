@@ -155,33 +155,59 @@ class ListingController extends Controller
         return response()->json($locations);
     }
 
+    /**
+     * GET /sitemap/search-locations?per_page=&page=&min_total=: the free-text addresses with at least `min_total`
+     * publicly listed properties, most first, each with its slug. The website pre-builds those address pages at
+     * production build time (getAllSearchLocationSlugs).
+     *
+     * It used to start from every property and test each for a public listing (a nested EXISTS, then the agent's
+     * status inside that), and the paginator ran the whole GROUP BY a second time to count the pages: 504 after 20 s
+     * on every call (2026-12-22). Now it starts from the public listings with plain joins, the same gates as
+     * Listing::publiclyListed() (public, not deleted, the agent's status keeps listings up and the agent is not
+     * deleted), counts properties as before (COUNT DISTINCT: a property with two public listings counts once), and
+     * is computed once per min_total for 6 hours and paged in PHP.
+     */
     public function sitemapSearchLocations(Request $request)
     {
-        $perPage = (int) $request->input('per_page', 1000);
+        $perPage = max(1, min((int) $request->input('per_page', 1000), 1000));
+        $page = max(1, (int) $request->input('page', 1));
         $minTotal = max(1, (int) $request->input('min_total', 1));
 
-        $locations = Property::select(
-            'properties.address',
-            DB::raw('COUNT(*) as total_properties')
-        )->whereHas('publicListing')
+        $rows = Cache::remember("sitemap:search-locations:v2:{$minTotal}", now()->addHours(6), fn () => DB::table('listings')
+            ->join('properties', 'properties.id', '=', 'listings.property_id')
+            ->join('agents', function ($join) {
+                $join->on('agents.id', '=', 'listings.agent_id')
+                    ->whereIn('agents.status', Agent::LISTING_STATUSES)
+                    ->whereNull('agents.deleted_at');
+            })
+            // An address whose barangay, city and province are all on file (as before: inner joins).
             ->join('barangays', 'barangays.id', '=', 'properties.address_id')
             ->join('cities', 'cities.id', '=', 'barangays.city_id')
             ->join('provinces', 'provinces.id', '=', 'cities.province_id')
+            ->where('listings.visibility', 'public')
+            ->whereNull('listings.deleted_at')
+            ->whereNull('properties.deleted_at')
             ->groupBy('properties.address')
-            ->having('total_properties', '>=', $minTotal)
+            ->havingRaw('COUNT(DISTINCT properties.id) >= ?', [$minTotal])
             ->orderByDesc('total_properties')
-            ->paginate($perPage);
+            ->orderBy('properties.address')
+            ->selectRaw('properties.address AS address, COUNT(DISTINCT properties.id) AS total_properties')
+            ->get()
+            ->map(fn ($row) => [
+                'address' => $row->address,
+                'slug' => Str::slug((string) $row->address),
+                'total' => (int) $row->total_properties,
+            ])
+            ->all());
+
+        $total = count($rows);
 
         return response()->json([
-            'data' => collect($locations->items())->map(fn ($row) => [
-                'address' => $row->address,
-                'slug' => Str::slug($row->address),
-                'total' => $row->total_properties,
-            ]),
+            'data' => array_values(array_slice($rows, ($page - 1) * $perPage, $perPage)),
             'meta' => [
-                'current_page' => $locations->currentPage(),
-                'last_page' => $locations->lastPage(),
-                'total' => $locations->total(),
+                'current_page' => $page,
+                'last_page' => max(1, (int) ceil($total / $perPage)),
+                'total' => $total,
             ],
         ]);
     }
