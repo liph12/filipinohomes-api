@@ -155,7 +155,8 @@ class ProjectService
                  COUNT(*) as public_listings_count,
                  SUM(categories.name = 'For Sale') as sale_count,
                  SUM(categories.name = 'For Rent') as rent_count,
-                 SUM(categories.name = 'Foreclosed') as foreclosure_count"
+                 SUM(categories.name = 'Foreclosed') as foreclosure_count,
+                 MAX(listings.created_at) as newest_listing_at"
             )
             ->groupBy('properties.project_id');
     }
@@ -296,6 +297,10 @@ class ProjectService
                 DB::raw('COALESCE(project_category_counts.sale_count, 0) as sale_count'),
                 DB::raw('COALESCE(project_category_counts.rent_count, 0) as rent_count'),
                 DB::raw('COALESCE(project_category_counts.foreclosure_count, 0) as foreclosure_count'),
+                // When the project's page last really changed: its own edit or its newest public listing, whichever
+                // is later (a listing's updated_at is restamped by the hourly rotation, its created_at is not). The
+                // website's project sitemap had no date to give and said "today" for every project.
+                DB::raw('CASE WHEN project_category_counts.newest_listing_at IS NULL OR projects.updated_at >= project_category_counts.newest_listing_at THEN projects.updated_at ELSE project_category_counts.newest_listing_at END as lastmod'),
             ])
             ->leftJoinSub($categoryCounts, 'project_category_counts', function ($join) {
                 $join->on('project_category_counts.project_id', '=', 'projects.id');

@@ -94,16 +94,13 @@ class SitemapController extends Controller
      */
     public function listingImages(Request $request): JsonResponse
     {
+        if ($request->filled('block') || $request->boolean('blocks_only')) {
+            return $this->listingImageBlock($request);
+        }
+
         $perPage = min((int) $request->input('per_page', 200), 500);
 
-        $query = Listing::query()
-            ->publiclyListed()
-            ->select('id', 'slug', 'name', 'featured_photo', 'property_id', 'updated_at')
-            // `status` rides along: the website's listing sitemap drops sold / rented / leased listings by reading
-            // property.status (their pages are noindex), and cannot while it is not sent.
-            ->with('property:id,photos,status')
-            ->orderBy('id');
-        $this->withRealLastmod($query);
+        $query = $this->listingImagesQuery();
         $paginator = $query->paginate($perPage);
 
         return response()->json([
@@ -113,6 +110,52 @@ class SitemapController extends Controller
                 'last_page'    => $paginator->lastPage(),
                 'total'        => $paginator->total(),
             ],
+        ]);
+    }
+
+    /** The listings of the image and listing sitemaps, by id, with what each sitemap entry needs. */
+    private function listingImagesQuery()
+    {
+        $query = Listing::query()
+            ->publiclyListed()
+            ->select('id', 'slug', 'name', 'featured_photo', 'property_id', 'updated_at')
+            // `status` rides along: the website's listing sitemap drops sold / rented / leased listings by reading
+            // property.status (their pages are noindex), and cannot while it is not sent.
+            ->with('property:id,photos,status')
+            ->orderBy('id');
+        $this->withRealLastmod($query);
+
+        return $query;
+    }
+
+    /**
+     * GET /sitemap/listing-images?block=N&block_size=K: the listings whose id is in block N (ids (N-1)K+1 to NK),
+     * with ?blocks_only=1 for the number of blocks alone (no rows).
+     *
+     * The website's listing sitemaps used to be pages of this list, each cached on its own: a listing published or
+     * taken down between two of them shifted every later page by one, so a listing showed up in two sitemaps or in
+     * none. A block holds the same ids whatever happens elsewhere, so a change only touches its own block.
+     */
+    private function listingImageBlock(Request $request): JsonResponse
+    {
+        $size = max(100, min((int) $request->input('block_size', 500), 1000));
+        $maxId = (int) Listing::query()->publiclyListed()->max('listings.id');
+        $lastBlock = $maxId > 0 ? (int) ceil($maxId / $size) : 0;
+        $meta = ['block_size' => $size, 'last_block' => $lastBlock];
+
+        if ($request->boolean('blocks_only')) {
+            return response()->json(['data' => [], 'meta' => $meta]);
+        }
+
+        $block = max(1, (int) $request->input('block'));
+        $rows = $this->listingImagesQuery()
+            ->where('listings.id', '>', ($block - 1) * $size)
+            ->where('listings.id', '<=', $block * $size)
+            ->get();
+
+        return response()->json([
+            'data' => $rows,
+            'meta' => $meta + ['block' => $block, 'total' => $rows->count()],
         ]);
     }
 

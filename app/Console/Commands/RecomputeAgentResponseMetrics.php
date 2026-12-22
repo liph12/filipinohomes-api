@@ -106,6 +106,9 @@ class RecomputeAgentResponseMetrics extends Command
             }
         }
 
+        // Not an edit of the agent: leave updated_at alone. Saved hourly for every agent, it stamped them all as
+        // changed every hour, which the website's agent sitemap gives Google as each profile's last change.
+        $agent->timestamps = false;
         $agent->forceFill([
             'median_first_response_seconds' => $median !== null ? (int) round($median) : null,
             'within_1h_response_pct'        => $sampleSize > 0
