@@ -118,6 +118,7 @@ class BriefLinkTest extends TestCase
             $t->id();
             $t->foreignId('agent_id')->nullable();
             $t->string('name')->nullable();
+            $t->string('visibility')->nullable();
             $t->timestamps();
             $t->softDeletes();
         });
@@ -304,6 +305,72 @@ class BriefLinkTest extends TestCase
         $this->agent->update(['status' => 'terminated']);
 
         $this->getJson('/api/brief-links/neil-allan-mary')->assertNotFound();
+    }
+
+    // ── the website's /sell page ──────────────────────────────────────────
+
+    public function test_the_sell_page_makes_an_agents_link_the_first_time_and_keeps_it(): void
+    {
+        $this->guest()->postJson("/api/brief-links/for-agent/{$this->agent->id}")
+            ->assertOk()
+            ->assertExactJson(['data' => ['slug' => 'neil-allan-mary']]);
+        $this->guest()->postJson("/api/brief-links/for-agent/{$this->agent->id}")
+            ->assertOk()
+            ->assertJsonPath('data.slug', 'neil-allan-mary');
+
+        $link = BriefLink::sole();
+        $this->assertSame($this->agent->id, $link->agent_id);
+        $this->assertSame($this->agentUser->id, $link->user_id, 'its briefs show on the agent\'s dashboard');
+        $this->assertTrue($link->is_active);
+
+        // The agent opening their own page later finds the same link, and owners reach its public page.
+        $this->as($this->agentUser)->postJson('/api/agent/brief-link')->assertOk()->assertJsonPath('data.id', $link->id);
+        $this->getJson('/api/brief-links/neil-allan-mary')->assertOk()->assertJsonPath('data.agent.name', 'Neil Allan Mary');
+    }
+
+    public function test_the_sell_page_opens_the_link_an_agent_already_has(): void
+    {
+        $this->link($this->agent, ['slug' => 'neil-sells']);
+
+        $this->guest()->postJson("/api/brief-links/for-agent/{$this->agent->id}")
+            ->assertOk()
+            ->assertJsonPath('data.slug', 'neil-sells');
+        $this->assertSame(1, BriefLink::count());
+    }
+
+    public function test_the_sell_page_opens_an_admin_who_lists_by_their_own_link(): void
+    {
+        Model::unguard();
+        $adminAgent = Agent::create(['user_id' => $this->admin->id, 'first_name' => 'IT', 'last_name' => 'Admin', 'status' => 'active']);
+        DB::table('listings')->insert(['agent_id' => $adminAgent->id, 'name' => 'Lot in Liloan', 'visibility' => 'public']);
+        Model::reguard();
+        $this->as($this->admin)->postJson('/api/agent/brief-link')->assertOk();
+        $this->flushHeaders();
+        app('auth')->forgetGuards();
+
+        $this->guest()->postJson("/api/brief-links/for-agent/{$adminAgent->id}")
+            ->assertOk()
+            ->assertJsonPath('data.slug', 'it-admin');
+        $this->assertSame(1, BriefLink::count(), 'the admin\'s own link, not a second one');
+    }
+
+    public function test_the_sell_page_opens_no_link_the_directory_would_not_show(): void
+    {
+        Model::unguard();
+        $clientRow = Agent::create(['user_id' => $this->client->id, 'first_name' => 'Juan', 'last_name' => 'Cruz', 'status' => 'active']);
+        $quietAdmin = Agent::create(['user_id' => $this->admin->id, 'first_name' => 'IT', 'last_name' => 'Admin', 'status' => 'active']);
+        Model::reguard();
+        $this->link($this->otherAgent, ['is_active' => false]);
+        $this->agent->update(['status' => 'resigned']);
+
+        $this->guest()->postJson("/api/brief-links/for-agent/{$this->agent->id}")->assertNotFound(); // resigned
+        $this->guest()->postJson("/api/brief-links/for-agent/{$this->otherAgent->id}")->assertNotFound(); // paused link
+        $this->guest()->postJson("/api/brief-links/for-agent/{$clientRow->id}")->assertNotFound(); // not an agent's account
+        $this->guest()->postJson("/api/brief-links/for-agent/{$quietAdmin->id}")->assertNotFound(); // an admin with no listing
+        $this->guest()->postJson('/api/brief-links/for-agent/999999')->assertNotFound();
+        $this->flushHeaders()->postJson("/api/brief-links/for-agent/{$this->otherAgent->id}")->assertUnauthorized(); // no guest token
+
+        $this->assertSame(1, BriefLink::count(), 'nothing made for any of them');
     }
 
     // ── a buyer's brief ───────────────────────────────────────────────────

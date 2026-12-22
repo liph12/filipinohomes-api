@@ -30,6 +30,7 @@ use Intervention\Image\ImageManager;
  *   GET  /brief-links/{slug}          the link and its owner (public, no token)
  *   POST /brief-links/{code}/photos   one property photo for a seller's brief (guest token, throttled)
  *   POST /brief-links/{code}/briefs   a client's brief (guest token, throttled)
+ *   POST /brief-links/for-agent/{id}  an agent's link for the website's /sell page, made on first use (guest token, throttled)
  *   POST /agent/brief-link            the signed-in user's link, created on first use
  *   GET  /agent/briefs                the signed-in user's own briefs
  *   POST /agent/briefs/{brief}/listing the listing the agent made from a seller's brief
@@ -57,6 +58,41 @@ class BriefLinkController extends Controller
             'is_active' => $link->is_active,
             'agent' => $face,
         ]]);
+    }
+
+    /**
+     * The address of an agent's Sellers Link for the website's /sell page, where an owner picks an agent in
+     * their city and goes on to that agent's form. Agents get their link the first time they open it on the
+     * dashboard and most never have, so it is made here the first time an owner asks, exactly as the
+     * dashboard would make it. Only for an active agent the public directory shows; a link the agent
+     * paused stays paused.
+     */
+    public function forAgent(int $agent): JsonResponse
+    {
+        $row = Agent::with('user.role')->whereKey($agent)->where('status', 'active')->eligibleForPublicDirectory()->first();
+        if (! $row || ! Briefs::ownerFace($row, $row->user)) {
+            return response()->json(['message' => 'This agent is not taking property details here.'], 404);
+        }
+
+        $link = $this->linkOfAgent($row);
+        if (! $link) {
+            try {
+                $link = BriefLink::create([
+                    'user_id' => $row->user_id,
+                    'agent_id' => $row->id,
+                    'slug' => Briefs::slugFor($row, $row->user),
+                    'code' => Briefs::mintCode(),
+                ])->refresh(); // is_active comes from the table's default
+            } catch (UniqueConstraintViolationException) {
+                // Two owners picked the same agent at once.
+                $link = $this->linkOfAgent($row) ?? throw new \RuntimeException('Brief link vanished');
+            }
+        }
+        if (! $link->is_active) {
+            return response()->json(['message' => 'This agent is not taking property details here.'], 404);
+        }
+
+        return response()->json(['data' => ['slug' => $link->slug]]);
     }
 
     /**
@@ -312,6 +348,13 @@ class BriefLinkController extends Controller
     {
         return BriefLink::where('user_id', $user->id)->first()
             ?? ($agent ? BriefLink::where('agent_id', $agent->id)->first() : null);
+    }
+
+    /** An agent's link by their agent row, else by their account (an admin who also lists made theirs signed in). */
+    private function linkOfAgent(Agent $agent): ?BriefLink
+    {
+        return BriefLink::where('agent_id', $agent->id)->first()
+            ?? ($agent->user_id ? BriefLink::where('user_id', $agent->user_id)->first() : null);
     }
 
     private function kindOf(Request $request): ?string

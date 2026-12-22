@@ -255,6 +255,11 @@ Route::middleware('strip.tags')->group(function () {
             Route::post('/brief-links/{code}/photos', [BriefLinkController::class, 'uploadPhoto'])
                 ->where('code', '[a-z0-9]{8}')
                 ->middleware('throttle:40,10,brief-photos');
+            // The website's /sell page: the owner picked an agent in their city, so open (and the first time,
+            // make) that agent's Sellers Link. Its own counter, so trying a few agents never uses up the brief's.
+            Route::post('/brief-links/for-agent/{agent}', [BriefLinkController::class, 'forAgent'])
+                ->whereNumber('agent')
+                ->middleware('throttle:30,10,sellers-link');
             // The Sellers Link's project picker (a condominium's project, as on the create-listing form): the
             // same list of projects the agents' form reads, which the public project pages already show.
             Route::get('/briefs/projects', [ProjectController::class, 'index']);
