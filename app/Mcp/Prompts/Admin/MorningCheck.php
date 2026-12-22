@@ -29,7 +29,7 @@ final class MorningCheck extends McpPrompt
             Give me my morning check for Filipino Homes.
 
             1. Call fh_today and tell me what needs my attention, the most important first. For each item say how many, what it means, and give the link from the answer.
-            2. Call fh_system_status and tell me only what is not as it should be: the website or the app in maintenance, outgoing messages not going out (and the reason), the queue behind or stalled, or inquiries waiting for the automatic approver while it is off. If everything is as it should be, say so in one line.
+            2. Call fh_system_status and tell me only what is not as it should be: the website or the app in maintenance, outgoing messages not going out (and the reason), the queue behind or stalled, inquiries waiting for the automatic approver while it is off, or the sitemaps (the latest check found a "bad" problem, or it has not run for over a day and a half). If everything is as it should be, say so in one line.
 
             Keep it short enough to read in a minute. Say only what the tools say; do not guess. Do not change anything.
             TEXT;

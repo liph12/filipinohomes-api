@@ -59,7 +59,7 @@ class FhMcpTest extends TestCase
 
     private const ENDPOINT = '/mcp/filipinohomes';
 
-    private const ADMIN_TOOLS = ['fh_ai_visibility', 'fh_clients', 'fh_events', 'fh_guide', 'fh_lookup', 'fh_metric', 'fh_metric_breakdown', 'fh_metric_records', 'fh_metrics_catalog', 'fh_traffic', 'find_listings', 'find_offices', 'find_projects', 'loan_calculator', 'magazines', 'market_prices', 'zonal_value'];
+    private const ADMIN_TOOLS = ['fh_ai_visibility', 'fh_clients', 'fh_events', 'fh_guide', 'fh_lookup', 'fh_metric', 'fh_metric_breakdown', 'fh_metric_records', 'fh_metrics_catalog', 'fh_sitemap_status', 'fh_traffic', 'find_listings', 'find_offices', 'find_projects', 'loan_calculator', 'magazines', 'market_prices', 'zonal_value'];
 
     private const AGENT_TOOLS = ['find_listings', 'find_offices', 'find_projects', 'loan_calculator', 'magazines', 'market_prices', 'my_events', 'my_guide', 'my_lookup', 'my_metric', 'my_metric_breakdown', 'my_metric_records', 'my_metrics_catalog', 'zonal_value'];
 
@@ -622,6 +622,75 @@ class FhMcpTest extends TestCase
         $this->assertNotNull($this->rpc('tools/call', ['name' => 'fh_traffic', 'arguments' => (object) []], $this->a1Key)->json('error'));
     }
 
+    public function test_an_admin_sees_the_latest_sitemap_check_and_its_trend(): void
+    {
+        // Before the migration has run, and before the first check: it says so rather than failing.
+        $none = $this->tool('fh_sitemap_status', [], $this->adminKey);
+        $this->assertFalse($none['is_error'], $none['text']);
+        $this->assertFalse($none['data']['checked']);
+
+        (require database_path('migrations/2026_12_22_000003_create_sitemap_checks_table.php'))->up();
+        $this->assertFalse($this->tool('fh_sitemap_status', [], $this->adminKey)['data']['checked']);
+
+        $report = fn (int $listings, array $findings): string => json_encode([
+            'site' => 'https://filipinohomes.com',
+            'seconds' => 61.0,
+            'index' => ['status' => 200, 'seconds' => 1.1, 'sitemaps' => 41],
+            'groups' => [
+                'listings' => ['files' => 40, 'urls' => $listings, 'failed_files' => 0, 'slowest_file' => 'sitemap-listings-38.xml', 'slowest_seconds' => 3.6],
+                'news' => ['files' => 1, 'urls' => 493, 'failed_files' => 0, 'slowest_file' => 'sitemap-news-1.xml', 'slowest_seconds' => 1.1],
+            ],
+            'files' => [
+                ['file' => 'sitemap-listings-1.xml', 'group' => 'listings', 'status' => 200, 'seconds' => 1.2, 'urls' => 381],
+                ['file' => 'sitemap-news-1.xml', 'group' => 'news', 'status' => 200, 'seconds' => 1.1, 'urls' => 493],
+            ],
+            'findings' => $findings,
+            'news' => ['checked' => true, 'articles' => 519, 'without_slug' => 26, 'titles' => ['Canada healthcare']],
+            'pages' => ['checked' => true, 'sampled' => 45, 'fine' => 45, 'blocked' => 0, 'problems' => []],
+        ]);
+        $slugless = ['level' => 'warn', 'where' => 'news', 'what' => 'News articles with no slug', 'detail' => '26 published articles have an empty slug.'];
+        DB::table('sitemap_checks')->insert([
+            ['finished_at' => now()->subDays(2), 'ok' => true, 'sitemaps_total' => 41, 'urls_total' => 13200, 'problems_count' => 1, 'report' => $report(12700, [$slugless]), 'created_at' => now(), 'updated_at' => now()],
+            ['finished_at' => now()->subHours(3), 'ok' => false, 'sitemaps_total' => 41, 'urls_total' => 13138, 'problems_count' => 2, 'report' => $report(12645, [['level' => 'bad', 'where' => 'sitemap-listings-7.xml', 'what' => 'A sitemap did not load', 'detail' => 'It answered 500.'], $slugless]), 'created_at' => now(), 'updated_at' => now()],
+        ]);
+
+        $answer = $this->tool('fh_sitemap_status', [], $this->adminKey);
+        $this->assertFalse($answer['is_error'], $answer['text']);
+        $data = $answer['data'];
+
+        $this->assertTrue($data['checked']);
+        $this->assertSame(3, $data['hours_ago']);
+        $this->assertFalse($data['stale']);
+        $this->assertFalse($data['ok']);
+        $this->assertSame(['sitemap_files' => 41, 'urls' => 13138, 'index_seconds' => 1.1, 'index_status' => 200, 'bad' => 1, 'warn' => 1, 'check_took_seconds' => 61], $data['totals']);
+        $this->assertSame(-55, collect($data['groups'])->firstWhere('group', 'listings')['change_since_previous_check'], 'compared with the check before it');
+        $this->assertSame(['A sitemap did not load', 'News articles with no slug'], array_column($data['problems'], 'what'));
+        $this->assertSame(26, $data['news_without_slug']['without_slug']);
+        $this->assertStringContainsString('Search Console', $data['not_covered']);
+        $this->assertArrayNotHasKey('group_files', $data);
+        $this->assertArrayNotHasKey('history', $data);
+
+        $detail = $this->tool('fh_sitemap_status', ['group' => 'news', 'history_days' => 7], $this->adminKey)['data'];
+        $this->assertSame(['sitemap-news-1.xml'], array_column($detail['group_files'], 'file'));
+        $this->assertSame([13138, 13200], array_column($detail['history'], 'urls'), 'newest first');
+        $this->assertStringContainsString('Groups: listings, news', $this->tool('fh_sitemap_status', ['group' => 'nope'], $this->adminKey)['data']['group_files']['note']);
+        $this->assertTrue($this->tool('fh_sitemap_status', ['group' => 'News; drop'], $this->adminKey)['is_error'], 'a group is a plain name');
+
+        // The morning brief and fh_system_status carry it in short.
+        $summary = app(\App\Services\Seo\SitemapStatusReader::class)->summary();
+        $this->assertSame(['checked' => true, 'ok' => false, 'bad' => 1, 'warn' => 1, 'first_bad' => 'A sitemap did not load'], array_intersect_key($summary, array_flip(['checked', 'ok', 'bad', 'warn', 'first_bad'])));
+        $problem = collect(\App\Services\Reports\Digest\MorningBrief::problems(['sitemaps' => $summary]))->firstWhere('key', 'sitemaps_bad');
+        $this->assertSame('A sitemap problem', $problem['title']);
+        $this->assertFalse($problem['alert'], 'never an urgent email');
+
+        // A check more than a day and a half old is itself the problem.
+        Carbon::setTestNow(now()->addHours(40));
+        $this->assertStringContainsString('has stopped running', $this->tool('fh_sitemap_status', [], $this->adminKey)['data']['stale']);
+        $this->assertSame('sitemaps_stale', \App\Services\Reports\Digest\MorningBrief::problems(['sitemaps' => app(\App\Services\Seo\SitemapStatusReader::class)->summary()])[0]['key']);
+
+        $this->assertNotNull($this->rpc('tools/call', ['name' => 'fh_sitemap_status', 'arguments' => (object) []], $this->a1Key)->json('error'), 'an agent has no sitemap tool to call');
+    }
+
     public function test_an_admin_sees_ai_visibility_as_the_ai_visibility_page_counts_it(): void
     {
         $listing = DB::table('listings')->orderBy('id')->first(['slug', 'name']);
@@ -1113,7 +1182,7 @@ class FhMcpTest extends TestCase
     {
         $tools = (new ReflectionClass(FilipinoHomesServer::class))->getDefaultProperties()['tools'];
 
-        $this->assertCount(71, $tools);
+        $this->assertCount(72, $tools);
 
         foreach ($tools as $class) {
             $this->assertTrue(is_subclass_of($class, McpTool::class), "{$class} does not run through McpTool, so it would skip the checks every tool gets");

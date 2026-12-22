@@ -254,7 +254,7 @@ class FhSystemStatusTest extends TestCase
     {
         $answer = $this->answer();
 
-        $this->assertSame(['checked_at', 'note', 'maintenance', 'outgoing_messages', 'inquiry_auto_approval', 'assistant', 'queue', 'ai_access', 'open'], array_keys($answer));
+        $this->assertSame(['checked_at', 'note', 'maintenance', 'outgoing_messages', 'inquiry_auto_approval', 'assistant', 'queue', 'ai_access', 'sitemaps', 'open'], array_keys($answer));
         $this->assertSame('2026-11-10T14:00:00+08:00', $answer['checked_at']);
         $this->assertSame(self::SITE.'/admin/system-settings', $answer['open']);
     }

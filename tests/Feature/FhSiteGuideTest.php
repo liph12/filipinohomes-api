@@ -505,7 +505,7 @@ class FhSiteGuideTest extends TestCase
 
     public function test_the_examples_name_real_numbers_splits_and_tools(): void
     {
-        $tools = ['fh_guide', 'fh_metrics_catalog', 'fh_metric', 'fh_metric_breakdown', 'fh_metric_records', 'fh_lookup', 'fh_traffic', 'fh_ai_visibility', 'fh_clients', 'fh_site_guide', ...Capability::More->tools(), ...Capability::Records->tools()];
+        $tools = ['fh_guide', 'fh_metrics_catalog', 'fh_metric', 'fh_metric_breakdown', 'fh_metric_records', 'fh_lookup', 'fh_traffic', 'fh_ai_visibility', 'fh_sitemap_status', 'fh_clients', 'fh_site_guide', ...Capability::More->tools(), ...Capability::Records->tools()];
         $breakdown = app(BreakdownService::class);
         $seen = 0;
 

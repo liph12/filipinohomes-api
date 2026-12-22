@@ -6,6 +6,7 @@ use App\Mcp\Support\McpLinks;
 use App\Services\McpSystem\SystemStatusReader;
 use App\Services\McpToday\TodayService;
 use App\Services\Reports\Executive\ReportRange;
+use App\Services\Seo\SitemapStatusReader;
 use Illuminate\Support\Carbon;
 use Throwable;
 
@@ -147,7 +148,19 @@ final class MorningBrief
             $add('queue_behind', 'warn', false, 'The queue is behind', 'The oldest waiting job has waited '.self::duration($minutes).'.');
         }
 
-        foreach (['maintenance' => 'maintenance', 'outgoing_messages' => 'outgoing email', 'queue' => 'the queue', 'inquiry_auto_approval' => 'the inquiry approver', 'assistant' => 'the assistant'] as $part => $label) {
+        // The sitemaps: only once a check has run (nothing is said before the first), never an urgent email.
+        $sitemaps = (array) ($status['sitemaps'] ?? []);
+
+        if (($sitemaps['checked'] ?? false) === true) {
+            if (($sitemaps['stale'] ?? false) === true) {
+                $add('sitemaps_stale', 'warn', false, 'The sitemap check has stopped', 'The last sitemap check is more than '.SitemapStatusReader::STALE_HOURS.' hours old: the daily sitemap:check is not running.');
+            } elseif ((int) ($sitemaps['bad'] ?? 0) > 0) {
+                $n = (int) $sitemaps['bad'];
+                $add('sitemaps_bad', 'warn', false, $n === 1 ? 'A sitemap problem' : $n.' sitemap problems', 'The latest sitemap check found: '.rtrim((string) ($sitemaps['first_bad'] ?? 'a problem'), '.').($n > 1 ? ', and more' : '').'. Ask Claude (fh_sitemap_status) for the details.');
+            }
+        }
+
+        foreach (['maintenance' => 'maintenance', 'outgoing_messages' => 'outgoing email', 'queue' => 'the queue', 'inquiry_auto_approval' => 'the inquiry approver', 'assistant' => 'the assistant', 'sitemaps' => 'the sitemaps'] as $part => $label) {
             if (($status[$part]['unavailable'] ?? false) === true) {
                 $add('unavailable_'.$part, 'warn', false, 'Could not check '.$label, 'The check failed just now; it is in the server log.');
             }

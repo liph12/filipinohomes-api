@@ -319,6 +319,12 @@ abstract class GuideTool extends ReportTool
                 'examples' => ['How many people came from ChatGPT this month?', 'Which listings do AI assistants look at most?', 'AI views per day for the last 2 weeks'],
             ],
             [
+                'title' => 'Sitemaps',
+                'tools' => ['fh_sitemap_status'],
+                'covers' => ['whether the sitemap index and each sitemap load, and how fast', 'URLs per group (listings, projects, news, agents, blogs, locations...) and the change since the last check', 'malformed URLs and URLs listed twice', 'news articles left out because they have no slug', 'a sample of listed pages: noindex, redirects, not found, another canonical', 'the trend over earlier checks'],
+                'examples' => ['Are our sitemaps OK?', 'How many listing URLs are in the sitemaps, and did that change?', 'Any listed pages that Google would not index?'],
+            ],
+            [
                 'title' => 'Client journey',
                 'tools' => ['fh_clients'],
                 'covers' => ['the journey: anonymous visitors, signed up, saved a listing, inquired, inquired again (30 days, 90 days, 12 months, all time)', 'how many clients inquired and how many never did', 'clients who inquired more than once, and inquiries per client', 'what a missed reply costs: whether clients whose first inquiry went unanswered inquired again or came back'],

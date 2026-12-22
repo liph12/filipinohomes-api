@@ -45,6 +45,7 @@ use App\Mcp\Tools\Admin\FhMetricBreakdown;
 use App\Mcp\Tools\Admin\FhMetricRecords;
 use App\Mcp\Tools\Admin\FhMetricsCatalog;
 use App\Mcp\Tools\Admin\FhSiteGuide;
+use App\Mcp\Tools\Admin\FhSitemapStatus;
 use App\Mcp\Tools\Admin\FhSystemStatus;
 use App\Mcp\Tools\Admin\FhToday;
 use App\Mcp\Tools\Admin\FhTraffic;
@@ -105,7 +106,7 @@ use ReflectionClass;
 
 /**
  * Filipino Homes as Claude sees it: tools for admins (company-wide, fh_*: the numbers, website traffic, AI visibility, the
- * client journey, the company events and a guide among them, and more behind the switches, below), for agents (their own
+ * sitemaps, the client journey, the company events and a guide among them, and more behind the switches, below), for agents (their own
  * work and their own events, my_*, some behind the records switch) and for team leaders (their team and its members, team_*,
  * some behind it), each role with a guide to what it can ask. An admin or an agent is shown their own, a team leader the
  * agent tools (but not my_guide) and the team ones (McpTool::shouldRegister), whatever the model asks for. The list of what a
@@ -178,6 +179,8 @@ class FilipinoHomesServer extends Server
         FhLookup::class,
         FhTraffic::class,
         FhAiVisibility::class,
+        // Whether the sitemaps work, from the daily sitemap:check (admins, no switch, like fh_traffic).
+        FhSitemapStatus::class,
         FhClients::class,
         FhGuide::class,
         FhSiteGuide::class,

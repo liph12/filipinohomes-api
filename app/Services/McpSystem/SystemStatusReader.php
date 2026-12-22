@@ -12,6 +12,7 @@ use App\Services\MailHealthService;
 use App\Services\McpCapabilities\CapabilitySwitch;
 use App\Services\McpOAuth\OAuthClients;
 use App\Services\McpOAuth\OAuthSwitch;
+use App\Services\Seo\SitemapStatusReader;
 use App\Support\LeftCompany;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -55,6 +56,8 @@ final class SystemStatusReader
             'assistant' => $this->part(fn (): array => $this->assistant($now)),
             'queue' => $this->part(fn (): array => $this->queue($now)),
             'ai_access' => $this->part(fn (): array => $this->aiAccess($now)),
+            // The latest daily sitemap check, in short (fh_sitemap_status has it in full).
+            'sitemaps' => $this->part(fn (): array => app(SitemapStatusReader::class)->summary()),
             'open' => McpLinks::adminPage('/admin/system-settings'),
         ];
     }

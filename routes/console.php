@@ -108,6 +108,10 @@ Schedule::command('reports:send-morning-brief')
     ->timezone('Asia/Manila')
     ->withoutOverlapping();
 
+// Sitemap check — reads every sitemap of the website, as a crawler would, and a sample of their pages, and saves what is
+// wrong for fh_sitemap_status and the morning brief. Read-only; about a minute.
+Schedule::command('sitemap:check')->dailyAt('05:30')->timezone('Asia/Manila')->withoutOverlapping(30);
+
 // Urgent alerts — the queue has stopped, or email is running on its second account: one email to the admins, not again for
 // six hours. Does nothing while "Urgent alerts" is off in System Settings.
 Schedule::command('alerts:check')->everyTenMinutes()->withoutOverlapping(10);
