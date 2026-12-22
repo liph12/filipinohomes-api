@@ -32,6 +32,12 @@ class PageBuilderCachePurger
         }
     }
 
+    /** Purge the /page/agents listing (its fetches carry the `page-agents-index` tag). */
+    public function purgeIndex(): void
+    {
+        $this->send('page/agents', ['page-agents-index']);
+    }
+
     /**
      * @param  array<string>  $tags
      */

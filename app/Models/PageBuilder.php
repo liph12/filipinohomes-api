@@ -60,6 +60,8 @@ class PageBuilder extends Model implements Auditable
         'video_url' => 'array',
         'clicks' => 'integer',
         'impressions' => 'integer',
+        // Set only by an admin (PageBuilderController::setCoverHidden), never through $fillable.
+        'cover_hidden' => 'boolean',
     ];
 
     protected static function boot()

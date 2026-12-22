@@ -29,6 +29,9 @@ class PageBuilderResource extends JsonResource
             'banner_settings' => $this->banner_settings,
             'featured_listings' => $this->featured_listings,
             'banner' => $this->banner,
+            // An admin hid this banner on the AgentPages listing (a poster or screenshot full of text); the card
+            // shows the branded cover. The agent's own website still uses the banner.
+            'cover_hidden' => (bool) $this->cover_hidden,
             'gallery' => $this->gallery,
             'flyers' => $this->flyers,
             'certificates' => $this->certificates,

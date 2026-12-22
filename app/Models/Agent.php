@@ -107,6 +107,9 @@ class Agent extends Model implements Auditable
     protected $casts = [
         'socials' => 'array',
         'avatar' => 'array',
+        // {x, y, w, ar, src}: where the face is in the photo (agents:import-avatar-focus); AgentResource emits it
+        // only while `src` is still the agent's photo.
+        'avatar_focus' => 'array',
         'geo_location' => 'array',
         'profile_updated_at' => 'datetime',
         'birthdate' => 'date',

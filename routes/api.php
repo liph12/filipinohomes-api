@@ -908,6 +908,10 @@ Route::middleware('strip.tags')->group(function () {
             Route::delete('/page/agents/{id}', [PageBuilderController::class, 'destroy']);
 
             Route::post('/page/agents/{id}/restore', [PageBuilderController::class, 'restore']);
+            // "Hide cover on AgentPages" (admin): the listing card shows the branded cover instead of the banner.
+            Route::patch('/admin/page/agents/{id}/cover', [PageBuilderController::class, 'setCoverHidden'])
+                ->whereNumber('id')
+                ->middleware(RoleMiddleware::class.':admin');
 
             // Buyer Form (Open House) — agent-created registration forms + client submissions.
             // The client "register" POST sits behind auth:sanctum so only logged-in users can

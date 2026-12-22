@@ -292,13 +292,42 @@ class PageBuilderController extends Controller
         ]);
 
         $previousSlug = $pageBuilder->slug;
-        $pageBuilder->update($data);
+        $pageBuilder->fill($data);
+        // A new banner is the agent's answer to "Hide cover on AgentPages": it shows on the listing again.
+        $coverReturns = $pageBuilder->cover_hidden && $pageBuilder->isDirty('banner');
+        if ($coverReturns) {
+            $pageBuilder->cover_hidden = false;
+        }
+        $pageBuilder->save();
         // The public /website/{slug} is ISR-cached; drop it now so what the
         // agent just saw in the builder preview is what visitors see.
         $this->purger->purge($pageBuilder, $previousSlug);
+        if ($coverReturns) {
+            $this->purger->purgeIndex();
+        }
 
         if ($previousSlug !== $pageBuilder->slug) {
             $this->events->purgeAgentEvents();
+        }
+
+        return new PageBuilderResource($pageBuilder);
+    }
+
+    /**
+     * An admin's "Hide cover on AgentPages" / "Show cover": the card on /page/agents shows the branded cover instead of
+     * a banner that is a poster or a screenshot full of text. Audited (content category), like other page changes.
+     */
+    public function setCoverHidden(Request $request, $id)
+    {
+        $data = $request->validate(['hidden' => 'required|boolean']);
+        $pageBuilder = PageBuilder::findOrFail($id);
+
+        $pageBuilder->cover_hidden = (bool) $data['hidden'];
+        if ($pageBuilder->isDirty('cover_hidden')) {
+            $pageBuilder->auditSource = 'admin_cover_switch';
+            $pageBuilder->auditDescription = $pageBuilder->cover_hidden ? 'Cover hidden on AgentPages' : 'Cover shown on AgentPages';
+            $pageBuilder->save();
+            $this->purger->purgeIndex();
         }
 
         return new PageBuilderResource($pageBuilder);

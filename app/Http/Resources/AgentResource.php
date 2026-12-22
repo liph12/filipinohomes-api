@@ -29,6 +29,12 @@ class AgentResource extends JsonResource
             ? (int) $userAttrs['login_logs_count']
             : ($user?->loginLogs()->count() ?? 0);
 
+        // Agent avatar first, the user's when that is blank. `avatar` is an
+        // array cast, so `??` alone let `[]` / `[""]` through and the
+        // frontend never reached the user fallback (blank tiles on the
+        // admin audit page).
+        $avatar = AvatarUrl::clean(self::firstNonBlank($this->avatar) ?? $user?->avatar);
+
         return [
             'id' => $this->id,
             'status' => $this->status ?? 'active',
@@ -42,11 +48,9 @@ class AgentResource extends JsonResource
                 ->join(' ')
                              ?: $user?->name
                              ?: 'Guest User',
-            // Agent avatar first, the user's when that is blank. `avatar` is an
-            // array cast, so `??` alone let `[]` / `[""]` through and the
-            // frontend never reached the user fallback (blank tiles on the
-            // admin audit page).
-            'avatar' => AvatarUrl::clean(self::firstNonBlank($this->avatar) ?? $user?->avatar),
+            'avatar' => $avatar,
+            // Where the face is in that photo, so the cards can show head and shoulders: {x, y, w, ar}, or null.
+            'avatar_focus' => self::focusFor($this->avatar_focus, $avatar),
             'email' => $user?->email,
             'lr_email' => $this->lr_email,
             'birthdate' => $this->birthdate,
@@ -152,11 +156,42 @@ class AgentResource extends JsonResource
     }
 
     /**
+     * The stored face position (agents.avatar_focus, filled by agents:import-avatar-focus), but only while it was
+     * measured on the photo being emitted: `src` must equal its URL (the first one, when the avatar is a list). A
+     * new photo therefore drops the old position by itself, whichever path saved it. Null when there is none, when
+     * the photo changed, or when a value is out of range.
+     *
+     * @return array{x: float, y: float, w: float, ar: float}|null
+     */
+    public static function focusFor(mixed $focus, mixed $avatar): ?array
+    {
+        $url = is_array($avatar) ? ($avatar[0] ?? null) : $avatar;
+        if (! is_array($focus) || ! is_string($url) || $url === '' || ($focus['src'] ?? null) !== $url) {
+            return null;
+        }
+
+        $out = [];
+        foreach (['x', 'y', 'w', 'ar'] as $key) {
+            $value = $focus[$key] ?? null;
+            if (! is_numeric($value)) {
+                return null;
+            }
+            $out[$key] = round((float) $value, 4);
+        }
+        $inside = fn (float $v) => $v > 0 && $v < 1;
+        if (! $inside($out['x']) || ! $inside($out['y']) || ! $inside($out['w']) || $out['ar'] < 0.2 || $out['ar'] > 5) {
+            return null;
+        }
+
+        return $out;
+    }
+
+    /**
      * The stored avatar (array cast — or a bare string on legacy rows) with
      * blank entries dropped; null when nothing usable is left, so callers can
      * `??` to the user's avatar. Keeps the array shape the frontend expects.
      */
-    private static function firstNonBlank(mixed $value): mixed
+    public static function firstNonBlank(mixed $value): mixed
     {
         if (is_array($value)) {
             $kept = array_values(array_filter($value, static fn ($v) => is_string($v) && trim($v) !== ''));
