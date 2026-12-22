@@ -98,6 +98,18 @@ class SitemapListingBlocksTest extends TestCase
             ->assertJsonPath('data.0.id', 3);
     }
 
+    public function test_a_view_of_a_project_is_counted_without_stamping_it_as_edited(): void
+    {
+        Schema::table('projects', fn (Blueprint $t) => $t->unsignedBigInteger('views')->nullable());
+        DB::table('projects')->insert(['id' => 7, 'name' => 'Viewed', 'slug' => 'viewed', 'views' => 3, 'created_at' => '2025-01-01 00:00:00', 'updated_at' => '2025-02-02 00:00:00']);
+
+        $this->guest()->postJson('/api/project/viewed/view', ['device_id' => 'device-1'])->assertOk();
+
+        $project = DB::table('projects')->find(7);
+        $this->assertSame(4, (int) $project->views);
+        $this->assertSame('2025-02-02 00:00:00', $project->updated_at, 'the project sitemap dates a project by its updated_at');
+    }
+
     public function test_a_projects_lastmod_is_its_own_edit_or_its_newest_listing_whichever_is_later(): void
     {
         // The project list selects these; the shared fixture's projects table has only what the listing feed needs.

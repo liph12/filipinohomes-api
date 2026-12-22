@@ -188,6 +188,9 @@ class ProjectController extends Controller
                 $project->forceFill(['views' => 0])->saveQuietly();
             }
 
+            // A view is not an edit: increment() on the model would also stamp updated_at, and the project's
+            // sitemap lastmod is built from it (every project visited that day said "changed today").
+            $project->timestamps = false;
             $project->increment('views');
             Cache::put($viewKey, $today, $now->copy()->endOfDay());
         }
